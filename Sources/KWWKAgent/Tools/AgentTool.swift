@@ -11,6 +11,9 @@ public struct AgentTool: Sendable {
     /// Long-running, side-effect-free waits may opt in so queued user
     /// steering can end the wait without aborting the whole agent run.
     public var interruptible: Bool
+    /// Concurrency, phasing, and turn-multiplicity preferences honored by the
+    /// agent loop when an assistant turn emits multiple tool calls.
+    public var executionPolicy: ToolExecutionPolicy
     /// Treat an optional argument sent as `null`, `""`, or whitespace as if it
     /// were omitted, before schema validation. Some models fill every
     /// optional field instead of leaving it out; tools that opt in give those
@@ -48,6 +51,7 @@ public struct AgentTool: Sendable {
         description: String,
         parameters: JSONValue,
         interruptible: Bool = false,
+        executionPolicy: ToolExecutionPolicy = .default,
         execute: @escaping @Sendable (
             _ toolCallId: String,
             _ args: JSONValue,
@@ -60,6 +64,7 @@ public struct AgentTool: Sendable {
         self.description = description
         self.parameters = parameters
         self.interruptible = interruptible
+        self.executionPolicy = executionPolicy
         self.omitsBlankOptionalArguments = false
         self.isBackgroundTaskPollTool = false
         self.fileAccessPolicy = nil

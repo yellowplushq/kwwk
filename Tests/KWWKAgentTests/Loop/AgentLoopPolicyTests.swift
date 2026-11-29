@@ -316,69 +316,75 @@ struct AgentLoopPolicyTests {
         #expect(!retained.contains { $0.toolCallId == "e" })
     }
 
-    @Test("a blocking task_poll mixed with another tool rejects the entire batch")
-    func mixedBlockingPollBatchIsRejected() async throws {
-        try await withRetries { _ in
-            try await runMixedBlockingPollBatchIsRejected()
-        }
-    }
-
-    private func runMixedBlockingPollBatchIsRejected() async throws {
+    @Test("a blocking task_poll mixed with another tool runs after normal siblings")
+    func mixedBlockingPollRunsAfterNormalSiblings() async throws {
         let faux = await registerFauxProvider()
         defer { faux.unregister() }
+        let manager = BackgroundTaskManager()
+        let (taskId, _) = await manager.spawn(
+            runner: ImmediateCompleteRunner(output: "bg-ready"),
+            sessionId: "mixed-poll-parent"
+        )
+        defer { Task { await manager.killAll(sessionId: nil) } }
+
         faux.setResponses([
             .message(fauxAssistantMessage(
                 blocks: [
                     fauxToolCall(
                         name: "task_poll",
                         arguments: .object([
-                            "task_ids": .array([.string("bg-does-not-need-to-exist")]),
-                            "timeout_seconds": .int(300),
+                            "task_ids": .array([.string(taskId)]),
+                            "timeout_seconds": .int(30),
                         ]),
                         id: "mixed-poll"
                     ),
-                    fauxToolCall(name: "slow", arguments: [:], id: "mixed-slow"),
+                    fauxToolCall(name: "notify", arguments: [:], id: "mixed-notify"),
                 ],
                 stopReason: .toolUse
             )),
-            .message(fauxAssistantMessage("batch rejected")),
+            .message(fauxAssistantMessage("batch deferred poll succeeded")),
         ])
-        let manager = BackgroundTaskManager()
-        let task = createTaskPollTool(manager: manager, sessionId: "mixed-poll-parent")
-        let executions = ToolCallRecorder()
-        let slow = AgentTool(
-            name: "slow",
-            label: "slow",
-            description: "would be non-interruptible and slow",
+        let events = ToolCallRecorder()
+        var pollTool = createTaskPollTool(manager: manager, sessionId: "mixed-poll-parent")
+        let basePollExecute = pollTool.execute
+        pollTool.execute = { id, args, cancellation, onUpdate in
+            await events.record("poll:start")
+            let result = try await basePollExecute(id, args, cancellation, onUpdate)
+            await events.record("poll:end")
+            return result
+        }
+        let notify = AgentTool(
+            name: "notify",
+            label: "notify",
+            description: "sends a progress update before polling",
             parameters: ["type": "object"],
-            execute: { id, _, _, _ in
-                await executions.record(id)
-                try await Task.sleep(nanoseconds: 2_000_000_000)
-                return AgentToolResult(content: [.text(TextContent(text: "slow done"))])
+            execute: { _, _, _, _ in
+                await events.record("notify:start")
+                try await Task.sleep(nanoseconds: 80_000_000)
+                await events.record("notify:end")
+                return AgentToolResult(content: [.text(TextContent(text: "notified"))])
             }
         )
         let agent = Agent(options: AgentOptions(
             initialState: AgentInitialState(
                 model: faux.getModel(),
-                tools: [task, slow]
+                tools: [pollTool, notify]
             ),
             toolExecution: .parallel
         ))
 
-        let startedAt = Date()
         try await agent.prompt("emit a mixed blocking batch")
 
-        // The rejection must return without paying for the 2s slow tool or
-        // the 300s poll. Wall-clock timing flakes under CI load, so a slow
-        // early attempt retries instead of failing the test.
-        let elapsed = Date().timeIntervalSince(startedAt)
-        try retryCheck(elapsed < 1.75, "rejection took \(elapsed)s, expected < 1.75s")
-        #expect(await executions.snapshot().isEmpty)
-        for id in ["mixed-poll", "mixed-slow"] {
-            let result = toolResult(in: agent.state.messages, id: id)
-            #expect(result?.isError == true)
-            #expect(toolResultText(result).contains("issue it alone"))
+        // Normal sibling finishes completely before deferred task_poll starts,
+        // even though task_poll appeared first in the assistant message.
+        #expect(await events.snapshot() == ["notify:start", "notify:end", "poll:start", "poll:end"])
+        let results = agent.state.messages.compactMap { message -> ToolResultMessage? in
+            guard case .toolResult(let result) = message else { return nil }
+            return result
         }
+        #expect(results.map(\.toolCallId) == ["mixed-poll", "mixed-notify"])
+        #expect(results.allSatisfy { !$0.isError })
+        #expect(toolResultText(results[1]) == "notified")
     }
 
     @Test("abort interrupts thrown-error retry backoff")
@@ -754,6 +760,31 @@ private actor ToolCallRecorder {
 
     func snapshot() -> [String] {
         ids
+    }
+}
+
+private struct ImmediateCompleteRunner: BackgroundTaskRunner {
+    let spec: BackgroundTaskSpec
+    let output: String
+
+    init(output: String) {
+        self.spec = BackgroundTaskSpec(
+            kind: "test",
+            label: "immediate",
+            description: nil,
+            hardTimeoutSeconds: 60
+        )
+        self.output = output
+    }
+
+    func run(
+        taskId _: String,
+        outputFile: URL,
+        cancellation _: CancellationHandle,
+        onDone: @escaping @Sendable (BackgroundTaskOutcome) -> Void
+    ) {
+        try? Data(output.utf8).write(to: outputFile)
+        onDone(BackgroundTaskOutcome(success: true, summary: output))
     }
 }
 

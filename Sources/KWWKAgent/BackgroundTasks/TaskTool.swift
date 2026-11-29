@@ -333,9 +333,17 @@ private func makeTaskPollTool(
     var tool = AgentTool(
         name: "task_poll",
         label: "task_poll",
-        description: "Wait until any watched background task finishes; use only when otherwise blocked. Waits up to \(taskPollMaxTimeoutSeconds)s by default.",
+        description: "Wait until any watched task finishes; pass all IDs in one call when blocked (waits up to \(taskPollMaxTimeoutSeconds)s).",
         parameters: parameters,
         interruptible: true,
+        executionPolicy: ToolExecutionPolicy(
+            concurrency: .exclusive,
+            phase: .afterOthers,
+            multiplicity: .singleInTurn(
+                rejectionMessage: "Multiple task_poll calls in one turn are rejected. Put every task ID in one task_poll call."
+            ),
+            onEarlierInterruption: .skip
+        ),
         execute: { _, args, cancellation, onUpdate in
             try cancellation?.throwIfCancelled()
             let object = try taskObject(
