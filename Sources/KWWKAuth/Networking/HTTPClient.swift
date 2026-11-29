@@ -58,10 +58,16 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
         /// redirect is not followed: the caller gets the 3xx answer itself,
         /// and the request's headers and body never reach the other host.
         case sameOrigin
+        /// Refuse every redirect and return the 3xx response directly.
+        case never
 
         /// Whether a redirect from `from` to `to` is followed.
         func follows(from: URL, to: URL) -> Bool {
-            guard self == .sameOrigin else { return true }
+            switch self {
+            case .follow: return true
+            case .never: return false
+            case .sameOrigin: break
+            }
             guard to.user == nil, to.password == nil,
                   let fromHost = from.host?.lowercased(), !fromHost.isEmpty,
                   let toHost = to.host?.lowercased(), fromHost == toHost,
@@ -86,6 +92,10 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
     /// of paying a fresh handshake per request.
     public let session: URLSession
     private let delegate: StreamingSessionDelegate
+    #if os(Linux)
+    private let redirects: RedirectPolicy
+    private let useLinuxNIOTransport: Bool
+    #endif
 
     /// One client that lives as long as the process, for short-lived callers
     /// that follow redirects by default (MCP transports use their own
@@ -104,6 +114,17 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
         // the demultiplexing delegate. Cookies/cache stay disabled either way.
         let configuration = session?.configuration ?? Self.isolatedConfiguration()
         self.session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        #if os(Linux)
+        self.redirects = redirects
+        // Keep URLProtocol test stubs working when a caller explicitly injects
+        // a session configured with custom protocolClasses; real traffic uses
+        // the SwiftNIO transport to avoid swift-corelibs-foundation's EPOLLOUT
+        // busy-spin in MultiHandle.swift.
+        let customProtocols = session?.configuration.protocolClasses?.filter {
+            String(describing: $0) != "_HTTPURLProtocol" && String(describing: $0) != "_FileURLProtocol"
+        } ?? []
+        self.useLinuxNIOTransport = customProtocols.isEmpty
+        #endif
     }
 
     deinit {
@@ -137,6 +158,26 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
         cancellation: CancellationHandle?,
         timeoutSeconds: TimeInterval
     ) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
+        #if os(Linux)
+        if useLinuxNIOTransport,
+           let scheme = url.scheme?.lowercased(),
+           scheme == "http" || scheme == "https" {
+            let (http, stream) = try await LinuxNIOHTTPTransport.shared.stream(
+                url: url,
+                method: method,
+                headers: headers,
+                body: body,
+                cancellation: cancellation,
+                timeoutSeconds: timeoutSeconds,
+                redirects: redirects
+            )
+            if http.statusCode >= 400 {
+                return (http, await ProviderErrorCapture.tee(method: method, url: url, response: http, body: stream))
+            }
+            return (http, stream)
+        }
+        #endif
+
         var request = URLRequest(url: url)
         request.timeoutInterval = timeoutSeconds
         request.httpMethod = method
@@ -283,17 +324,22 @@ private final class StreamingSessionDelegate: NSObject, URLSessionDataDelegate, 
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
-        guard redirects == .sameOrigin else {
+        switch redirects {
+        case .follow:
             completionHandler(request)
             return
-        }
-        guard let from = response.url ?? task.currentRequest?.url, let to = request.url,
-              redirects.follows(from: from, to: to)
-        else {
+        case .never:
             completionHandler(nil)
             return
+        case .sameOrigin:
+            guard let from = response.url ?? task.currentRequest?.url, let to = request.url,
+                  redirects.follows(from: from, to: to)
+            else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
         }
-        completionHandler(request)
     }
 
     func urlSession(

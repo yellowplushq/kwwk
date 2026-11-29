@@ -64,6 +64,8 @@ let package = Package(
                 .product(name: "NIOHTTP1", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "DequeModule", package: "swift-collections"),
+                .product(name: "NIOSSL", package: "swift-nio-ssl"),
+                .product(name: "ZLibC", package: "zlib", condition: .when(platforms: [.linux])),
             ],
             path: "Sources/KWWKAuth"
         ),
@@ -158,7 +160,11 @@ let package = Package(
         ),
         .testTarget(
             name: "KWWKAuthTests",
-            dependencies: ["KWWKAuth"],
+            dependencies: [
+                "KWWKAuth",
+                .product(name: "NIO", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ],
             path: "Tests/KWWKAuthTests"
         ),
         .testTarget(

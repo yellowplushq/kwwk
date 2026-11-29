@@ -1,0 +1,324 @@
+import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
+import NIOCore
+import NIOHTTP1
+import NIOPosix
+import Testing
+@testable import KWWKAuth
+
+/// Minimal in-process NIO HTTP/1.1 test server covering SSE streaming, slow
+/// headers, keep-alive reuse, redirects, and error responses without external
+/// binaries.
+private final class LocalTestHTTPServer: @unchecked Sendable {
+    let group: MultiThreadedEventLoopGroup
+    let channel: Channel
+    let port: Int
+    let baseURL: String
+
+    private init(group: MultiThreadedEventLoopGroup, channel: Channel, port: Int) {
+        self.group = group
+        self.channel = channel
+        self.port = port
+        self.baseURL = "http://127.0.0.1:\(port)"
+    }
+
+    static func start(
+        handler: @escaping @Sendable (HTTPRequestHead, Data, Channel) -> Void
+    ) async throws -> LocalTestHTTPServer {
+        let group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
+        let channel = try await ServerBootstrap(group: group)
+            .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+            .childChannelInitializer { ch in
+                ch.pipeline.configureHTTPServerPipeline().flatMap {
+                    ch.pipeline.addHandler(ServerHandler(onRequest: handler))
+                }
+            }
+            .bind(host: "127.0.0.1", port: 0)
+            .get()
+        let port = channel.localAddress!.port!
+        return LocalTestHTTPServer(group: group, channel: channel, port: port)
+    }
+
+    func stop() async {
+        try? await channel.close().get()
+        try? await group.shutdownGracefully()
+    }
+
+    private final class ServerHandler: ChannelInboundHandler, @unchecked Sendable {
+        typealias InboundIn = HTTPServerRequestPart
+        typealias OutboundOut = HTTPServerResponsePart
+
+        private let onRequest: @Sendable (HTTPRequestHead, Data, Channel) -> Void
+        private var currentHead: HTTPRequestHead?
+        private var body = Data()
+
+        init(onRequest: @escaping @Sendable (HTTPRequestHead, Data, Channel) -> Void) {
+            self.onRequest = onRequest
+        }
+
+        func channelRead(context: ChannelHandlerContext, data: NIOAny) {
+            switch unwrapInboundIn(data) {
+            case .head(let head):
+                currentHead = head
+                body = Data()
+            case .body(let buf):
+                body.append(contentsOf: buf.readableBytesView)
+            case .end:
+                if let head = currentHead {
+                    let capturedBody = body
+                    currentHead = nil
+                    body = Data()
+                    onRequest(head, capturedBody, context.channel)
+                }
+            }
+        }
+    }
+}
+
+@Suite("URLSessionHTTPClient streaming transport")
+struct HTTPClientTransportTests {
+    #if os(Linux)
+    private static func readSelfIOSyscalls() -> (syscr: Int, syscw: Int)? {
+        guard let text = try? String(contentsOfFile: "/proc/self/io", encoding: .utf8) else { return nil }
+        var syscr: Int?
+        var syscw: Int?
+        for line in text.split(separator: "\n") {
+            let parts = line.split(separator: ":")
+            guard parts.count == 2, let value = Int(parts[1].trimmingCharacters(in: .whitespaces)) else { continue }
+            if parts[0] == "syscr" { syscr = value }
+            if parts[0] == "syscw" { syscw = value }
+        }
+        guard let r = syscr, let w = syscw else { return nil }
+        return (r, w)
+    }
+    #endif
+
+    @Test("streams chunked SSE responses without EPOLLOUT busy-spin on Linux")
+    func streamingSSEHasNoSpin() async throws {
+        let server = try await LocalTestHTTPServer.start { head, _, channel in
+            let responseHead = HTTPResponseHead(
+                version: head.version,
+                status: .ok,
+                headers: HTTPHeaders([
+                    ("Content-Type", "text/event-stream"),
+                    ("Transfer-Encoding", "chunked"),
+                    ("Connection", "keep-alive"),
+                ])
+            )
+            channel.writeAndFlush(HTTPServerResponsePart.head(responseHead), promise: nil)
+
+            // Trickle 3 SSE events over 1.2s so any EPOLLOUT spin would fire tens of thousands of times.
+            for index in 0..<3 {
+                let delay = TimeAmount.milliseconds(Int64(index * 450))
+                channel.eventLoop.scheduleTask(in: delay) {
+                    var buf = channel.allocator.buffer(capacity: 32)
+                    buf.writeString("data: event-\(index)\n\n")
+                    channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
+                    if index == 2 {
+                        channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
+                    }
+                }
+            }
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+        #if os(Linux)
+        let before = Self.readSelfIOSyscalls()
+        #endif
+
+        let (response, stream) = try await client.stream(
+            url: URL(string: "\(server.baseURL)/sse")!,
+            method: "POST",
+            headers: ["Content-Type": "application/json"],
+            body: Data(#"{"prompt":"hi"}"#.utf8),
+            cancellation: nil
+        )
+        #expect(response.statusCode == 200)
+        var received = Data()
+        for try await chunk in stream {
+            received.append(chunk)
+        }
+
+        #if os(Linux)
+        if let before, let after = Self.readSelfIOSyscalls() {
+            let deltaRead = after.syscr - before.syscr
+            let deltaWrite = after.syscw - before.syscw
+            // swift-corelibs-foundation's URLSession spins at ~65,000–86,000
+            // eventfd read/write syscalls/sec during this ~1s wait. Allow
+            // headroom for concurrent test suites sharing /proc/self/io.
+            #expect(deltaRead < 15_000, "unexpected read syscall spin: \(deltaRead)")
+            #expect(deltaWrite < 15_000, "unexpected write syscall spin: \(deltaWrite)")
+        }
+        #endif
+
+        let text = String(decoding: received, as: UTF8.self)
+        #expect(text == "data: event-0\n\ndata: event-1\n\ndata: event-2\n\n")
+    }
+
+    @Test("enforces idle timeout and surfaces NSURLErrorTimedOut")
+    func idleTimeout() async throws {
+        let server = try await LocalTestHTTPServer.start { _, _, _ in
+            // Intentionally never answer.
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+        do {
+            _ = try await client.stream(
+                url: URL(string: "\(server.baseURL)/hang")!,
+                method: "GET",
+                headers: [:],
+                body: nil,
+                cancellation: nil,
+                timeoutSeconds: 0.4
+            )
+            Issue.record("expected timeout error")
+        } catch {
+            let ns = error as NSError
+            #expect(ns.domain == NSURLErrorDomain)
+            #expect(ns.code == NSURLErrorTimedOut)
+        }
+    }
+
+    @Test("external CancellationHandle aborts an in-flight request")
+    func externalCancellation() async throws {
+        let server = try await LocalTestHTTPServer.start { _, _, _ in
+            // Intentionally never answer.
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+        let handle = CancellationHandle()
+        Task {
+            try? await Task.sleep(for: .milliseconds(150))
+            handle.cancel(reason: "test abort")
+        }
+        do {
+            _ = try await client.stream(
+                url: URL(string: "\(server.baseURL)/hang")!,
+                method: "GET",
+                headers: [:],
+                body: nil,
+                cancellation: handle,
+                timeoutSeconds: 10
+            )
+            Issue.record("expected cancellation error")
+        } catch {
+            let ns = error as NSError
+            #expect(ns.domain == NSURLErrorDomain)
+            #expect(ns.code == NSURLErrorCancelled)
+        }
+    }
+
+    @Test("RedirectPolicy.never returns 3xx directly without following")
+    func neverRedirects() async throws {
+        let server = try await LocalTestHTTPServer.start { head, _, channel in
+            let body = "redirecting"
+            let responseHead = HTTPResponseHead(
+                version: head.version,
+                status: .temporaryRedirect,
+                headers: HTTPHeaders([
+                    ("Location", "/final"),
+                    ("Content-Length", String(body.utf8.count)),
+                ])
+            )
+            channel.write(HTTPServerResponsePart.head(responseHead), promise: nil)
+            var buf = channel.allocator.buffer(capacity: body.utf8.count)
+            buf.writeString(body)
+            channel.write(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
+            channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient(redirects: .never)
+        let (response, data) = try await client.request(
+            url: URL(string: "\(server.baseURL)/start")!,
+            method: "GET",
+            headers: [:],
+            body: nil
+        )
+        #expect(response.statusCode == 307)
+        #expect(response.value(forHTTPHeaderField: "Location") == "/final")
+        #expect(String(decoding: data, as: UTF8.self) == "redirecting")
+    }
+
+    @Test("keep-alive connection reuse works across sequential requests")
+    func keepAliveReuse() async throws {
+        let server = try await LocalTestHTTPServer.start { head, body, channel in
+            let reply = "\(head.method.rawValue) \(head.uri) \(body.count)"
+            let responseHead = HTTPResponseHead(
+                version: head.version,
+                status: .ok,
+                headers: HTTPHeaders([
+                    ("Content-Length", String(reply.utf8.count)),
+                    ("Connection", "keep-alive"),
+                ])
+            )
+            channel.write(HTTPServerResponsePart.head(responseHead), promise: nil)
+            var buf = channel.allocator.buffer(capacity: reply.utf8.count)
+            buf.writeString(reply)
+            channel.write(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
+            channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+        for i in 0..<5 {
+            let payload = Data("msg-\(i)".utf8)
+            let (response, data) = try await client.request(
+                url: URL(string: "\(server.baseURL)/echo/\(i)")!,
+                method: "POST",
+                headers: [:],
+                body: payload
+            )
+            #expect(response.statusCode == 200)
+            #expect(String(decoding: data, as: UTF8.self) == "POST /echo/\(i) \(payload.count)")
+        }
+    }
+
+    @Test("decompresses gzip responses transparently")
+    func gzipDecompression() async throws {
+        // Pre-compressed gzip payload for "hello gzip streaming world\n"
+        let gzipped = Data([
+            0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff,
+            0xcb, 0x48, 0xcd, 0xc9, 0xc9, 0x57, 0x48, 0xaf, 0xca, 0x2c,
+            0x50, 0x28, 0x2e, 0x29, 0x4a, 0x4d, 0xcc, 0xcd, 0xcc, 0x4b,
+            0x57, 0x28, 0xcf, 0x2f, 0xca, 0x49, 0xe1, 0x02, 0x00, 0xbd,
+            0xa4, 0xf3, 0x4c, 0x1b, 0x00, 0x00, 0x00,
+        ])
+        let server = try await LocalTestHTTPServer.start { head, _, channel in
+            let responseHead = HTTPResponseHead(
+                version: head.version,
+                status: .ok,
+                headers: HTTPHeaders([
+                    ("Content-Encoding", "gzip"),
+                    ("Content-Length", String(gzipped.count)),
+                ])
+            )
+            channel.write(HTTPServerResponsePart.head(responseHead), promise: nil)
+            // Send in two chunks to exercise streaming inflate.
+            let mid = gzipped.count / 2
+            var b1 = channel.allocator.buffer(capacity: mid)
+            b1.writeBytes(gzipped[..<mid])
+            channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(b1)), promise: nil)
+            var b2 = channel.allocator.buffer(capacity: gzipped.count - mid)
+            b2.writeBytes(gzipped[mid...])
+            channel.write(HTTPServerResponsePart.body(.byteBuffer(b2)), promise: nil)
+            channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+        let (response, data) = try await client.request(
+            url: URL(string: "\(server.baseURL)/gz")!,
+            method: "GET",
+            headers: ["Accept-Encoding": "gzip"],
+            body: nil
+        )
+        #expect(response.statusCode == 200)
+        #expect(String(decoding: data, as: UTF8.self) == "hello gzip streaming world\n")
+    }
+}
