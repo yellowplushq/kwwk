@@ -39,12 +39,14 @@ struct SpawnSignalStateTests {
         #endif
         sigemptyset(&ignore.sa_mask)
         var previousTerm = sigaction()
-        var previousPipe = sigaction()
         sigaction(SIGTERM, &ignore, &previousTerm)
-        sigaction(SIGPIPE, &ignore, &previousPipe)
+        // Leave SIGPIPE ignored once set: SwiftNIO's EventLoopGroup relies on
+        // process-wide SIG_IGN on Linux, so restoring an earlier SIG_DFL here
+        // races with concurrent NIO/stdio tests and kills the runner with
+        // signal 13.
+        sigaction(SIGPIPE, &ignore, nil)
         defer {
             sigaction(SIGTERM, &previousTerm, nil)
-            sigaction(SIGPIPE, &previousPipe, nil)
         }
 
         let start = Date()
