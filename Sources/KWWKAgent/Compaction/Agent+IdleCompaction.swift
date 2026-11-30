@@ -55,6 +55,38 @@ extension Agent {
                     return nil as AgentContextCompactionOutcome?
                 }
                 let snapshot = state.snapshotModelContext()
+                let summaryModel = compactionModel ?? snapshot.model
+                let config = autoCompact?.config ?? .init()
+                let summaryModelKey = Self.summaryModelKey(for: summaryModel)
+                var cachedPrefixSignature: String??
+                let computePrefixSignature: () -> String? = {
+                    if let cached = cachedPrefixSignature { return cached }
+                    let computed = Self.compactedPrefixSignature(
+                        context: snapshot.context,
+                        reservedMessages: [],
+                        model: snapshot.model,
+                        config: config,
+                        targetTokens: nil
+                    )
+                    cachedPrefixSignature = computed
+                    return computed
+                }
+
+                let evaluation = evaluateAutoCompactionBreaker(
+                    summaryModelKey: summaryModelKey,
+                    modelRevision: snapshot.modelRevision,
+                    thinkingRevision: snapshot.thinkingRevision,
+                    prefixSignature: computePrefixSignature,
+                    isBlockingPreflight: false,
+                    forced: false
+                )
+                switch evaluation.decision {
+                case .allow:
+                    break
+                case .skip, .failPreflight:
+                    return nil as AgentContextCompactionOutcome?
+                }
+
                 await emitIdleCompaction(.compactStart(
                     messagesCount: snapshot.context.messages.count,
                     usage: AgentContextCompactor.currentUsage(
@@ -62,15 +94,34 @@ extension Agent {
                         model: snapshot.model
                     )
                 ), cancellation: cancellation)
-                let outcome = await AgentContextCompactor.compactAgentInternal(
+                let attempt = await AgentContextCompactor.compactAgentContextDetailed(
                     agent: self,
+                    context: snapshot.context,
+                    model: snapshot.model,
+                    summaryModel: summaryModel,
+                    expectedContextRevision: snapshot.revision,
                     backgroundManager: backgroundManager,
                     sessionId: sessionId,
-                    config: autoCompact?.config ?? .init(),
-                    // Maintenance ownership is the authoritative busy guard.
-                    ignoreStreaming: true,
+                    config: config,
                     cancellation: cancellation
                 )
+                let outcome = attempt.outcome
+                if case .failed(let reason) = outcome,
+                   !cancellation.isCancelled,
+                   !Task.isCancelled,
+                   reason != AgentContextCompactionError.cancelled.localizedDescription,
+                   reason != AgentContextCompactionError.contextChanged.localizedDescription,
+                   attempt.failure?.category != .cancelled {
+                    recordAutoCompactionFailure(
+                        failure: attempt.failure,
+                        summaryModelKey: summaryModelKey,
+                        modelRevision: snapshot.modelRevision,
+                        thinkingRevision: snapshot.thinkingRevision,
+                        prefixSignature: computePrefixSignature,
+                        outcome: outcome,
+                        expectedGeneration: evaluation.generation
+                    )
+                }
                 // Listeners persist and render the replacement here, still
                 // under maintenance ownership, before any queued turn appends.
                 await emitIdleCompaction(.compactEnd(outcome: outcome), cancellation: cancellation)

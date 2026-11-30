@@ -480,12 +480,19 @@ public enum TransformMessages {
     /// replacement scalar or escaped sequences; this pass guards against any
     /// remaining unpaired surrogate scalars before encoding.
     public static func sanitizeSurrogates(_ messages: [Message]) -> [Message] {
+        sanitizeSurrogates(messages, transform: sanitize)
+    }
+
+    static func sanitizeSurrogates(
+        _ messages: [Message],
+        transform: (String) -> String
+    ) -> [Message] {
         messages.map { message in
             switch message {
             case .user(var u):
                 u.content = u.content.map { block in
                     if case .text(var t) = block {
-                        t.text = sanitize(t.text)
+                        t.text = transform(t.text)
                         return .text(t)
                     }
                     return block
@@ -495,13 +502,13 @@ public enum TransformMessages {
                 a.content = a.content.map { block in
                     switch block {
                     case .text(var t):
-                        t.text = sanitize(t.text)
+                        t.text = transform(t.text)
                         return .text(t)
                     case .thinking(var th):
                         if preservesThinkingVerbatim(th) {
                             return .thinking(th)
                         }
-                        th.thinking = sanitize(th.thinking)
+                        th.thinking = transform(th.thinking)
                         return .thinking(th)
                     case .toolCall, .fallback:
                         return block
@@ -511,7 +518,7 @@ public enum TransformMessages {
             case .toolResult(var r):
                 r.content = r.content.map { block in
                     if case .text(var t) = block {
-                        t.text = sanitize(t.text)
+                        t.text = transform(t.text)
                         return .text(t)
                     }
                     return block

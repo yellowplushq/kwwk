@@ -441,9 +441,9 @@ struct TransformMessagesTests {
         #expect(text(out[1]) == ["naïve"])
     }
 
-    @Test("sanitizeSurrogates preserves signed and redacted thinking blocks verbatim")
+    @Test("sanitizeSurrogates skips signed and redacted thinking blocks while still transforming unsigned thinking and text")
     func sanitizeSkipsSignedAndRedactedThinking() {
-        let signed = ThinkingContent(thinking: "signed reasoning \u{1F600}", thinkingSignature: "sig-abc123")
+        let signed = ThinkingContent(thinking: "signed reasoning", thinkingSignature: "sig-abc123")
         let redacted = ThinkingContent(thinking: "[redacted]", thinkingSignature: nil, redacted: true)
         let unsigned = ThinkingContent(thinking: "unsigned reasoning", thinkingSignature: nil)
         let emptySig = ThinkingContent(thinking: "empty sig reasoning", thinkingSignature: "")
@@ -459,11 +459,23 @@ struct TransformMessagesTests {
                 .thinking(redacted),
                 .thinking(unsigned),
                 .thinking(emptySig),
-                .text(TextContent(text: "done")),
+                .text(TextContent(text: "visible text")),
             ]),
         ]
-        let out = TransformMessages.sanitizeSurrogates(msgs)
-        #expect(out == msgs)
+        // Use a mutating probe transform to verify the skip branch directly at runtime
+        // (Swift Strings cannot hold lone UTF-16 surrogates natively).
+        let out = TransformMessages.sanitizeSurrogates(msgs) { _ in "<sanitized>" }
+        guard case .assistant(let result) = out[0] else {
+            Issue.record("expected assistant message")
+            return
+        }
+        #expect(result.content == [
+            .thinking(signed),
+            .thinking(redacted),
+            .thinking(ThinkingContent(thinking: "<sanitized>", thinkingSignature: nil)),
+            .thinking(ThinkingContent(thinking: "<sanitized>", thinkingSignature: "")),
+            .text(TextContent(text: "<sanitized>")),
+        ])
     }
 
     // MARK: - Composition

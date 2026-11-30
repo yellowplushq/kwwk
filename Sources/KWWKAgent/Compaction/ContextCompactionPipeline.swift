@@ -184,6 +184,9 @@ enum ContextCompactionPipeline {
 
             lastTokensAfter = after
             guard attemptIndex < attemptLimit - 1 else { break }
+            // Already collapsed the full compressible prefix; shrinking the tail
+            // further is impossible and must not bump keepRecentTokens back to 1.
+            guard keepRecentTokens > 0, plan.estimatedRecentTokens > 0 else { break }
             let recapTokens = replacement.messages.first.map {
                 ContextTokenEstimator.estimate(message: $0)
             } ?? 0
@@ -603,7 +606,7 @@ enum ContextCompactionPipeline {
         if let plan = CompactionPlanner.plan(
             messages: planningContext.messages,
             keepRecentTokens: keepRecentTokens
-        ) {
+        ) ?? portableRecapPlan(for: request) {
             return Array(planningContext.messages.prefix(plan.firstKeptMessageIndex))
         }
         return planningContext.messages

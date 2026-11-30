@@ -87,6 +87,7 @@ func resetSessionTransientState(
     discardingAttachments snapshot: AttachmentPromptSnapshot? = nil
 ) {
     agent.clearSteeringQueue()
+    agent.resetAutoCompactionBreaker()
     retry.clear()
     if let snapshot {
         attachments.consume(snapshot)

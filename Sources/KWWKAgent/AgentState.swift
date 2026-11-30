@@ -26,6 +26,9 @@ public final class AgentState: Sendable {
         /// Advances whenever `model` is assigned so auto-compaction breakers
         /// immediately reset on model switches (including A -> B -> A).
         var modelRevision: UInt64 = 0
+        /// Advances whenever `thinkingLevel` changes so prefix-bound breakers
+        /// re-evaluate when summary reasoning changes.
+        var thinkingRevision: UInt64 = 0
         var isStreaming: Bool = false
         var streamingMessage: Message?
         var pendingToolCalls: Set<String> = []
@@ -79,7 +82,13 @@ public final class AgentState: Sendable {
 
     public var thinkingLevel: ThinkingLevel {
         get { state.withLockedValue { $0.thinkingLevel } }
-        set { state.withLockedValue { $0.thinkingLevel = newValue } }
+        set {
+            state.withLockedValue {
+                guard $0.thinkingLevel != newValue else { return }
+                $0.thinkingLevel = newValue
+                $0.thinkingRevision &+= 1
+            }
+        }
     }
 
     public var thinkingDisplay: ThinkingDisplay {
@@ -189,7 +198,21 @@ public final class AgentState: Sendable {
         }
     }
 
-    func snapshotModelContext() -> (revision: UInt64, modelRevision: UInt64, context: AgentContext, model: Model) {
+    var modelRevision: UInt64 {
+        state.withLockedValue { $0.modelRevision }
+    }
+
+    var thinkingRevision: UInt64 {
+        state.withLockedValue { $0.thinkingRevision }
+    }
+
+    func snapshotModelContext() -> (
+        revision: UInt64,
+        modelRevision: UInt64,
+        thinkingRevision: UInt64,
+        context: AgentContext,
+        model: Model
+    ) {
         let catalog = state.withLockedValue { $0.toolCatalog }
         // Read the catalog outside the state lock: it takes its own locks.
         let extra = catalog.map { (tools: $0.tools, search: $0.searchTool, instructions: $0.instructions) }
@@ -210,6 +233,7 @@ public final class AgentState: Sendable {
             return (
                 state.contextRevision,
                 state.modelRevision,
+                state.thinkingRevision,
                 AgentContext(systemPrompt: systemPrompt, messages: state.messages, tools: tools),
                 state.model
             )

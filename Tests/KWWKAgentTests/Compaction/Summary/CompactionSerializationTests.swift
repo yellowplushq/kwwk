@@ -86,6 +86,36 @@ struct CompactionSerializationTests {
         #expect(optInBounded.contains("middle elided"))
     }
 
+    @Test("thinking-only assistant message serializes cleanly without thinking key under default config")
+    func thinkingOnlyAssistantMessageOmitsThinkingKeyByDefault() throws {
+        let messages: [Message] = [
+            .assistant(AssistantMessage(
+                content: [
+                    .thinking(ThinkingContent(thinking: "internal chain of thought only", thinkingSignature: "sig-1")),
+                ],
+                api: "faux",
+                provider: "faux",
+                model: "faux",
+                stopReason: .stop
+            )),
+        ]
+
+        let defaultConfig = AgentContextCompactionConfig()
+        let serialized = CompactionTranscriptSerializer.serialize(
+            messages,
+            limits: defaultConfig.transcriptLimits
+        )
+        #expect(!serialized.contains(#""thinking""#))
+        #expect(!serialized.contains("internal chain of thought only"))
+        #expect(!serialized.contains("[content elided"))
+
+        let data = try #require(serialized.data(using: .utf8))
+        let json = try JSONDecoder().decode([String: JSONValue].self, from: data)
+        #expect(json["role"] == .string("assistant"))
+        #expect(json["thinking"] == nil)
+        #expect(json["stopReason"] == .string("stop"))
+    }
+
     @Test("recursively removes child session ids from tool result details")
     func redactsChildSessionIdsFromToolDetails() {
         let message = Message.toolResult(ToolResultMessage(

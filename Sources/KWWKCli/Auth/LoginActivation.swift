@@ -73,6 +73,7 @@ func activateFreshLogin(
     }
     let wasLoggedOut = ctx.sessionProviders.slots.isEmpty
     ctx.sessionProviders.upsert(slot)
+    ctx.agent.resetAutoCompactionBreaker()
     if wasLoggedOut {
         // First login of a logged-out session: replace the sentinel model so
         // the user can prompt without an extra /model trip.

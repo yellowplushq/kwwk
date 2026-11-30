@@ -127,37 +127,13 @@ public enum AgentContextCompactor {
         ignoreStreaming: Bool = false,
         cancellation: CancellationHandle? = nil
     ) async -> AgentContextCompactionOutcome {
-        agent.resetAutoCompactionBreaker()
-        return await compactAgentInternal(
-            agent: agent,
-            backgroundManager: backgroundManager,
-            sessionId: sessionId,
-            config: config,
-            targetTokens: targetTokens,
-            additionalMessages: additionalMessages,
-            respectMinimumMessages: respectMinimumMessages,
-            ignoreStreaming: ignoreStreaming,
-            cancellation: cancellation
-        )
-    }
-
-    static func compactAgentInternal(
-        agent: Agent,
-        backgroundManager: BackgroundTaskManager? = nil,
-        sessionId: String?,
-        config: AgentContextCompactionConfig = .init(),
-        targetTokens: Int? = nil,
-        additionalMessages: [Message] = [],
-        respectMinimumMessages: Bool = true,
-        ignoreStreaming: Bool = false,
-        cancellation: CancellationHandle? = nil
-    ) async -> AgentContextCompactionOutcome {
         if cancellation?.isCancelled == true {
             return .failed(AgentContextCompactionError.cancelled.localizedDescription)
         }
         if !ignoreStreaming && agent.state.isStreaming {
             return .refusedAgentBusy
         }
+        agent.resetAutoCompactionBreaker()
 
         let snapshot = agent.state.snapshotModelContext()
         return await compactAgentContext(

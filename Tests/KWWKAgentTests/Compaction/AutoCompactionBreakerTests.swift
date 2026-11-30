@@ -34,7 +34,7 @@ struct AutoCompactionBreakerTests {
 
     @Test("blocking preflight with unchanged model and prefix throws immediately without upstream retry")
     func blockingPreflightShortCircuitsTrippedBreaker() async throws {
-        for failure in [refusalFailure(), authFailure(), quotaFailure()] {
+        for failure in [refusalFailure(), invalidRequestFailure(), authFailure(), quotaFailure()] {
             let model = testModel(id: "breaker-blocking-\(failure.category.rawValue)", contextWindow: 4_000, maxTokens: 500)
             // Input budget is 3_500. Initial prefix is ~3_000 tokens (above 50% threshold, below 3_500).
             // Turn 1 main response adds ~650 tokens, pushing Turn 2 over 3_500 (`isBlockingPreflight == true`)
@@ -227,6 +227,392 @@ struct AutoCompactionBreakerTests {
         }
     }
 
+    @Test("idle compaction honors an already-tripped breaker and records failures into the shared breaker")
+    func idleCompactionSharesBreaker() async throws {
+        let model = testModel(id: "breaker-idle", contextWindow: 4_000, maxTokens: 500)
+        let router = BreakerStreamRouter(summaryAction: .fail(refusalFailure()))
+        let events = BreakerEventLog()
+        let initial: [Message] = [
+            .user(UserMessage(text: "old 1 " + String(repeating: "history ", count: 400))),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "resp 1 " + String(repeating: "history ", count: 400)))],
+                api: model.api,
+                provider: model.provider,
+                model: model.id
+            )),
+            .user(UserMessage(text: "old 2")),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "resp 2"))],
+                api: model.api,
+                provider: model.provider,
+                model: model.id
+            )),
+        ]
+        let agent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(systemPrompt: "main-system", model: model, messages: initial),
+            streamFn: { model, context, _ in
+                let message = await router.response(model: model, context: context)
+                let pair = AssistantMessageStream.makeStream()
+                pair.continuation.end(message)
+                return pair.stream
+            },
+            autoCompact: AgentAutoCompactOptions(
+                threshold: 0.5,
+                config: AgentContextCompactionConfig(
+                    minMessages: 1,
+                    summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),
+                    useNativeCompaction: false
+                )
+            ),
+            idleCompact: AgentIdleCompactOptions(threshold: .ratio(0.01), delay: 3_600)
+        ))
+        defer { agent.retire() }
+        let unsubscribe = agent.subscribe { event, _ in await events.record(event) }
+        defer { unsubscribe() }
+
+        // First idle compaction fails with `.refusal` and trips the shared breaker.
+        let firstOutcome = await agent.compactIfIdle()
+        guard case .failed = firstOutcome else {
+            Issue.record("expected idle compaction failure, got \(String(describing: firstOutcome))")
+            return
+        }
+        #expect(await router.snapshot().summaryCalls == 1)
+        #expect(await events.snapshot().compactStarts == 1)
+        #expect(await events.snapshot().compactEnds == 1)
+        #expect(agent.autoCompactionBreakerState?.category == .refusal)
+
+        // Second idle compaction skips silently with zero network calls and zero compactStart/compactEnd events.
+        let secondOutcome = await agent.compactIfIdle()
+        #expect(secondOutcome == nil)
+        #expect(await router.snapshot().summaryCalls == 1)
+        #expect(await events.snapshot().compactStarts == 1)
+        #expect(await events.snapshot().compactEnds == 1)
+
+        // Subsequent automatic preflight also honors the breaker tripped by idle compaction.
+        try await agent.prompt("turn after idle refusal")
+        #expect(await router.snapshot().summaryCalls == 1)
+        #expect(await router.snapshot().mainCalls == 1)
+        #expect(await events.snapshot().compactStarts == 1)
+        #expect(await events.snapshot().compactEnds == 1)
+    }
+
+    @Test("invalidRequest blocks providerOverflow retries on identical prefix")
+    func invalidRequestBlocksForcedProviderOverflow() async throws {
+        let model = testModel(id: "breaker-invalid-overflow", contextWindow: 4_000, maxTokens: 500)
+        let router = BreakerStreamRouter(
+            summaryAction: .fail(invalidRequestFailure()),
+            mainOverflowOnCall: 2
+        )
+        let agent = makeAgent(
+            model: model,
+            initial: largePrefix(model: model, repeatCount: 600),
+            router: router,
+            threshold: 0.5
+        )
+
+        // Turn 1: non-blocking preflight trips `.invalidRequest` breaker once; main succeeds.
+        try await agent.prompt("turn 1")
+        #expect(await router.snapshot().summaryCalls == 1)
+        #expect(agent.autoCompactionBreakerState?.category == .invalidRequest)
+
+        // Turn 2: main returns provider overflow (forced compaction) with the exact same prefix.
+        // Breaker must suppress another redundant compaction call.
+        try await agent.prompt("turn 2")
+        #expect(await router.snapshot().summaryCalls == 1)
+    }
+
+    @Test("authentication and quota are decoupled from prefix and recover after cooldown or resetsAt")
+    func accountFailuresDecoupledFromPrefixAndRecoverAfterCooldown() async throws {
+        // 1. `.quota` with future `resetsAt` stays blocked across prefix rewrites until `resetsAt` passes.
+        do {
+            let model = testModel(id: "breaker-quota-resets", contextWindow: 4_000, maxTokens: 500)
+            let mono = TestMonotonicClock(initial: 500)
+            let wallNow: TimeInterval = 1_700_000_000
+            let quota = ProviderFailure(
+                message: "usage limit reached",
+                httpStatus: 402,
+                resetsAt: wallNow + 90
+            )
+            let router = BreakerStreamRouter(summaryAction: .fail(quota))
+            let agent = makeAgent(
+                model: model,
+                initial: largePrefix(model: model, repeatCount: 600),
+                router: router,
+                threshold: 0.5
+            )
+            agent.monotonicClock = { mono.now() }
+            agent.wallClock = { Date(timeIntervalSince1970: wallNow) }
+
+            try await agent.prompt("turn 1")
+            #expect(await router.snapshot().summaryCalls == 1)
+            #expect(agent.autoCompactionBreakerState?.compactedPrefixSignature == nil)
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 590)
+
+            // Rewriting the prefix must NOT bypass an active `.quota` breaker.
+            var rewritten = agent.state.messages
+            rewritten[0] = .user(UserMessage(text: "rewritten " + String(repeating: "different ", count: 600)))
+            agent.state.messages = rewritten
+            mono.advance(by: 89)
+            try await agent.prompt("turn 2")
+            #expect(await router.snapshot().summaryCalls == 1)
+
+            // Advancing past `resetsAt` (90s) allows a fresh probe and recovers.
+            mono.advance(by: 1)
+            await router.setSummaryAction(.succeed)
+            try await agent.prompt("turn 3")
+            #expect(await router.snapshot().summaryCalls == 2)
+            #expect(agent.autoCompactionBreakerState == nil)
+        }
+
+        // 2. `.authentication` uses finite cooldown (60s) and also clears immediately on `authResolver` change.
+        do {
+            let model = testModel(id: "breaker-auth-cooldown", contextWindow: 4_000, maxTokens: 500)
+            let mono = TestMonotonicClock(initial: 100)
+            let router = BreakerStreamRouter(summaryAction: .fail(authFailure()))
+            let agent = makeAgent(
+                model: model,
+                initial: largePrefix(model: model, repeatCount: 600),
+                router: router,
+                threshold: 0.5
+            )
+            agent.monotonicClock = { mono.now() }
+
+            try await agent.prompt("turn 1")
+            #expect(await router.snapshot().summaryCalls == 1)
+            #expect(agent.autoCompactionBreakerState?.compactedPrefixSignature == nil)
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 160)
+
+            // Prefix rewrite inside cooldown still skips.
+            var rewritten = agent.state.messages
+            rewritten[0] = .user(UserMessage(text: "other " + String(repeating: "text ", count: 600)))
+            agent.state.messages = rewritten
+            mono.advance(by: 30)
+            try await agent.prompt("turn 2")
+            #expect(await router.snapshot().summaryCalls == 1)
+
+            // Replacing `authResolver` clears breaker immediately without waiting for cooldown.
+            agent.authResolver = { _, _ in nil }
+            #expect(agent.autoCompactionBreakerState == nil)
+            await router.setSummaryAction(.succeed)
+            try await agent.prompt("turn 3")
+            #expect(await router.snapshot().summaryCalls == 2)
+        }
+    }
+
+    @Test("breakerGeneration prevents stale in-flight failure from overwriting a concurrent reset")
+    func staleInFlightFailureDoesNotOverwriteReset() async throws {
+        let model = testModel(id: "breaker-stale-gen", contextWindow: 4_000, maxTokens: 500)
+        let gate = AsyncGate()
+        let agent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(
+                systemPrompt: "main-system",
+                model: model,
+                messages: largePrefix(model: model, repeatCount: 600)
+            ),
+            streamFn: { model, context, _ in
+                let pair = AssistantMessageStream.makeStream()
+                if context.systemPrompt?.contains("durable working-state summary") == true {
+                    await gate.enterAndWait()
+                    let failure = ProviderFailure(message: "content blocked by safety refusal", rawStopReason: "refusal")
+                    pair.continuation.end(AssistantMessage(
+                        content: [],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id,
+                        stopReason: .error,
+                        errorMessage: failure.message,
+                        failure: failure
+                    ))
+                    return pair.stream
+                }
+                pair.continuation.end(AssistantMessage(
+                    content: [.text(TextContent(text: "ok"))],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id
+                ))
+                return pair.stream
+            },
+            autoCompact: AgentAutoCompactOptions(
+                threshold: 0.5,
+                config: AgentContextCompactionConfig(
+                    minMessages: 1,
+                    summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),
+                    useNativeCompaction: false
+                )
+            )
+        ))
+
+        let promptTask = Task { try await agent.prompt("turn 1") }
+        await gate.waitUntilEntered()
+        // Simulate a fresh login / authResolver update / explicit reset while compaction is in flight.
+        agent.resetAutoCompactionBreaker()
+        await gate.release()
+        try await promptTask.value
+
+        #expect(agent.autoCompactionBreakerState == nil)
+    }
+
+    @Test("unclassified emptySummary failures apply transient 30s -> 60s -> 120s backoff")
+    func emptySummaryUsesTransientBackoff() async throws {
+        let model = testModel(id: "breaker-empty-summary", contextWindow: 4_000, maxTokens: 500)
+        let clock = TestMonotonicClock(initial: 2_000)
+        let router = BreakerStreamRouter(summaryAction: .emptyText)
+        let agent = makeAgent(
+            model: model,
+            initial: largePrefix(model: model, repeatCount: 600),
+            router: router,
+            threshold: 0.5
+        )
+        agent.monotonicClock = { clock.now() }
+
+        // First emptySummary fails and enters 30s cooldown (note: chunker may shrink before failing once).
+        try await agent.prompt("turn 1")
+        let callsAfterFirst = await router.snapshot().summaryCalls
+        #expect(callsAfterFirst >= 1)
+        #expect(agent.autoCompactionBreakerState?.consecutiveFailures == 1)
+        #expect(agent.autoCompactionBreakerState?.blockedUntil == 2_030)
+
+        // Inside 30s cooldown: zero additional summary calls.
+        clock.advance(by: 29)
+        try await agent.prompt("turn 2")
+        #expect(await router.snapshot().summaryCalls == callsAfterFirst)
+
+        // After 30s cooldown: retries and escalates to 60s cooldown.
+        clock.advance(by: 1)
+        try await agent.prompt("turn 3")
+        #expect(await router.snapshot().summaryCalls > callsAfterFirst)
+        #expect(agent.autoCompactionBreakerState?.consecutiveFailures == 2)
+        #expect(agent.autoCompactionBreakerState?.blockedUntil == 2_090)
+    }
+
+    @Test("thinkingLevel and autoCompact updates clear prefix-bound deterministic breaker")
+    func thinkingLevelAndAutoCompactResetBreaker() async throws {
+        let model = testModel(id: "breaker-thinking-reset", contextWindow: 4_000, maxTokens: 500)
+        let router = BreakerStreamRouter(summaryAction: .fail(refusalFailure()))
+        let agent = makeAgent(
+            model: model,
+            initial: largePrefix(model: model, repeatCount: 600),
+            router: router,
+            threshold: 0.5
+        )
+
+        try await agent.prompt("turn 1")
+        #expect(await router.snapshot().summaryCalls == 1)
+        #expect(agent.autoCompactionBreakerState?.category == .refusal)
+
+        // Changing `thinkingLevel` invalidates prefix-bound deterministic breaker.
+        agent.state.thinkingLevel = .high
+        try await agent.prompt("turn 2")
+        #expect(await router.snapshot().summaryCalls == 2)
+        #expect(agent.autoCompactionBreakerState?.category == .refusal)
+
+        // Reassigning `autoCompact` clears breaker immediately.
+        agent.autoCompact = agent.autoCompact
+        #expect(agent.autoCompactionBreakerState == nil)
+    }
+
+    @Test("cancellation does not write breaker and rejected manual compactAgent does not clear it")
+    func cancellationDoesNotWriteBreakerAndRejectedCompactPreservesIt() async throws {
+        let model = testModel(id: "breaker-cancel", contextWindow: 4_000, maxTokens: 500)
+        let gate = AsyncGate()
+        let agent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(
+                systemPrompt: "main-system",
+                model: model,
+                messages: largePrefix(model: model, repeatCount: 600)
+            ),
+            streamFn: { model, context, _ in
+                let pair = AssistantMessageStream.makeStream()
+                if context.systemPrompt?.contains("durable working-state summary") == true {
+                    await gate.enterAndWait()
+                    pair.continuation.end(AssistantMessage(
+                        content: [],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id,
+                        stopReason: .aborted,
+                        errorMessage: "Request was aborted"
+                    ))
+                    return pair.stream
+                }
+                pair.continuation.end(AssistantMessage(
+                    content: [.text(TextContent(text: "ok"))],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id
+                ))
+                return pair.stream
+            },
+            autoCompact: AgentAutoCompactOptions(
+                threshold: 0.5,
+                config: AgentContextCompactionConfig(
+                    minMessages: 1,
+                    summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),
+                    useNativeCompaction: false
+                )
+            )
+        ))
+
+        let task = Task { try await agent.prompt("cancel me") }
+        await gate.waitUntilEntered()
+        agent.abort()
+        await gate.release()
+        try await task.value
+
+        #expect(agent.autoCompactionBreakerState == nil)
+
+        // Also verify Nit #1: a cancelled `compactAgent` call does not clear a tripped breaker.
+        let router = BreakerStreamRouter(summaryAction: .fail(refusalFailure()))
+        let tripped = makeAgent(
+            model: model,
+            initial: largePrefix(model: model, repeatCount: 600),
+            router: router,
+            threshold: 0.5
+        )
+        try await tripped.prompt("trip")
+        #expect(tripped.autoCompactionBreakerState?.category == .refusal)
+
+        let cancelled = CancellationHandle()
+        cancelled.cancel(reason: "already cancelled")
+        let rejected = await AgentContextCompactor.compactAgent(
+            agent: tripped,
+            sessionId: "rejected-manual",
+            cancellation: cancelled
+        )
+        guard case .failed = rejected else {
+            Issue.record("expected cancelled manual compact failure")
+            return
+        }
+        #expect(tripped.autoCompactionBreakerState?.category == .refusal)
+    }
+
+    @Test("model A -> B -> A switch resets and re-evaluates breaker cleanly")
+    func modelABASwitchResetsBreaker() async throws {
+        let modelA = testModel(id: "breaker-aba-a", contextWindow: 4_000, maxTokens: 500)
+        let modelB = testModel(id: "breaker-aba-b", contextWindow: 4_000, maxTokens: 500)
+        let router = BreakerStreamRouter(summaryAction: .fail(refusalFailure()))
+        let agent = makeAgent(
+            model: modelA,
+            initial: largePrefix(model: modelA, repeatCount: 600),
+            router: router,
+            threshold: 0.5
+        )
+
+        // Trip breaker on Model A.
+        try await agent.prompt("turn 1")
+        #expect(await router.snapshot().summaryCalls == 1)
+        #expect(agent.autoCompactionBreakerState?.category == .refusal)
+
+        // Switch A -> B -> A (same summaryModelKey as before, but modelRevision advanced).
+        agent.state.model = modelB
+        agent.state.model = modelA
+        await router.setSummaryAction(.succeed)
+        try await agent.prompt("turn 2")
+        #expect(await router.snapshot().summaryCalls == 2)
+        #expect(agent.autoCompactionBreakerState == nil)
+    }
+
     // MARK: - Helpers
 
     private func testModel(id: String, contextWindow: Int, maxTokens: Int) -> Model {
@@ -285,6 +671,10 @@ struct AutoCompactionBreakerTests {
         ProviderFailure(message: "content blocked by safety refusal", rawStopReason: "refusal")
     }
 
+    private func invalidRequestFailure() -> ProviderFailure {
+        ProviderFailure(message: "bad request parameters", httpStatus: 400)
+    }
+
     private func authFailure() -> ProviderFailure {
         ProviderFailure(message: "invalid api key", httpStatus: 401)
     }
@@ -321,18 +711,55 @@ private final class TestMonotonicClock: @unchecked Sendable {
 
 private enum SummaryAction: Sendable {
     case succeed
+    case emptyText
     case fail(ProviderFailure)
+}
+
+private actor AsyncGate {
+    private var entered = false
+    private var released = false
+    private var enterWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func enterAndWait() async {
+        entered = true
+        for waiter in enterWaiters { waiter.resume() }
+        enterWaiters.removeAll()
+        if released { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            releaseWaiters.append(continuation)
+        }
+    }
+
+    func waitUntilEntered() async {
+        if entered { return }
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            enterWaiters.append(continuation)
+        }
+    }
+
+    func release() {
+        released = true
+        for waiter in releaseWaiters { waiter.resume() }
+        releaseWaiters.removeAll()
+    }
 }
 
 private actor BreakerStreamRouter {
     private var summaryAction: SummaryAction
     private let mainResponseText: String
+    private let mainOverflowOnCall: Int?
     private var summaryCalls = 0
     private var mainCalls = 0
 
-    init(summaryAction: SummaryAction, mainResponseText: String = "ok") {
+    init(
+        summaryAction: SummaryAction,
+        mainResponseText: String = "ok",
+        mainOverflowOnCall: Int? = nil
+    ) {
         self.summaryAction = summaryAction
         self.mainResponseText = mainResponseText
+        self.mainOverflowOnCall = mainOverflowOnCall
     }
 
     func setSummaryAction(_ action: SummaryAction) {
@@ -351,6 +778,13 @@ private actor BreakerStreamRouter {
                     provider: model.provider,
                     model: model.id
                 )
+            case .emptyText:
+                return AssistantMessage(
+                    content: [.text(TextContent(text: "   "))],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id
+                )
             case .fail(let failure):
                 return AssistantMessage(
                     content: [],
@@ -365,6 +799,16 @@ private actor BreakerStreamRouter {
         }
 
         mainCalls += 1
+        if mainOverflowOnCall == mainCalls {
+            return AssistantMessage(
+                content: [],
+                api: model.api,
+                provider: model.provider,
+                model: model.id,
+                stopReason: .error,
+                errorMessage: "HTTP 400 context_length_exceeded: maximum context length exceeded"
+            )
+        }
         return AssistantMessage(
             content: [.text(TextContent(text: mainResponseText))],
             api: model.api,

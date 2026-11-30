@@ -96,6 +96,7 @@ let package = Package(
             name: "KWWKAgent",
             dependencies: [
                 "KWWKAI",
+                .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
             ],
             path: "Sources/KWWKAgent"

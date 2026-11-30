@@ -1,3 +1,4 @@
+import Foundation
 import KWWKAI
 import Testing
 @testable import KWWKAgent
@@ -395,6 +396,52 @@ struct CompactionPlannerTests {
         #expect(Array(result.messages.dropFirst()) == Array(withPending[4...]))
     }
 
+    @Test("keepRecentTokens == 0 does not bump budget to 1 or retry when collapsed output still exceeds targetTokens")
+    func keepRecentZeroBreaksWithoutExtraRetryWhenTargetUnmet() async {
+        let model = Model(id: "zero-keep-retry", api: "faux", provider: "faux", contextWindow: 8_000, maxTokens: 1_000)
+        // Trailing unanswered user prompt (~1_100 tokens) is protected verbatim even at keepRecentTokens == 0,
+        // forcing `tokensAfter > targetTokens` (1_200) on the first pass. Without the `keepRecentTokens > 0`
+        // guard, the retry loop would bump keepRecentTokens up from 0 and issue an extra summary call.
+        let messages: [Message] = [
+            .user(UserMessage(text: "turn 1 " + String(repeating: "a", count: 800))),
+            assistant("answer 1 " + String(repeating: "b", count: 800)),
+            .user(UserMessage(text: "small turn 2")),
+            assistant("small answer 2"),
+            .user(UserMessage(text: "pending " + String(repeating: "p", count: 4_400))),
+        ]
+        let callCounter = LockedCounter()
+        let result = await AgentContextCompactor.compactContext(
+            context: AgentContext(systemPrompt: "", messages: messages, tools: []),
+            model: model,
+            sessionId: "zero-keep-retry",
+            config: AgentContextCompactionConfig(
+                minMessages: 1,
+                keepRecentTokens: 0,
+                maxSummaryAttempts: 3,
+                useNativeCompaction: false
+            ),
+            targetTokens: 1_200,
+            streamFn: { model, _, _ in
+                callCounter.increment()
+                let pair = AssistantMessageStream.makeStream()
+                pair.continuation.end(AssistantMessage(
+                    content: [.text(TextContent(text: "## Goal\n" + String(repeating: "summary ", count: 200)))],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id
+                ))
+                return pair.stream
+            }
+        )
+
+        guard case .failure(.failed(let reason)) = result else {
+            Issue.record("expected insufficientReduction failure, got \(result)")
+            return
+        }
+        #expect(reason.contains("above the recovery target"))
+        #expect(callCounter.value == 1)
+    }
+
     private func conversation() -> [Message] {
         [
             .user(UserMessage(text: "old request")),
@@ -419,4 +466,11 @@ struct CompactionPlannerTests {
             source: .compaction
         ))
     }
+}
+
+private final class LockedCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
 }

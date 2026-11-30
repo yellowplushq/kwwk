@@ -1,3 +1,4 @@
+import Crypto
 import Foundation
 import KWWKAI
 import NIOConcurrencyHelpers
@@ -54,7 +55,11 @@ public final class Agent: Sendable {
         var idleCompact: AgentIdleCompactOptions?
         var compactionModel: Model?
         var autoCompactionBreaker: AutoCompactionBreakerState?
+        /// Monotonic generation bumped on every reset or configuration change
+        /// so stale in-flight compaction failures never overwrite newer state.
+        var breakerGeneration: UInt64 = 0
         var monotonicClock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+        var wallClock: @Sendable () -> Date = { Date() }
         var authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?
         var retryBaseDelayMs: UInt64 = 1_000
         var streamsToIrreversibleSink = false
@@ -135,7 +140,13 @@ public final class Agent: Sendable {
     }
     public var autoCompact: AgentAutoCompactOptions? {
         get { lockedState.withLockedValue { $0.autoCompact } }
-        set { lockedState.withLockedValue { $0.autoCompact = newValue } }
+        set {
+            lockedState.withLockedValue {
+                $0.autoCompact = newValue
+                $0.autoCompactionBreaker = nil
+                $0.breakerGeneration &+= 1
+            }
+        }
     }
 
     /// Idle-time compaction. Assigning restarts the idle countdown from now
@@ -157,13 +168,17 @@ public final class Agent: Sendable {
             lockedState.withLockedValue {
                 $0.compactionModel = newValue
                 $0.autoCompactionBreaker = nil
+                $0.breakerGeneration &+= 1
             }
         }
     }
 
     /// Clear any tripped auto-compaction circuit breaker or cooldown backoff.
     public func resetAutoCompactionBreaker() {
-        lockedState.withLockedValue { $0.autoCompactionBreaker = nil }
+        lockedState.withLockedValue {
+            $0.autoCompactionBreaker = nil
+            $0.breakerGeneration &+= 1
+        }
     }
 
     /// Monotonic clock used for auto-compaction cooldown windows.
@@ -173,12 +188,25 @@ public final class Agent: Sendable {
         set { lockedState.withLockedValue { $0.monotonicClock = newValue } }
     }
 
+    /// Wall clock used to compare provider `resetsAt` unix timestamps.
+    /// Exposed internally so unit tests can evaluate quota reset windows deterministically.
+    internal var wallClock: @Sendable () -> Date {
+        get { lockedState.withLockedValue { $0.wallClock } }
+        set { lockedState.withLockedValue { $0.wallClock = newValue } }
+    }
+
     internal var autoCompactionBreakerState: AutoCompactionBreakerState? {
         lockedState.withLockedValue { $0.autoCompactionBreaker }
     }
     public var authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)? {
         get { lockedState.withLockedValue { $0.authResolver } }
-        set { lockedState.withLockedValue { $0.authResolver = newValue } }
+        set {
+            lockedState.withLockedValue {
+                $0.authResolver = newValue
+                $0.autoCompactionBreaker = nil
+                $0.breakerGeneration &+= 1
+            }
+        }
     }
 
     /// Base delay (ms) used for exponential backoff between stream retries.
@@ -424,7 +452,8 @@ internal struct AutoCompactionBreakerState: Sendable, Equatable {
     var category: ProviderFailure.Category
     var summaryModelKey: String
     var modelRevision: UInt64
-    var compactedPrefixSignature: String
+    var thinkingRevision: UInt64
+    var compactedPrefixSignature: String?
     var consecutiveFailures: Int
     var blockedUntil: TimeInterval?
     var lastFailedOutcome: AgentContextCompactionOutcome?
@@ -948,21 +977,29 @@ extension Agent {
             recoveryRatio: autoCompact.config.recoveryRatio
         )
         let summaryModelKey = Self.summaryModelKey(for: summaryModel)
-        let compactedPrefixSignature = Self.compactedPrefixSignature(
-            context: context,
-            reservedMessages: pendingMessages,
-            model: model,
-            config: compactionConfig,
-            targetTokens: recoveryTarget
-        )
+        var cachedPrefixSignature: String??
+        let computePrefixSignature: () -> String? = {
+            if let cached = cachedPrefixSignature { return cached }
+            let computed = Self.compactedPrefixSignature(
+                context: context,
+                reservedMessages: pendingMessages,
+                model: model,
+                config: compactionConfig,
+                targetTokens: recoveryTarget
+            )
+            cachedPrefixSignature = computed
+            return computed
+        }
 
-        switch evaluateAutoCompactionBreaker(
+        let evaluation = evaluateAutoCompactionBreaker(
             summaryModelKey: summaryModelKey,
             modelRevision: stateSnapshot.modelRevision,
-            compactedPrefixSignature: compactedPrefixSignature,
+            thinkingRevision: stateSnapshot.thinkingRevision,
+            prefixSignature: computePrefixSignature,
             isBlockingPreflight: isBlockingPreflight,
             forced: forced
-        ) {
+        )
+        switch evaluation.decision {
         case .allow:
             break
         case .skip:
@@ -1015,13 +1052,17 @@ extension Agent {
                reason == AgentContextCompactionError.cancelled.localizedDescription {
                 throw AgentContextCompactionError.cancelled
             }
-            if let failure = attempt.failure {
+            if case .failed(let reason) = outcome,
+               reason != AgentContextCompactionError.contextChanged.localizedDescription,
+               attempt.failure?.category != .cancelled {
                 recordAutoCompactionFailure(
-                    category: failure.category,
+                    failure: attempt.failure,
                     summaryModelKey: summaryModelKey,
                     modelRevision: stateSnapshot.modelRevision,
-                    compactedPrefixSignature: compactedPrefixSignature,
-                    outcome: outcome
+                    thinkingRevision: stateSnapshot.thinkingRevision,
+                    prefixSignature: computePrefixSignature,
+                    outcome: outcome,
+                    expectedGeneration: evaluation.generation
                 )
             }
             if isBlockingPreflight {
@@ -1056,69 +1097,121 @@ extension Agent {
         return replacement
     }
 
-    private enum AutoCompactionBreakerDecision {
+    enum AutoCompactionBreakerDecision {
         case allow
         case skip
         case failPreflight(AgentContextCompactionOutcome)
     }
 
-    private func evaluateAutoCompactionBreaker(
+    private enum BreakerInspection {
+        case decided(decision: AutoCompactionBreakerDecision, generation: UInt64)
+        case checkPrefix(breaker: AutoCompactionBreakerState, generation: UInt64)
+    }
+
+    func evaluateAutoCompactionBreaker(
         summaryModelKey: String,
         modelRevision: UInt64,
-        compactedPrefixSignature: String,
+        thinkingRevision: UInt64,
+        prefixSignature: () -> String?,
         isBlockingPreflight: Bool,
         forced: Bool
-    ) -> AutoCompactionBreakerDecision {
-        lockedState.withLockedValue { state in
-            guard let breaker = state.autoCompactionBreaker else { return .allow }
+    ) -> (decision: AutoCompactionBreakerDecision, generation: UInt64) {
+        let inspection: BreakerInspection = lockedState.withLockedValue { state in
+            let generation = state.breakerGeneration
+            guard let breaker = state.autoCompactionBreaker else {
+                return .decided(decision: .allow, generation: generation)
+            }
             if breaker.summaryModelKey != summaryModelKey || breaker.modelRevision != modelRevision {
                 state.autoCompactionBreaker = nil
-                return .allow
+                return .decided(decision: .allow, generation: generation)
             }
-            if Self.isDeterministicBreakerCategory(breaker.category) {
-                guard breaker.compactedPrefixSignature == compactedPrefixSignature else {
+            if Self.isPrefixDeterministicCategory(breaker.category) {
+                if breaker.thinkingRevision != thinkingRevision {
                     state.autoCompactionBreaker = nil
-                    return .allow
+                    return .decided(decision: .allow, generation: generation)
                 }
-                if !isBlockingPreflight && !forced {
-                    return .skip
-                }
-                if Self.isHardBlockingBreakerCategory(breaker.category) {
+                return .checkPrefix(breaker: breaker, generation: generation)
+            }
+            if Self.isAccountScopedCategory(breaker.category) {
+                if let blockedUntil = breaker.blockedUntil, state.monotonicClock() < blockedUntil {
                     if isBlockingPreflight {
                         let outcome = breaker.lastFailedOutcome
                             ?? .failed("compaction blocked after \(breaker.category.rawValue) failure")
-                        return .failPreflight(outcome)
+                        return .decided(decision: .failPreflight(outcome), generation: generation)
                     }
-                    return .skip
+                    return .decided(decision: .skip, generation: generation)
                 }
-                return .allow
+                return .decided(decision: .allow, generation: generation)
             }
-            if Self.isTransientBreakerCategory(breaker.category) {
-                if !isBlockingPreflight && !forced,
-                   let blockedUntil = breaker.blockedUntil,
-                   state.monotonicClock() < blockedUntil {
-                    return .skip
+            // Transient or unclassified failure: exponential cooldown on non-blocking preflight.
+            if !isBlockingPreflight && !forced,
+               let blockedUntil = breaker.blockedUntil,
+               state.monotonicClock() < blockedUntil {
+                return .decided(decision: .skip, generation: generation)
+            }
+            return .decided(decision: .allow, generation: generation)
+        }
+
+        switch inspection {
+        case .decided(let decision, let generation):
+            return (decision, generation)
+        case .checkPrefix(let breaker, let generation):
+            let currentSignature = prefixSignature()
+            guard let storedSignature = breaker.compactedPrefixSignature,
+                  let currentSignature,
+                  storedSignature == currentSignature else {
+                lockedState.withLockedValue { state in
+                    if state.breakerGeneration == generation, state.autoCompactionBreaker == breaker {
+                        state.autoCompactionBreaker = nil
+                    }
                 }
-                return .allow
+                return (.allow, generation)
             }
-            return .allow
+            if isBlockingPreflight {
+                let outcome = breaker.lastFailedOutcome
+                    ?? .failed("compaction blocked after \(breaker.category.rawValue) failure")
+                return (.failPreflight(outcome), generation)
+            }
+            return (.skip, generation)
         }
     }
 
-    private func recordAutoCompactionFailure(
-        category: ProviderFailure.Category,
+    func recordAutoCompactionFailure(
+        failure: ProviderFailure?,
         summaryModelKey: String,
         modelRevision: UInt64,
-        compactedPrefixSignature: String,
-        outcome: AgentContextCompactionOutcome
+        thinkingRevision: UInt64,
+        prefixSignature: () -> String?,
+        outcome: AgentContextCompactionOutcome,
+        expectedGeneration: UInt64
     ) {
-        if Self.isDeterministicBreakerCategory(category) {
-            lockedState.withLockedValue { state in
+        let category = failure?.category ?? .unknown
+        guard category != .cancelled else { return }
+
+        // Compute prefix signature lazily and outside the lock only when needed.
+        var computedSignature: String?
+        let usePrefixBreaker: Bool
+        if Self.isPrefixDeterministicCategory(category) {
+            computedSignature = prefixSignature()
+            usePrefixBreaker = computedSignature != nil
+        } else {
+            usePrefixBreaker = false
+        }
+
+        lockedState.withLockedValue { state in
+            guard state.breakerGeneration == expectedGeneration,
+                  self.state.modelRevision == modelRevision else {
+                return
+            }
+
+            if usePrefixBreaker, let signature = computedSignature {
+                guard self.state.thinkingRevision == thinkingRevision else { return }
                 let failures: Int
                 if let existing = state.autoCompactionBreaker,
                    existing.summaryModelKey == summaryModelKey,
                    existing.modelRevision == modelRevision,
-                   existing.compactedPrefixSignature == compactedPrefixSignature,
+                   existing.thinkingRevision == thinkingRevision,
+                   existing.compactedPrefixSignature == signature,
                    existing.category == category {
                     failures = existing.consecutiveFailures + 1
                 } else {
@@ -1128,63 +1221,108 @@ extension Agent {
                     category: category,
                     summaryModelKey: summaryModelKey,
                     modelRevision: modelRevision,
-                    compactedPrefixSignature: compactedPrefixSignature,
+                    thinkingRevision: thinkingRevision,
+                    compactedPrefixSignature: signature,
                     consecutiveFailures: failures,
                     blockedUntil: nil,
                     lastFailedOutcome: outcome
                 )
+                return
             }
-            return
-        }
-        if Self.isTransientBreakerCategory(category) {
-            lockedState.withLockedValue { state in
+
+            if Self.isAccountScopedCategory(category) {
                 let failures: Int
                 if let existing = state.autoCompactionBreaker,
                    existing.summaryModelKey == summaryModelKey,
                    existing.modelRevision == modelRevision,
-                   Self.isTransientBreakerCategory(existing.category) {
+                   existing.category == category {
                     failures = existing.consecutiveFailures + 1
                 } else {
                     failures = 1
                 }
-                let cooldown = Self.transientBreakerCooldown(consecutiveFailures: failures)
+                let cooldown: TimeInterval
+                if category == .quota,
+                   let resetsAt = failure?.resetsAt,
+                   resetsAt.isFinite {
+                    let remaining = resetsAt - state.wallClock().timeIntervalSince1970
+                    cooldown = remaining > 0
+                        ? remaining
+                        : Self.accountBreakerCooldown(category: category, consecutiveFailures: failures)
+                } else {
+                    cooldown = Self.accountBreakerCooldown(category: category, consecutiveFailures: failures)
+                }
                 state.autoCompactionBreaker = AutoCompactionBreakerState(
                     category: category,
                     summaryModelKey: summaryModelKey,
                     modelRevision: modelRevision,
-                    compactedPrefixSignature: compactedPrefixSignature,
+                    thinkingRevision: thinkingRevision,
+                    compactedPrefixSignature: nil,
                     consecutiveFailures: failures,
                     blockedUntil: state.monotonicClock() + cooldown,
                     lastFailedOutcome: outcome
                 )
+                return
             }
+
+            // Transient, unclassified, or encoding-fallback failures: exponential backoff.
+            let failures: Int
+            if let existing = state.autoCompactionBreaker,
+               existing.summaryModelKey == summaryModelKey,
+               existing.modelRevision == modelRevision,
+               !Self.isPrefixDeterministicCategory(existing.category),
+               !Self.isAccountScopedCategory(existing.category) {
+                failures = existing.consecutiveFailures + 1
+            } else {
+                failures = 1
+            }
+            let cooldown = Self.transientBreakerCooldown(consecutiveFailures: failures)
+            state.autoCompactionBreaker = AutoCompactionBreakerState(
+                category: category,
+                summaryModelKey: summaryModelKey,
+                modelRevision: modelRevision,
+                thinkingRevision: thinkingRevision,
+                compactedPrefixSignature: nil,
+                consecutiveFailures: failures,
+                blockedUntil: state.monotonicClock() + cooldown,
+                lastFailedOutcome: outcome
+            )
         }
     }
 
-    private static func isDeterministicBreakerCategory(_ category: ProviderFailure.Category) -> Bool {
+    private static func isPrefixDeterministicCategory(_ category: ProviderFailure.Category) -> Bool {
         switch category {
-        case .refusal, .authentication, .quota, .invalidRequest:
+        case .refusal, .invalidRequest:
             return true
         default:
             return false
         }
     }
 
-    private static func isHardBlockingBreakerCategory(_ category: ProviderFailure.Category) -> Bool {
+    private static func isAccountScopedCategory(_ category: ProviderFailure.Category) -> Bool {
         switch category {
-        case .refusal, .authentication, .quota:
+        case .authentication, .quota:
             return true
         default:
             return false
         }
     }
 
-    private static func isTransientBreakerCategory(_ category: ProviderFailure.Category) -> Bool {
+    private static func accountBreakerCooldown(
+        category: ProviderFailure.Category,
+        consecutiveFailures: Int
+    ) -> TimeInterval {
         switch category {
-        case .rateLimit, .server, .timeout, .transport:
-            return true
+        case .quota:
+            switch consecutiveFailures {
+            case ...1: return 60
+            case 2: return 120
+            default: return 300
+            }
         default:
-            return false
+            switch consecutiveFailures {
+            case ...1: return 60
+            default: return 120
+            }
         }
     }
 
@@ -1196,17 +1334,17 @@ extension Agent {
         }
     }
 
-    private static func summaryModelKey(for model: Model) -> String {
+    static func summaryModelKey(for model: Model) -> String {
         "\(model.provider)|\(model.api)|\(model.id)"
     }
 
-    private static func compactedPrefixSignature(
+    static func compactedPrefixSignature(
         context: AgentContext,
         reservedMessages: [Message],
         model: Model,
         config: AgentContextCompactionConfig,
         targetTokens: Int?
-    ) -> String {
+    ) -> String? {
         let prefix = ContextCompactionPipeline.plannedPrefix(
             context: context,
             reservedMessages: reservedMessages,
@@ -1216,19 +1354,9 @@ extension Agent {
         )
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let payload = (try? encoder.encode(prefix)) ?? Data()
-        // Deterministic 128-bit FNV-1a (two independent lanes) + count + byte length.
-        var h1: UInt64 = 0xcbf29ce484222325
-        var h2: UInt64 = 0x84222325cbf29ce4
-        let prime1: UInt64 = 0x100000001b3
-        let prime2: UInt64 = 0x100000001b5
-        for byte in payload {
-            h1 ^= UInt64(byte)
-            h1 &*= prime1
-            h2 ^= UInt64(byte) &+ 0x9e
-            h2 &*= prime2
-        }
-        return "\(prefix.count):\(payload.count):\(String(h1, radix: 16)):\(String(h2, radix: 16))"
+        guard let payload = try? encoder.encode(prefix) else { return nil }
+        let digest = SHA256.hash(data: payload).map { String(format: "%02x", $0) }.joined()
+        return "\(prefix.count):\(payload.count):\(digest)"
     }
 
     private func automaticRecoveryTarget(
