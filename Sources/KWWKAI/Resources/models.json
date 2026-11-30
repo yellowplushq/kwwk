@@ -9799,44 +9799,6 @@
     }
   },
   "baseten" : {
-    "deepseek-ai\/DeepSeek-V4-Flash-0731" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/inference.baseten.co\/v1",
-      "compat" : {
-        "maxTokensField" : "max_tokens",
-        "sendSessionAffinityHeaders" : true,
-        "supportsLongCacheRetention" : false,
-        "supportsReasoningEffort" : true,
-        "supportsStore" : false,
-        "supportsStrictMode" : true,
-        "supportsUsageInStreaming" : true,
-        "thinkingFormat" : "openai"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.028000000000000001,
-        "cacheWrite" : 0,
-        "input" : 0.13,
-        "output" : 0.26
-      },
-      "id" : "deepseek-ai\/DeepSeek-V4-Flash-0731",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 384000,
-      "name" : "DeepSeek V4 Flash 0731",
-      "provider" : "baseten",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : "max",
-        "medium" : null,
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : null
-      }
-    },
     "deepseek-ai\/DeepSeek-V4-Pro-0813" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/inference.baseten.co\/v1",
@@ -9868,55 +9830,6 @@
       "thinkingLevelMap" : {
         "high" : "high",
         "low" : "low",
-        "max" : "max",
-        "medium" : null,
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : null
-      }
-    },
-    "deepseek-ai\/DeepSeek-V4.1-Flash" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/inference.baseten.co\/v1",
-      "compat" : {
-        "maxTokensField" : "max_tokens",
-        "sendSessionAffinityHeaders" : true,
-        "supportsLongCacheRetention" : false,
-        "supportsReasoningEffort" : true,
-        "supportsStore" : false,
-        "supportsStrictMode" : true,
-        "supportsUsageInStreaming" : true,
-        "thinkingFormat" : "openai"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.0070000000000000001,
-        "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 1.2
-      },
-      "id" : "deepseek-ai\/DeepSeek-V4.1-Flash",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 262144,
-      "name" : "DeepSeek V4.1 Flash",
-      "provider" : "baseten",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : null,
         "max" : "max",
         "medium" : null,
         "minimal" : null,
@@ -10020,55 +9933,6 @@
         "minimal" : null,
         "off" : "none",
         "xhigh" : "xhigh"
-      }
-    },
-    "deepseek-ai\/DeepSeek-V4.1-Flash-Fast" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/inference.baseten.co\/v1",
-      "compat" : {
-        "maxTokensField" : "max_tokens",
-        "sendSessionAffinityHeaders" : true,
-        "supportsLongCacheRetention" : false,
-        "supportsReasoningEffort" : true,
-        "supportsStore" : false,
-        "supportsStrictMode" : true,
-        "supportsUsageInStreaming" : true,
-        "thinkingFormat" : "openai"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.014,
-        "cacheWrite" : 0,
-        "input" : 0.6,
-        "output" : 2.4
-      },
-      "id" : "deepseek-ai\/DeepSeek-V4.1-Flash-Fast",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 131072,
-      "name" : "DeepSeek V4.1 Flash Fast",
-      "provider" : "baseten",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : null,
-        "max" : "max",
-        "medium" : null,
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : null
       }
     },
     "meta-models\/muse-spark-open" : {
@@ -10218,44 +10082,6 @@
         "xhigh" : null
       }
     },
-    "nvidia\/NVIDIA-Nemotron-3-Ultra-550B-A55B" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/inference.baseten.co\/v1",
-      "compat" : {
-        "maxTokensField" : "max_tokens",
-        "sendSessionAffinityHeaders" : true,
-        "supportsLongCacheRetention" : false,
-        "supportsReasoningEffort" : true,
-        "supportsStore" : false,
-        "supportsStrictMode" : true,
-        "supportsUsageInStreaming" : true,
-        "thinkingFormat" : "openai"
-      },
-      "contextWindow" : 202800,
-      "cost" : {
-        "cacheRead" : 0.12,
-        "cacheWrite" : 0,
-        "input" : 0.6,
-        "output" : 2.4
-      },
-      "id" : "nvidia\/NVIDIA-Nemotron-3-Ultra-550B-A55B",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 202800,
-      "name" : "Nemotron 3 Ultra",
-      "provider" : "baseten",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : null,
-        "max" : null,
-        "medium" : null,
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : null
-      }
-    },
     "nvidia\/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/inference.baseten.co\/v1",
@@ -10308,44 +10134,6 @@
         "minimal" : null,
         "off" : "off",
         "xhigh" : null
-      }
-    },
-    "openai\/gpt-oss-120b" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/inference.baseten.co\/v1",
-      "compat" : {
-        "maxTokensField" : "max_tokens",
-        "sendSessionAffinityHeaders" : true,
-        "supportsLongCacheRetention" : false,
-        "supportsReasoningEffort" : true,
-        "supportsStore" : false,
-        "supportsStrictMode" : true,
-        "supportsUsageInStreaming" : true,
-        "thinkingFormat" : "openai"
-      },
-      "contextWindow" : 128072,
-      "cost" : {
-        "cacheRead" : 0.1,
-        "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.5
-      },
-      "id" : "openai\/gpt-oss-120b",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 128072,
-      "name" : "OpenAI GPT 120B",
-      "provider" : "baseten",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : "max",
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : "none",
-        "xhigh" : "xhigh"
       }
     },
     "reflection\/Beam-1.0" : {
@@ -10417,49 +10205,6 @@
       ],
       "maxTokens" : 262144,
       "name" : "GLM 5.2",
-      "provider" : "baseten",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : null,
-        "max" : "max",
-        "medium" : null,
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : null
-      }
-    },
-    "zai-org\/GLM-5.2-Fast" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/inference.baseten.co\/v1",
-      "compat" : {
-        "chatTemplateArgs" : {
-          "enable_thinking" : {
-            "$var" : "thinking.enabled"
-          }
-        },
-        "maxTokensField" : "max_tokens",
-        "sendSessionAffinityHeaders" : true,
-        "supportsLongCacheRetention" : false,
-        "supportsReasoningEffort" : true,
-        "supportsStore" : false,
-        "supportsStrictMode" : true,
-        "supportsUsageInStreaming" : true,
-        "thinkingFormat" : "baseten"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.21,
-        "cacheWrite" : 0,
-        "input" : 2.1,
-        "output" : 6.6
-      },
-      "id" : "zai-org\/GLM-5.2-Fast",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 262144,
-      "name" : "GLM 5.2 Fast",
       "provider" : "baseten",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -18704,28 +18449,6 @@
       "provider" : "huggingface",
       "reasoning" : true
     },
-    "deepseek-ai\/DeepSeek-R1" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 64000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.7,
-        "output" : 2.5
-      },
-      "id" : "deepseek-ai\/DeepSeek-R1",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 32768,
-      "name" : "DeepSeek-R1",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
     "deepseek-ai\/DeepSeek-R1-0528" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -18942,7 +18665,7 @@
         "cacheRead" : 0,
         "cacheWrite" : 0,
         "input" : 0.888188,
-        "output" : 1.5082
+        "output" : 1.5069
       },
       "id" : "deepseek-ai\/DeepSeek-V4-Pro",
       "input" : [
@@ -19045,8 +18768,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.050000000000000003,
-        "output" : 0.3
+        "input" : 0.040000000000000001,
+        "output" : 0.1
       },
       "id" : "deepseek-ai\/DeepSeek-V4.1-Flash-1017",
       "input" : [
@@ -19186,8 +18909,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.070000000000000007,
-        "output" : 0.24
+        "input" : 0.067500000000000004,
+        "output" : 0.225
       },
       "id" : "google\/gemma-4-26B-A4B-it",
       "input" : [
@@ -19253,7 +18976,7 @@
         "cacheRead" : 0,
         "cacheWrite" : 0,
         "input" : 0.059999999999999998,
-        "output" : 0.15
+        "output" : 0.25
       },
       "id" : "ibm-granite\/granite-4.2-8b",
       "input" : [
@@ -19295,28 +19018,6 @@
       "provider" : "huggingface",
       "reasoning" : true
     },
-    "inclusionAI\/Ling-3.0-flash-Fin" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 262144,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.074999999999999997,
-        "output" : 0.22
-      },
-      "id" : "inclusionAI\/Ling-3.0-flash-Fin",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 32768,
-      "name" : "Ling 3.0 Flash Fin",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
     "inclusionAI\/Ling-3.0-flash-VL" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -19350,28 +19051,6 @@
       "provider" : "huggingface",
       "reasoning" : true
     },
-    "inclusionAI\/Ling-3.1-flash" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 1000000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 0.9
-      },
-      "id" : "inclusionAI\/Ling-3.1-flash",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 32768,
-      "name" : "Ling 3.1 Flash",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
     "inclusionAI\/LingSante-3.1-air-VL" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -19402,6 +19081,28 @@
       },
       "maxTokens" : 32768,
       "name" : "LingSante 3.1 Air VL",
+      "provider" : "huggingface",
+      "reasoning" : true
+    },
+    "LiquidAI\/LFM2.5-24B-A2B" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
+      "compat" : {
+        "supportsStrictMode" : true
+      },
+      "contextWindow" : 128000,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0.050000000000000003,
+        "output" : 0.7
+      },
+      "id" : "LiquidAI\/LFM2.5-24B-A2B",
+      "input" : [
+        "text"
+      ],
+      "maxTokens" : 128000,
+      "name" : "LFM2.5 24B A2B",
       "provider" : "huggingface",
       "reasoning" : true
     },
@@ -19449,28 +19150,6 @@
       "provider" : "huggingface",
       "reasoning" : false
     },
-    "meta-llama\/Llama-3.2-1B-Instruct" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 60000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.027,
-        "output" : 0.201
-      },
-      "id" : "meta-llama\/Llama-3.2-1B-Instruct",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 32000,
-      "name" : "Llama 3.2 1B Instruct",
-      "provider" : "huggingface",
-      "reasoning" : false
-    },
     "meta-llama\/Llama-3.2-3B-Instruct" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -19503,8 +19182,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.22,
-        "output" : 0.5
+        "input" : 0.1,
+        "output" : 0.32
       },
       "id" : "meta-llama\/Llama-3.3-70B-Instruct",
       "input" : [
@@ -19664,50 +19343,6 @@
         "off" : null,
         "xhigh" : "xhigh"
       }
-    },
-    "MiniMaxAI\/MiniMax-M2" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 204800,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 1.2
-      },
-      "id" : "MiniMaxAI\/MiniMax-M2",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 131072,
-      "name" : "MiniMax-M2",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
-    "MiniMaxAI\/MiniMax-M2.1" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 204800,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 1.2
-      },
-      "id" : "MiniMaxAI\/MiniMax-M2.1",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 131072,
-      "name" : "MiniMax-M2.1",
-      "provider" : "huggingface",
-      "reasoning" : true
     },
     "MiniMaxAI\/MiniMax-M2.5" : {
       "api" : "openai-completions",
@@ -19869,72 +19504,6 @@
         "off" : null,
         "xhigh" : null
       }
-    },
-    "moonshotai\/Kimi-K2-Instruct" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 131072,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.57,
-        "output" : 2.3
-      },
-      "id" : "moonshotai\/Kimi-K2-Instruct",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 16384,
-      "name" : "Kimi-K2-Instruct",
-      "provider" : "huggingface",
-      "reasoning" : false
-    },
-    "moonshotai\/Kimi-K2-Instruct-0905" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 262144,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.6,
-        "output" : 2.5
-      },
-      "id" : "moonshotai\/Kimi-K2-Instruct-0905",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 16384,
-      "name" : "Kimi-K2-Instruct-0905",
-      "provider" : "huggingface",
-      "reasoning" : false
-    },
-    "moonshotai\/Kimi-K2-Thinking" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 262144,
-      "cost" : {
-        "cacheRead" : 0.15,
-        "cacheWrite" : 0,
-        "input" : 0.6,
-        "output" : 2.5
-      },
-      "id" : "moonshotai\/Kimi-K2-Thinking",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 262144,
-      "name" : "Kimi-K2-Thinking",
-      "provider" : "huggingface",
-      "reasoning" : true
     },
     "moonshotai\/Kimi-K2.5" : {
       "api" : "openai-completions",
@@ -20119,28 +19688,6 @@
         "xhigh" : null
       }
     },
-    "NousResearch\/Hermes-3-Llama-3.1-70B" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 131072,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.7,
-        "output" : 0.7
-      },
-      "id" : "NousResearch\/Hermes-3-Llama-3.1-70B",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 16384,
-      "name" : "Hermes 3 70B Instruct",
-      "provider" : "huggingface",
-      "reasoning" : false
-    },
     "nvidia\/NVIDIA-Nemotron-3-Nano-30B-A3B-BF16" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -20280,39 +19827,6 @@
       "provider" : "huggingface",
       "reasoning" : true
     },
-    "nvidia\/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.2,
-        "output" : 0.5
-      },
-      "id" : "nvidia\/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-NVFP4",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 8192,
-      "name" : "Nemotron 3.5 Super VL 120B A12B",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
     "openai\/gpt-oss-20b" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -20406,6 +19920,28 @@
         "xhigh" : null
       }
     },
+    "Qwen\/Qwen2.5-72B-Instruct" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
+      "compat" : {
+        "supportsStrictMode" : true
+      },
+      "contextWindow" : 32768,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0.36,
+        "output" : 0.4
+      },
+      "id" : "Qwen\/Qwen2.5-72B-Instruct",
+      "input" : [
+        "text"
+      ],
+      "maxTokens" : 8192,
+      "name" : "Qwen2.5 72B Instruct",
+      "provider" : "huggingface",
+      "reasoning" : false
+    },
     "Qwen\/Qwen2.5-Coder-32B-Instruct" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -20461,7 +19997,7 @@
       "provider" : "huggingface",
       "reasoning" : false
     },
-    "Qwen\/Qwen3-8B" : {
+    "Qwen\/Qwen3-14B" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
       "compat" : {
@@ -20471,26 +20007,17 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.070000000000000007,
-        "output" : 0.18
+        "input" : 0.1,
+        "output" : 0.22
       },
-      "id" : "Qwen\/Qwen3-8B",
+      "id" : "Qwen\/Qwen3-14B",
       "input" : [
         "text"
       ],
       "maxTokens" : 32768,
-      "name" : "Qwen3 8B",
+      "name" : "Qwen3 14B",
       "provider" : "huggingface",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : null
-      }
+      "reasoning" : true
     },
     "Qwen\/Qwen3-30B-A3B" : {
       "api" : "openai-completions",
@@ -20564,12 +20091,12 @@
       "compat" : {
         "supportsStrictMode" : true
       },
-      "contextWindow" : 131072,
+      "contextWindow" : 262144,
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.14,
-        "output" : 0.8
+        "input" : 0.089999999999999997,
+        "output" : 0.55
       },
       "id" : "Qwen\/Qwen3-235B-A22B-Instruct-2507",
       "input" : [
@@ -20579,28 +20106,6 @@
       "name" : "Qwen3 235B-A22B Instruct 2507",
       "provider" : "huggingface",
       "reasoning" : false
-    },
-    "Qwen\/Qwen3-235B-A22B-Thinking-2507" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 128000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.45,
-        "output" : 3.5
-      },
-      "id" : "Qwen\/Qwen3-235B-A22B-Thinking-2507",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 81920,
-      "name" : "Qwen3-235B-A22B-Thinking-2507",
-      "provider" : "huggingface",
-      "reasoning" : true
     },
     "Qwen\/Qwen3-Coder-30B-A3B-Instruct" : {
       "api" : "openai-completions",
@@ -20642,7 +20147,7 @@
         "text"
       ],
       "maxTokens" : 65536,
-      "name" : "Qwen3-Coder-480B-A35B-Instruct",
+      "name" : "Qwen3-Coder 480B-A35B Instruct",
       "provider" : "huggingface",
       "reasoning" : false
     },
@@ -20687,6 +20192,39 @@
       ],
       "maxTokens" : 32768,
       "name" : "Qwen3-Next-80B-A3B-Instruct",
+      "provider" : "huggingface",
+      "reasoning" : false
+    },
+    "Qwen\/Qwen3-VL-8B-Instruct" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
+      "compat" : {
+        "supportsStrictMode" : true
+      },
+      "contextWindow" : 262144,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0.25,
+        "output" : 0.75
+      },
+      "id" : "Qwen\/Qwen3-VL-8B-Instruct",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 32768,
+      "name" : "Qwen3 VL 8B Instruct",
       "provider" : "huggingface",
       "reasoning" : false
     },
@@ -20855,39 +20393,6 @@
       "provider" : "huggingface",
       "reasoning" : true
     },
-    "Qwen\/Qwen3.5-122B-A10B" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 262144,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.4,
-        "output" : 3.2
-      },
-      "id" : "Qwen\/Qwen3.5-122B-A10B",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 65536,
-      "name" : "Qwen3.5 122B-A10B",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
     "Qwen\/Qwen3.5-397B-A17B" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -20973,8 +20478,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.89
+        "input" : 0.114,
+        "output" : 0.857
       },
       "id" : "Qwen\/Qwen3.6-35B-A3B",
       "input" : [
@@ -21111,48 +20616,6 @@
         "xhigh" : "xhigh"
       }
     },
-    "Qwen\/Qwen3.8-Flash-Next-FP8" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.15,
-        "output" : 0.47
-      },
-      "id" : "Qwen\/Qwen3.8-Flash-Next-FP8",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 131072,
-      "name" : "Qwen3.8 Flash Next",
-      "provider" : "huggingface",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : null,
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : null,
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
-    },
     "reflection\/Beam-1.0-501B-A23B" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -21217,101 +20680,6 @@
       "provider" : "huggingface",
       "reasoning" : false
     },
-    "stepfun-ai\/Step-3.5-Flash" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 262144,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.3
-      },
-      "id" : "stepfun-ai\/Step-3.5-Flash",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 256000,
-      "name" : "Step 3.5 Flash",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
-    "stepfun-ai\/Step-3.7-Flash" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 262144,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.2,
-        "output" : 1.15
-      },
-      "id" : "stepfun-ai\/Step-3.7-Flash",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 256000,
-      "name" : "Step 3.7 Flash",
-      "provider" : "huggingface",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : null,
-        "off" : null,
-        "xhigh" : null
-      }
-    },
-    "tencent\/Hy3" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 262144,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.14,
-        "output" : 0.58
-      },
-      "id" : "tencent\/Hy3",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 128000,
-      "name" : "Hy3",
-      "provider" : "huggingface",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : null,
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : null
-      }
-    },
     "tencent\/Hy4" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -21322,8 +20690,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.7089,
-        "output" : 2.12585
+        "input" : 0.834,
+        "output" : 2.501
       },
       "id" : "tencent\/Hy4",
       "input" : [
@@ -21364,8 +20732,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.070000000000000007,
-        "output" : 0.281
+        "input" : 0.050000000000000003,
+        "output" : 0.2
       },
       "id" : "tencent\/Hy4-flash",
       "input" : [
@@ -21406,8 +20774,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.834,
-        "output" : 2.501
+        "input" : 1.0425,
+        "output" : 3.12625
       },
       "id" : "tencent\/Hy4-preview",
       "input" : [
@@ -21586,68 +20954,6 @@
       "provider" : "huggingface",
       "reasoning" : true
     },
-    "XiaomiMiMo\/MiMo-V2.5" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 262144,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.14,
-        "output" : 0.28
-      },
-      "id" : "XiaomiMiMo\/MiMo-V2.5",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 131072,
-      "name" : "MiMo-V2.5",
-      "provider" : "huggingface",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : "xhigh"
-      }
-    },
-    "XiaomiMiMo\/MiMo-V2.5-Pro" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 1,
-        "output" : 3
-      },
-      "id" : "XiaomiMiMo\/MiMo-V2.5-Pro",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 131072,
-      "name" : "MiMo-V2.5-Pro",
-      "provider" : "huggingface",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : "xhigh"
-      }
-    },
     "XiaomiMiMo\/MiMo-V2.6-Flash-MOPD" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -21741,83 +21047,6 @@
         "xhigh" : "xhigh"
       }
     },
-    "zai-org\/GLM-4.5" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 131072,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.6,
-        "output" : 2.2
-      },
-      "id" : "zai-org\/GLM-4.5",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 98304,
-      "name" : "GLM-4.5",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
-    "zai-org\/GLM-4.5-Air" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 131072,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.13,
-        "output" : 0.85
-      },
-      "id" : "zai-org\/GLM-4.5-Air",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 98304,
-      "name" : "GLM-4.5-Air",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
-    "zai-org\/GLM-4.5V" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 65536,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.6,
-        "output" : 1.8
-      },
-      "id" : "zai-org\/GLM-4.5V",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 16384,
-      "name" : "GLM-4.5V",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
     "zai-org\/GLM-4.6" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -21837,72 +21066,6 @@
       ],
       "maxTokens" : 131072,
       "name" : "GLM-4.6",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
-    "zai-org\/GLM-4.6V" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 131072,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 0.9
-      },
-      "id" : "zai-org\/GLM-4.6V",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 32768,
-      "name" : "GLM-4.6V",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
-    "zai-org\/GLM-4.6V-Flash" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 131072,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 0.9
-      },
-      "id" : "zai-org\/GLM-4.6V-Flash",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 32768,
-      "name" : "GLM-4.6V-Flash",
       "provider" : "huggingface",
       "reasoning" : true
     },
@@ -21972,28 +21135,6 @@
       "provider" : "huggingface",
       "reasoning" : true
     },
-    "zai-org\/GLM-5.1" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 202752,
-      "cost" : {
-        "cacheRead" : 0.2,
-        "cacheWrite" : 0,
-        "input" : 1,
-        "output" : 3.2
-      },
-      "id" : "zai-org\/GLM-5.1",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 131072,
-      "name" : "GLM-5.1",
-      "provider" : "huggingface",
-      "reasoning" : true
-    },
     "zai-org\/GLM-5.2" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -22026,8 +21167,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.069900000000000004,
-        "output" : 1.4
+        "input" : 0.069800000000000001,
+        "output" : 1.32
       },
       "id" : "zai-org\/GLM-5.3",
       "input" : [
@@ -23464,7 +22605,7 @@
         "cacheRead" : 0.01,
         "cacheWrite" : 0,
         "input" : 0.1,
-        "output" : 0.4
+        "output" : 0.3
       },
       "id" : "voxtral-small-2507",
       "input" : [
@@ -23483,7 +22624,7 @@
         "cacheRead" : 0.01,
         "cacheWrite" : 0,
         "input" : 0.1,
-        "output" : 0.4
+        "output" : 0.3
       },
       "id" : "voxtral-small-latest",
       "input" : [
@@ -24246,6 +23387,86 @@
       },
       "maxTokens" : 262144,
       "name" : "MiniMax-M3.1-Flash",
+      "provider" : "nvidia",
+      "reasoning" : true
+    },
+    "mistralai\/mistral-large-4-1t-a52b" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/integrate.api.nvidia.com\/v1",
+      "compat" : {
+        "maxTokensField" : "max_tokens",
+        "supportsLongCacheRetention" : false,
+        "supportsReasoningEffort" : false,
+        "supportsStore" : false,
+        "supportsStrictMode" : false
+      },
+      "contextWindow" : 262144,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "headers" : {
+        "NVCF-POLL-SECONDS" : "3600"
+      },
+      "id" : "mistralai\/mistral-large-4-1t-a52b",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 262144,
+      "name" : "Mistral Large 4",
+      "provider" : "nvidia",
+      "reasoning" : true
+    },
+    "moonshotai\/kimi-k3.1-pro" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/integrate.api.nvidia.com\/v1",
+      "compat" : {
+        "maxTokensField" : "max_tokens",
+        "supportsLongCacheRetention" : false,
+        "supportsReasoningEffort" : false,
+        "supportsStore" : false,
+        "supportsStrictMode" : false
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "headers" : {
+        "NVCF-POLL-SECONDS" : "3600"
+      },
+      "id" : "moonshotai\/kimi-k3.1-pro",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 65536,
+      "name" : "Kimi K3.1 Pro",
       "provider" : "nvidia",
       "reasoning" : true
     },
@@ -28103,10 +27324,10 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/google\/v1beta",
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.1,
+        "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 2,
-        "output" : 10
+        "input" : 4,
+        "output" : 20
       },
       "id" : "gemini-4-argon",
       "input" : [
@@ -28142,10 +27363,10 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/google\/v1beta",
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.1,
+        "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 2,
-        "output" : 10
+        "input" : 4,
+        "output" : 20
       },
       "id" : "gemini-4-carbon",
       "input" : [
@@ -30693,10 +29914,10 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/go\/google\/v1beta",
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.1,
+        "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 2,
-        "output" : 10
+        "input" : 4,
+        "output" : 20
       },
       "id" : "gemini-4-argon",
       "input" : [
@@ -32016,16 +31237,16 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0014419999999999999,
+        "cacheRead" : 0.035000000000000003,
         "cacheWrite" : 0,
-        "input" : 0.045319999999999999,
-        "output" : 0.13596
+        "input" : 0.045600000000000002,
+        "output" : 0.27
       },
       "id" : "~deepseek\/deepseek-v4-flash-latest",
       "input" : [
         "text"
       ],
-      "maxTokens" : 131072,
+      "maxTokens" : 943718,
       "name" : "DeepSeek: DeepSeek V4 Flash Latest",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -32137,10 +31358,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.18,
+        "cacheRead" : 0.14,
         "cacheWrite" : 0,
-        "input" : 0.1824,
-        "output" : 11.0055
+        "input" : 0.1453,
+        "output" : 12.2894
       },
       "id" : "~moonshotai\/kimi-latest",
       "input" : [
@@ -32534,16 +31755,16 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.068900000000000003,
+        "cacheRead" : 0.070300000000000001,
         "cacheWrite" : 0,
-        "input" : 0.069900000000000004,
-        "output" : 1.4
+        "input" : 0.069800000000000001,
+        "output" : 1.32
       },
       "id" : "~z-ai\/glm-latest",
       "input" : [
         "text"
       ],
-      "maxTokens" : 943718,
+      "maxTokens" : 131072,
       "name" : "Z.ai: GLM Latest",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -34677,18 +33898,18 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 128000,
+      "contextWindow" : 163840,
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.571,
-        "output" : 2.286
+        "input" : 0.5,
+        "output" : 2.18
       },
       "id" : "deepseek\/deepseek-r1-0528",
       "input" : [
         "text"
       ],
-      "maxTokens" : 32000,
+      "maxTokens" : 147456,
       "name" : "DeepSeek: R1 0528",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -34816,7 +34037,7 @@
         "cacheRead" : 0.035000000000000003,
         "cacheWrite" : 0,
         "input" : 0.045600000000000002,
-        "output" : 0.3
+        "output" : 0.27
       },
       "id" : "deepseek\/deepseek-v4-flash-0731",
       "input" : [
@@ -34928,8 +34149,8 @@
       "cost" : {
         "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0.86711,
-        "output" : 1.5228
+        "input" : 0.888188,
+        "output" : 1.5069
       },
       "id" : "deepseek\/deepseek-v4-pro",
       "input" : [
@@ -34994,10 +34215,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0010139999999999999,
+        "cacheRead" : 0.017999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.050700000000000002,
-        "output" : 0.2028
+        "input" : 0.050999999999999997,
+        "output" : 0.5669999999999999
       },
       "id" : "deepseek\/deepseek-v4.1-flash",
       "input" : [
@@ -35014,7 +34235,7 @@
           }
         }
       },
-      "maxTokens" : 393216,
+      "maxTokens" : 943718,
       "name" : "DeepSeek: DeepSeek V4.1 Flash",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -35039,10 +34260,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0030000000000000001,
+        "cacheRead" : 0.0060000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.15,
-        "output" : 0.6
+        "input" : 0.3,
+        "output" : 1.2
       },
       "id" : "deepseek\/deepseek-v4.1-flash-1017",
       "input" : [
@@ -36961,30 +36182,6 @@
       "provider" : "openrouter",
       "reasoning" : true
     },
-    "inclusionai\/ling-3.0-tiny" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 262144,
-      "cost" : {
-        "cacheRead" : 0.0030000000000000001,
-        "cacheWrite" : 0,
-        "input" : 0.014999999999999999,
-        "output" : 0.044999999999999998
-      },
-      "id" : "inclusionai\/ling-3.0-tiny",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 250000,
-      "name" : "inclusionAI: Ling 3.0 Tiny",
-      "provider" : "openrouter",
-      "reasoning" : true
-    },
     "inclusionai\/ling-3.1-flash" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
@@ -38650,30 +37847,6 @@
       "provider" : "openrouter",
       "reasoning" : false
     },
-    "moonshotai\/kimi-k2" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 131072,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.57,
-        "output" : 2.3
-      },
-      "id" : "moonshotai\/kimi-k2",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 98304,
-      "name" : "MoonshotAI: Kimi K2 0711",
-      "provider" : "openrouter",
-      "reasoning" : false
-    },
     "moonshotai\/kimi-k2-0905" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
@@ -38905,10 +38078,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.2,
+        "cacheRead" : 0.18,
         "cacheWrite" : 0,
-        "input" : 0.2403,
-        "output" : 8.4023
+        "input" : 0.253,
+        "output" : 8.800000000000001
       },
       "id" : "moonshotai\/kimi-k3.1-pro",
       "input" : [
@@ -39200,13 +38373,13 @@
         "cacheRead" : 0.1,
         "cacheWrite" : 0,
         "input" : 0.5,
-        "output" : 2.2
+        "output" : 2.15
       },
       "id" : "nvidia\/nemotron-3-ultra-550b-a55b",
       "input" : [
         "text"
       ],
-      "maxTokens" : 16384,
+      "maxTokens" : 235929,
       "name" : "NVIDIA: Nemotron 3 Ultra",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -39314,7 +38487,7 @@
         "cacheRead" : 0.02,
         "cacheWrite" : 0,
         "input" : 0.15,
-        "output" : 0.47
+        "output" : 0.45
       },
       "id" : "nvidia\/nemotron-3.5-super-vl",
       "input" : [
@@ -39331,7 +38504,7 @@
           }
         }
       },
-      "maxTokens" : 943718,
+      "maxTokens" : 131072,
       "name" : "NVIDIA: Nemotron 3.5 Super VL",
       "provider" : "openrouter",
       "reasoning" : true
@@ -43669,16 +42842,16 @@
       },
       "contextWindow" : 131072,
       "cost" : {
-        "cacheRead" : 0.029999999999999999,
+        "cacheRead" : 0.037499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.029999999999999999,
-        "output" : 0.13
+        "input" : 0.074999999999999997,
+        "output" : 0.3
       },
       "id" : "openai\/gpt-oss-20b",
       "input" : [
         "text"
       ],
-      "maxTokens" : 117964,
+      "maxTokens" : 65536,
       "name" : "OpenAI: gpt-oss-20b",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -44573,33 +43746,6 @@
       "provider" : "openrouter",
       "reasoning" : false
     },
-    "qwen\/qwen3-235b-a22b-thinking-2507" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 128000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.45,
-        "output" : 3.5
-      },
-      "id" : "qwen\/qwen3-235b-a22b-thinking-2507",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 16384,
-      "name" : "Qwen: Qwen3 235B A22B Thinking 2507",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "off" : null
-      }
-    },
     "qwen\/qwen3-coder" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
@@ -44851,10 +43997,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.25
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -44871,7 +44017,7 @@
           }
         }
       },
-      "maxTokens" : 235929,
+      "maxTokens" : 40960,
       "name" : "Qwen: Qwen3.5-9B",
       "provider" : "openrouter",
       "reasoning" : true
@@ -45459,7 +44605,7 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 262144,
+      "contextWindow" : 1000000,
       "cost" : {
         "cacheRead" : 0.25,
         "cacheWrite" : 0,
@@ -45470,7 +44616,7 @@
       "input" : [
         "text"
       ],
-      "maxTokens" : 65536,
+      "maxTokens" : 900000,
       "name" : "Qwen: Qwen3.8 2.4T A95B",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -46532,8 +45678,8 @@
       "cost" : {
         "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 1
+        "input" : 0.15,
+        "output" : 0.5
       },
       "id" : "thinkingmachines\/inkling-2-small",
       "input" : [
@@ -47524,12 +46670,12 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 204800,
+      "contextWindow" : 202752,
       "cost" : {
-        "cacheRead" : 0.11,
+        "cacheRead" : 0.080000000000000002,
         "cacheWrite" : 0,
-        "input" : 0.6,
-        "output" : 2.2
+        "input" : 0.4,
+        "output" : 1.75
       },
       "id" : "z-ai\/glm-4.7",
       "input" : [
@@ -47646,10 +46792,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.14,
+        "cacheRead" : 0.0060000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.62,
-        "output" : 2.42
+        "input" : 0.0070000000000000001,
+        "output" : 6.8
       },
       "id" : "z-ai\/glm-5.2",
       "input" : [
@@ -47657,39 +46803,6 @@
       ],
       "maxTokens" : 943718,
       "name" : "Z.ai: GLM 5.2",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : null,
-        "max" : null,
-        "medium" : null,
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : "xhigh"
-      }
-    },
-    "z-ai\/glm-5.2:batch" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.109,
-        "cacheWrite" : 0,
-        "input" : 0.322,
-        "output" : 0.989
-      },
-      "id" : "z-ai\/glm-5.2:batch",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 943718,
-      "name" : "Z.ai: GLM 5.2 (batch)",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -47743,12 +46856,12 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 1048575,
+      "contextWindow" : 1048576,
       "cost" : {
         "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.15,
-        "output" : 0.5
+        "input" : 0.0356,
+        "output" : 0.081500000000000003
       },
       "id" : "z-ai\/glm-5.3-flash",
       "input" : [
@@ -47765,7 +46878,7 @@
           }
         }
       },
-      "maxTokens" : 943717,
+      "maxTokens" : 131072,
       "name" : "Z.ai: GLM 5.3 Flash",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -48040,7 +47153,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "high" : "high",
-        "low" : null,
+        "low" : "low",
         "max" : "max",
         "medium" : null,
         "minimal" : null,
@@ -48108,7 +47221,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "high" : "high",
-        "low" : null,
+        "low" : "low",
         "max" : "max",
         "medium" : null,
         "minimal" : null,
@@ -48769,7 +47882,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "high" : "high",
-        "low" : null,
+        "low" : "low",
         "max" : "max",
         "medium" : null,
         "minimal" : null,
@@ -48837,7 +47950,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "high" : "high",
-        "low" : null,
+        "low" : "low",
         "max" : "max",
         "medium" : null,
         "minimal" : null,
@@ -49498,7 +48611,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "high" : "high",
-        "low" : null,
+        "low" : "low",
         "max" : "max",
         "medium" : null,
         "minimal" : null,
@@ -49566,7 +48679,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "high" : "high",
-        "low" : null,
+        "low" : "low",
         "max" : "max",
         "medium" : null,
         "minimal" : null,
@@ -49992,7 +49105,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "high" : "high",
-        "low" : null,
+        "low" : "low",
         "max" : "max",
         "medium" : null,
         "minimal" : null,
@@ -50060,7 +49173,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "high" : "high",
-        "low" : null,
+        "low" : "low",
         "max" : "max",
         "medium" : null,
         "minimal" : null,
@@ -56943,10 +56056,10 @@
       },
       "contextWindow" : 1000000,
       "cost" : {
-        "cacheRead" : 0,
+        "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0,
-        "output" : 0
+        "input" : 1,
+        "output" : 5.2
       },
       "id" : "humansand\/ampersand-v0.1",
       "input" : [
@@ -62917,10 +62030,10 @@
       },
       "contextWindow" : 1024000,
       "cost" : {
-        "cacheRead" : 0.0015,
+        "cacheRead" : 0.0030000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.035000000000000003,
-        "output" : 0.1405
+        "input" : 0.070000000000000007,
+        "output" : 0.281
       },
       "id" : "tencent\/hy4-flash",
       "input" : [
