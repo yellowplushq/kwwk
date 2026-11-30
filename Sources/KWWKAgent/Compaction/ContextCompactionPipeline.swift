@@ -568,15 +568,58 @@ enum ContextCompactionPipeline {
         return ContextTokenEstimator.estimate(context: measured, model: model).effective
     }
 
+    static func plannedPrefix(
+        context: AgentContext,
+        reservedMessages: [Message],
+        model: Model,
+        config: AgentContextCompactionConfig,
+        targetTokens: Int?
+    ) -> [Message] {
+        var planningContext = context
+        if TranscriptTools.hasSystemMessages(context.messages) {
+            planningContext.messages = TranscriptTools.withoutSystemMessages(context.messages)
+        }
+        let request = ContextCompactionPipelineRequest(
+            context: planningContext,
+            reservedMessages: reservedMessages,
+            contextModel: model,
+            summaryModel: model,
+            backgroundManager: nil,
+            sessionId: nil,
+            config: config,
+            targetTokens: targetTokens,
+            summaryReasoning: nil,
+            authResolver: nil,
+            transformContext: nil,
+            convertToLlm: nil,
+            stream: nil,
+            cancellation: nil
+        )
+        let recapTokenBudget = maximumRecapTokenBudget(for: request)
+        let keepRecentTokens = initialRecentTokenBudget(
+            for: request,
+            recapTokenBudget: recapTokenBudget
+        )
+        if let plan = CompactionPlanner.plan(
+            messages: planningContext.messages,
+            keepRecentTokens: keepRecentTokens
+        ) {
+            return Array(planningContext.messages.prefix(plan.firstKeptMessageIndex))
+        }
+        return planningContext.messages
+    }
+
     private static func initialRecentTokenBudget(
         for request: ContextCompactionPipelineRequest,
         recapTokenBudget: Int
     ) -> Int {
+        let configured = max(0, request.config.keepRecentTokens)
+        guard configured > 0 else { return 0 }
         guard let target = request.targetTokens else {
-            return max(1, request.config.keepRecentTokens)
+            return configured
         }
         return min(
-            max(1, request.config.keepRecentTokens),
+            configured,
             max(
                 1,
                 target

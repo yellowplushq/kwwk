@@ -35,7 +35,9 @@ struct AgentContextCompactorTests {
         #expect(rendered.contains(#""name":"read_log""#))
         #expect(rendered.contains("middle elided"))
         #expect(rendered.contains("original UTF-8 bytes: 20"))
-        #expect(rendered.contains("private reasoning"))
+        #expect(!rendered.contains("private reasoning"))
+        #expect(!rendered.contains(#""thinking""#))
+        #expect(!rendered.contains("[content elided"))
     }
 
     @Test("shakeToolOutputs collapses oversized results, keeps small ones, is idempotent")

@@ -23,6 +23,9 @@ public final class AgentState: Sendable {
         /// compare-and-swap guard so a summary built from one prompt snapshot can
         /// never replace a newer one.
         var contextRevision: UInt64 = 0
+        /// Advances whenever `model` is assigned so auto-compaction breakers
+        /// immediately reset on model switches (including A -> B -> A).
+        var modelRevision: UInt64 = 0
         var isStreaming: Bool = false
         var streamingMessage: Message?
         var pendingToolCalls: Set<String> = []
@@ -69,6 +72,7 @@ public final class AgentState: Sendable {
             state.withLockedValue {
                 $0.model = newValue
                 $0.contextRevision &+= 1
+                $0.modelRevision &+= 1
             }
         }
     }
@@ -185,7 +189,7 @@ public final class AgentState: Sendable {
         }
     }
 
-    func snapshotModelContext() -> (revision: UInt64, context: AgentContext, model: Model) {
+    func snapshotModelContext() -> (revision: UInt64, modelRevision: UInt64, context: AgentContext, model: Model) {
         let catalog = state.withLockedValue { $0.toolCatalog }
         // Read the catalog outside the state lock: it takes its own locks.
         let extra = catalog.map { (tools: $0.tools, search: $0.searchTool, instructions: $0.instructions) }
@@ -205,6 +209,7 @@ public final class AgentState: Sendable {
             }
             return (
                 state.contextRevision,
+                state.modelRevision,
                 AgentContext(systemPrompt: systemPrompt, messages: state.messages, tools: tools),
                 state.model
             )

@@ -48,7 +48,7 @@ public struct AgentContextCompactionConfig: Sendable {
         summaryWordTarget: Int = 900,
         keepRecentTokens: Int = 20_000,
         messageTextByteLimit: Int = 12_000,
-        thinkingByteLimit: Int = 8_000,
+        thinkingByteLimit: Int = 0,
         toolArgumentByteLimit: Int = 4_000,
         toolDetailsByteLimit: Int = 2_000,
         summaryMaxTokens: Int = 0,
@@ -127,6 +127,31 @@ public enum AgentContextCompactor {
         ignoreStreaming: Bool = false,
         cancellation: CancellationHandle? = nil
     ) async -> AgentContextCompactionOutcome {
+        agent.resetAutoCompactionBreaker()
+        return await compactAgentInternal(
+            agent: agent,
+            backgroundManager: backgroundManager,
+            sessionId: sessionId,
+            config: config,
+            targetTokens: targetTokens,
+            additionalMessages: additionalMessages,
+            respectMinimumMessages: respectMinimumMessages,
+            ignoreStreaming: ignoreStreaming,
+            cancellation: cancellation
+        )
+    }
+
+    static func compactAgentInternal(
+        agent: Agent,
+        backgroundManager: BackgroundTaskManager? = nil,
+        sessionId: String?,
+        config: AgentContextCompactionConfig = .init(),
+        targetTokens: Int? = nil,
+        additionalMessages: [Message] = [],
+        respectMinimumMessages: Bool = true,
+        ignoreStreaming: Bool = false,
+        cancellation: CancellationHandle? = nil
+    ) async -> AgentContextCompactionOutcome {
         if cancellation?.isCancelled == true {
             return .failed(AgentContextCompactionError.cancelled.localizedDescription)
         }
@@ -165,6 +190,36 @@ public enum AgentContextCompactor {
         respectMinimumMessages: Bool = true,
         cancellation: CancellationHandle? = nil
     ) async -> AgentContextCompactionOutcome {
+        await compactAgentContextDetailed(
+            agent: agent,
+            context: context,
+            model: model,
+            summaryModel: summaryModel,
+            expectedContextRevision: expectedContextRevision,
+            backgroundManager: backgroundManager,
+            sessionId: sessionId,
+            config: config,
+            targetTokens: targetTokens,
+            additionalMessages: additionalMessages,
+            respectMinimumMessages: respectMinimumMessages,
+            cancellation: cancellation
+        ).outcome
+    }
+
+    static func compactAgentContextDetailed(
+        agent: Agent,
+        context: AgentContext,
+        model: Model,
+        summaryModel: Model,
+        expectedContextRevision: UInt64,
+        backgroundManager: BackgroundTaskManager? = nil,
+        sessionId: String?,
+        config: AgentContextCompactionConfig = .init(),
+        targetTokens: Int? = nil,
+        additionalMessages: [Message] = [],
+        respectMinimumMessages: Bool = true,
+        cancellation: CancellationHandle? = nil
+    ) async -> AgentContextCompactionAttempt {
         // Deferred tools loaded but not called since the previous compaction
         // leave with the history that loaded them; `tool_search` finds them
         // again. Recording the removal in the compacted context makes the
@@ -186,7 +241,7 @@ public enum AgentContextCompactor {
         let usageCollector = CompactionUsageCollector(onVerbose: onVerbose)
         defer { agent.noteCompactionUsage(usageCollector.usage) }
         let result = await CompactionUsageCollector.$current.withValue(usageCollector) {
-            await compactContext(
+            await compactContextDetailed(
                 context: context,
                 model: model,
                 compactionModel: summaryModel,
@@ -217,21 +272,31 @@ public enum AgentContextCompactor {
             // but before this task resumes. Never let that narrow race replace
             // the live transcript during exit/session retirement.
             if cancellation?.isCancelled == true {
-                return .failed(AgentContextCompactionError.cancelled.localizedDescription)
+                return AgentContextCompactionAttempt(
+                    outcome: .failed(AgentContextCompactionError.cancelled.localizedDescription)
+                )
             }
             guard agent.state.replaceMessages(
                 replacement.messages,
                 ifRevision: expectedContextRevision
             ) else {
-                return .failed(AgentContextCompactionError.contextChanged.localizedDescription)
+                return AgentContextCompactionAttempt(
+                    outcome: .failed(AgentContextCompactionError.contextChanged.localizedDescription)
+                )
             }
             catalog?.unload(unload)
-            return .compacted(
-                messagesCompacted: replacement.messagesCompacted,
-                hasRunningTasksLedger: replacement.hasRunningTasksLedger
+            agent.resetAutoCompactionBreaker()
+            return AgentContextCompactionAttempt(
+                outcome: .compacted(
+                    messagesCompacted: replacement.messagesCompacted,
+                    hasRunningTasksLedger: replacement.hasRunningTasksLedger
+                )
             )
-        case .failure(let failure):
-            return failure.outcome
+        case .failure(let detailed):
+            return AgentContextCompactionAttempt(
+                outcome: detailed.failure.outcome,
+                failure: detailed.providerFailure
+            )
         }
     }
 
@@ -339,12 +404,52 @@ public enum AgentContextCompactor {
         streamFn: StreamFn? = nil,
         cancellation: CancellationHandle? = nil
     ) async -> Result<AgentContextCompactionResult, AgentContextCompactionFailure> {
+        await compactContextDetailed(
+            context: context,
+            model: model,
+            compactionModel: compactionModel,
+            backgroundManager: backgroundManager,
+            sessionId: sessionId,
+            config: config,
+            targetTokens: targetTokens,
+            additionalMessages: additionalMessages,
+            respectMinimumMessages: respectMinimumMessages,
+            summaryReasoning: summaryReasoning,
+            authResolver: authResolver,
+            transformContext: transformContext,
+            convertToLlm: convertToLlm,
+            streamFn: streamFn,
+            cancellation: cancellation
+        ).mapError(\.failure)
+    }
+
+    static func compactContextDetailed(
+        context: AgentContext,
+        model: Model,
+        compactionModel: Model? = nil,
+        backgroundManager: BackgroundTaskManager? = nil,
+        sessionId: String?,
+        config: AgentContextCompactionConfig = .init(),
+        targetTokens: Int? = nil,
+        additionalMessages: [Message] = [],
+        respectMinimumMessages: Bool = true,
+        summaryReasoning: ReasoningLevel? = nil,
+        authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)? = nil,
+        transformContext: TransformContextHook? = nil,
+        convertToLlm: ConvertToLlmHook? = nil,
+        streamFn: StreamFn? = nil,
+        cancellation: CancellationHandle? = nil
+    ) async -> Result<AgentContextCompactionResult, DetailedCompactionFailure> {
         if cancellation?.isCancelled == true || Task.isCancelled {
-            return .failure(.failed(AgentContextCompactionError.cancelled.localizedDescription))
+            return .failure(DetailedCompactionFailure(
+                failure: .failed(AgentContextCompactionError.cancelled.localizedDescription)
+            ))
         }
         if respectMinimumMessages,
            TransformMessages.expandNativeCompaction(context.messages, model: model).count < config.minMessages {
-            return .failure(.tooFewMessages(count: context.messages.count))
+            return .failure(DetailedCompactionFailure(
+                failure: .tooFewMessages(count: context.messages.count)
+            ))
         }
 
         do {
@@ -368,10 +473,21 @@ public enum AgentContextCompactor {
             )
             return .success(result)
         } catch ContextCompactionPipelineError.noCompressibleMessages {
-            return .failure(.tooFewMessages(count: context.messages.count))
+            return .failure(DetailedCompactionFailure(
+                failure: .tooFewMessages(count: context.messages.count)
+            ))
         } catch {
             let reason = error.displayDescription
-            return .failure(.failed(reason))
+            let providerFailure: ProviderFailure? = {
+                if error is CancellationError || error is AgentContextCompactionError {
+                    return nil
+                }
+                return ProviderFailure.capture(error)
+            }()
+            return .failure(DetailedCompactionFailure(
+                failure: .failed(reason),
+                providerFailure: providerFailure
+            ))
         }
     }
 
@@ -564,6 +680,26 @@ public enum AgentContextCompactionFailure: Error, Sendable, Equatable {
         case .tooFewMessages(let count): return .refusedTooFewMessages(count: count)
         case .failed(let reason): return .failed(reason)
         }
+    }
+}
+
+struct AgentContextCompactionAttempt: Sendable, Equatable {
+    let outcome: AgentContextCompactionOutcome
+    let failure: ProviderFailure?
+
+    init(outcome: AgentContextCompactionOutcome, failure: ProviderFailure? = nil) {
+        self.outcome = outcome
+        self.failure = failure
+    }
+}
+
+struct DetailedCompactionFailure: Error, Sendable, Equatable {
+    let failure: AgentContextCompactionFailure
+    let providerFailure: ProviderFailure?
+
+    init(failure: AgentContextCompactionFailure, providerFailure: ProviderFailure? = nil) {
+        self.failure = failure
+        self.providerFailure = providerFailure
     }
 }
 

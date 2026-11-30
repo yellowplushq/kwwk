@@ -42,7 +42,36 @@ enum CompactionPlanner {
             lowerBound: historyStart
         )
 
-        let budget = max(1, keepRecentTokens)
+        if keepRecentTokens <= 0 {
+            if let protectedUserStart {
+                guard protectedUserStart > historyStart else { return nil }
+                let summarized = Array(messages[historyStart..<protectedUserStart])
+                let tail = Array(messages[protectedUserStart...])
+                return CompactionPlan(
+                    previousSummary: previous?.history,
+                    previousTurnPrefixSummary: previous?.turnPrefix,
+                    previousRecapForFacts: previous?.factsSource,
+                    messagesToSummarize: summarized,
+                    turnPrefixToSummarize: [],
+                    recentTail: tail,
+                    firstKeptMessageIndex: protectedUserStart,
+                    estimatedRecentTokens: estimatedTokens(in: tail)
+                )
+            }
+            let turnStart = lastUserIndex(
+                atOrBefore: messages.count - 1,
+                lowerBound: historyStart,
+                messages: messages
+            ) ?? historyStart
+            return wholeTurnSummaryPlan(
+                messages: messages,
+                previousRecap: previous,
+                historyStart: historyStart,
+                turnStart: turnStart
+            )
+        }
+
+        let budget = keepRecentTokens
         var suffixStart = messages.count
         var suffixTokens = 0
 
@@ -260,6 +289,30 @@ enum CompactionPlanner {
     ) -> Int {
         guard candidate < messages.count else { return messages.count }
         var cut = max(candidate, lowerBound)
+
+        // Scan every toolResult in `messages[cut...]` (not just `messages[cut]`):
+        // when a steering `.user` message sits between parallel tool results, a
+        // cut on that `.user` would otherwise orphan the later `.toolResult`.
+        // Repeat until fixed point in case pulling `cut` back exposes an earlier split.
+        while cut > lowerBound {
+            var earliestOwner: Int?
+            for index in cut..<messages.count {
+                guard case .toolResult(let result) = messages[index] else { continue }
+                if let owner = owningAssistantIndex(
+                    for: result.toolCallId,
+                    before: index,
+                    lowerBound: lowerBound,
+                    messages: messages
+                ), owner < cut {
+                    earliestOwner = earliestOwner.map { min($0, owner) } ?? owner
+                }
+            }
+            if let owner = earliestOwner {
+                cut = owner
+            } else {
+                break
+            }
+        }
 
         while cut < messages.count, case .toolResult(let result) = messages[cut] {
             if let owner = owningAssistantIndex(

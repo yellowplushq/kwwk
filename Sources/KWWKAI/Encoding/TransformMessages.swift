@@ -186,6 +186,7 @@ public enum TransformMessages {
     /// is enabled on later turns.
     static func dropsCrossModelThinking(for model: Model) -> Bool {
         if model.behaviorProvider == "anthropic" { return true }
+        if model.api == "anthropic-messages", model.compat?.requiresThinkingAsText != true { return true }
         if URL(string: model.baseURL)?.host?.lowercased() == "api.anthropic.com" { return true }
         let range = NSRange(model.id.startIndex..., in: model.id)
         return claudeModelPattern.firstMatch(in: model.id, range: range) != nil
@@ -497,6 +498,9 @@ public enum TransformMessages {
                         t.text = sanitize(t.text)
                         return .text(t)
                     case .thinking(var th):
+                        if preservesThinkingVerbatim(th) {
+                            return .thinking(th)
+                        }
                         th.thinking = sanitize(th.thinking)
                         return .thinking(th)
                     case .toolCall, .fallback:
@@ -517,6 +521,12 @@ public enum TransformMessages {
                 return message
             }
         }
+    }
+
+    /// Signed or redacted thinking blocks carry provider-verified payloads
+    /// (such as Anthropic cryptographic signatures) that must stay byte-exact.
+    static func preservesThinkingVerbatim(_ thinking: ThinkingContent) -> Bool {
+        thinking.redacted == true || thinking.thinkingSignature?.isEmpty == false
     }
 
     /// Replace any lone surrogate scalars with U+FFFD.

@@ -189,6 +189,37 @@ struct TransformMessagesTests {
         }
     }
 
+    @Test("anthropic-messages relay aliases without claude prefix drop cross-model thinking unless requiresThinkingAsText")
+    func anthropicMessagesRelayAliasDropsCrossModelThinking() {
+        let relayAlias = Model(
+            id: "custom-relay-alias",
+            api: "anthropic-messages",
+            provider: "custom-relay",
+            input: [.text]
+        )
+        var compat = ModelCompat()
+        compat.requiresThinkingAsText = true
+        let compatThinkingAsText = Model(
+            id: "custom-relay-alias",
+            api: "anthropic-messages",
+            provider: "custom-relay",
+            input: [.text],
+            compat: compat
+        )
+        let msgs: [Message] = [assistant([
+            .thinking(ThinkingContent(thinking: "foreign reasoning")),
+            .text(TextContent(text: "answer")),
+        ], provider: "openai", api: "openai-responses", model: "gpt-5")]
+
+        #expect(TransformMessages.dropsCrossModelThinking(for: relayAlias))
+        let dropped = TransformMessages.stripCrossModelThinking(msgs, model: relayAlias)
+        #expect(text(dropped[0]) == ["answer"])
+
+        #expect(!TransformMessages.dropsCrossModelThinking(for: compatThinkingAsText))
+        let downgraded = TransformMessages.stripCrossModelThinking(msgs, model: compatThinkingAsText)
+        #expect(text(downgraded[0]) == ["foreign reasoning", "answer"])
+    }
+
     // MARK: - (c) Error-turn skip
 
     @Test("errored assistant turn is skipped")
@@ -408,6 +439,31 @@ struct TransformMessagesTests {
         let out = TransformMessages.sanitizeSurrogates(msgs)
         #expect(text(out[0]) == ["café \u{1F600}"])
         #expect(text(out[1]) == ["naïve"])
+    }
+
+    @Test("sanitizeSurrogates preserves signed and redacted thinking blocks verbatim")
+    func sanitizeSkipsSignedAndRedactedThinking() {
+        let signed = ThinkingContent(thinking: "signed reasoning \u{1F600}", thinkingSignature: "sig-abc123")
+        let redacted = ThinkingContent(thinking: "[redacted]", thinkingSignature: nil, redacted: true)
+        let unsigned = ThinkingContent(thinking: "unsigned reasoning", thinkingSignature: nil)
+        let emptySig = ThinkingContent(thinking: "empty sig reasoning", thinkingSignature: "")
+
+        #expect(TransformMessages.preservesThinkingVerbatim(signed))
+        #expect(TransformMessages.preservesThinkingVerbatim(redacted))
+        #expect(!TransformMessages.preservesThinkingVerbatim(unsigned))
+        #expect(!TransformMessages.preservesThinkingVerbatim(emptySig))
+
+        let msgs: [Message] = [
+            assistant([
+                .thinking(signed),
+                .thinking(redacted),
+                .thinking(unsigned),
+                .thinking(emptySig),
+                .text(TextContent(text: "done")),
+            ]),
+        ]
+        let out = TransformMessages.sanitizeSurrogates(msgs)
+        #expect(out == msgs)
     }
 
     // MARK: - Composition

@@ -299,6 +299,102 @@ struct CompactionPlannerTests {
         #expect(CompactionPlanner.plan(messages: messages, keepRecentTokens: 20) == nil)
     }
 
+    @Test("toolSafeCut pulls cut back to owning assistant across a steering user message between parallel tool results")
+    func toolSafeCutProtectsToolResultAfterSteeringUserMessage() throws {
+        let call1 = ToolCall(id: "call-1", name: "read", arguments: ["path": "/tmp/a"])
+        let call2 = ToolCall(id: "call-2", name: "read", arguments: ["path": "/tmp/b"])
+        let messages: [Message] = [
+            .user(UserMessage(text: "old request")),
+            assistant("old answer"),
+            .user(UserMessage(text: "run parallel reads")),
+            .assistant(AssistantMessage(
+                content: [.toolCall(call1), .toolCall(call2)],
+                api: "faux",
+                provider: "faux",
+                model: "faux",
+                stopReason: .toolUse
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: call1.id,
+                toolName: call1.name,
+                content: [.text(TextContent(text: "result 1"))]
+            )),
+            .user(UserMessage(text: "steering note mid-batch")),
+            .toolResult(ToolResultMessage(
+                toolCallId: call2.id,
+                toolName: call2.name,
+                content: [.text(TextContent(text: "result 2"))]
+            )),
+            assistant("final answer"),
+        ]
+
+        // Fits under 20_000 so `newestTurnStart` picks index 5 ("steering note mid-batch").
+        // Scanning all toolResults in `messages[5...]` finds `call-2` owned by index 3,
+        // pulling the cut back to index 3 so `call-2` is never orphaned in `recentTail`.
+        let plan = try #require(CompactionPlanner.plan(
+            messages: messages,
+            keepRecentTokens: 20_000
+        ))
+
+        #expect(plan.firstKeptMessageIndex == 3)
+        #expect(plan.messagesToSummarize == Array(messages[0..<3]))
+        #expect(plan.recentTail == Array(messages[3...]))
+        #expect(plan.recentTail.contains(messages[3]))
+        #expect(plan.recentTail.contains(messages[6]))
+    }
+
+    @Test("keepRecentTokens == 0 collapses all completed turns while protecting trailing unanswered user prompts")
+    func keepRecentZeroCollapsesHistoryAndProtectsUnansweredUsers() async throws {
+        let completed = conversation()
+        let fullClearPlan = try #require(CompactionPlanner.plan(
+            messages: completed,
+            keepRecentTokens: 0
+        ))
+        #expect(fullClearPlan.messagesToSummarize == completed)
+        #expect(fullClearPlan.turnPrefixToSummarize.isEmpty)
+        #expect(fullClearPlan.recentTail.isEmpty)
+        #expect(fullClearPlan.firstKeptMessageIndex == completed.count)
+
+        let withPending = completed + [
+            .user(UserMessage(text: "pending-1")),
+            .user(UserMessage(text: "pending-2")),
+        ]
+        let pendingPlan = try #require(CompactionPlanner.plan(
+            messages: withPending,
+            keepRecentTokens: 0
+        ))
+        #expect(pendingPlan.messagesToSummarize == completed)
+        #expect(pendingPlan.recentTail == Array(withPending[4...]))
+        #expect(pendingPlan.firstKeptMessageIndex == 4)
+
+        let onlyPending: [Message] = [
+            .user(UserMessage(text: "only pending")),
+        ]
+        #expect(CompactionPlanner.plan(messages: onlyPending, keepRecentTokens: 0) == nil)
+
+        // End-to-end through ContextCompactionPipeline with keepRecentTokens: 0.
+        let model = Model(id: "zero-keep", api: "faux", provider: "faux", contextWindow: 8_000, maxTokens: 1_000)
+        let result = try await AgentContextCompactor.compactContext(
+            context: AgentContext(systemPrompt: "", messages: withPending, tools: []),
+            model: model,
+            sessionId: "zero-keep",
+            config: AgentContextCompactionConfig(minMessages: 1, keepRecentTokens: 0, useNativeCompaction: false),
+            streamFn: { model, _, _ in
+                let pair = AssistantMessageStream.makeStream()
+                pair.continuation.end(AssistantMessage(
+                    content: [.text(TextContent(text: "## Goal\nfull collapse"))],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id
+                ))
+                return pair.stream
+            }
+        ).get()
+        #expect(result.firstKeptMessageIndex == 4)
+        #expect(result.messages.count == 3) // recap + 2 pending user prompts
+        #expect(Array(result.messages.dropFirst()) == Array(withPending[4...]))
+    }
+
     private func conversation() -> [Message] {
         [
             .user(UserMessage(text: "old request")),

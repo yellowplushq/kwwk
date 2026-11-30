@@ -11,7 +11,7 @@ enum CompactionTranscriptSerializer {
 
         init(
             messageTextBytes: Int = 12_000,
-            thinkingBytes: Int = 8_000,
+            thinkingBytes: Int = 0,
             toolArgumentBytes: Int = 4_000,
             toolResultBytes: Int = 4_000,
             toolDetailsBytes: Int = 2_000
@@ -190,7 +190,7 @@ enum CompactionTranscriptSerializer {
                         text.append(bounded(content.text, byteLimit: limits.messageTextBytes))
                     }
                 case .thinking(let content):
-                    if !content.thinking.isEmpty {
+                    if limits.thinkingBytes > 0, !content.thinking.isEmpty {
                         thinking.append(bounded(content.thinking, byteLimit: limits.thinkingBytes))
                     }
                 case .toolCall(let call):

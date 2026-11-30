@@ -62,7 +62,7 @@ extension Agent {
                         model: snapshot.model
                     )
                 ), cancellation: cancellation)
-                let outcome = await AgentContextCompactor.compactAgent(
+                let outcome = await AgentContextCompactor.compactAgentInternal(
                     agent: self,
                     backgroundManager: backgroundManager,
                     sessionId: sessionId,
