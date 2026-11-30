@@ -184,4 +184,56 @@ struct MCPProtocolTests {
         #expect(described.hasPrefix("Title"))
         #expect(described.contains("MCP server: gh"))
     }
+
+    @Test("serverLabel prefixes tool descriptions and preserves byte-for-byte output when empty")
+    func serverLabelDescription() {
+        let tool = MCPTool(
+            name: "list_events",
+            description: "List calendar events.\nSupports date ranges."
+        )
+        let baseline = "List calendar events.\nSupports date ranges.\n\n(MCP server: calendar_2, tool: list_events)"
+        #expect(MCPToolAdapter.description(server: "calendar_2", tool: tool) == baseline)
+        #expect(MCPToolAdapter.description(server: "calendar_2", tool: tool, serverLabel: nil) == baseline)
+        #expect(MCPToolAdapter.description(server: "calendar_2", tool: tool, serverLabel: "") == baseline)
+        #expect(MCPToolAdapter.description(server: "calendar_2", tool: tool, serverLabel: "   \n\t\r\n  ") == baseline)
+
+        let labeled = MCPToolAdapter.description(
+            server: "calendar_2",
+            tool: tool,
+            serverLabel: "公司日历 · hwang@yellowplus.com"
+        )
+        #expect(labeled == "[公司日历 · hwang@yellowplus.com] \(baseline)")
+        #expect(labeled.split(whereSeparator: \.isNewline).first == "[公司日历 · hwang@yellowplus.com] List calendar events.")
+
+        let multiline = MCPToolAdapter.description(
+            server: "gmail_2",
+            tool: MCPTool(name: "send", title: "Send mail"),
+            serverLabel: "  Work\n\tMail   ·\r\n  hwang@yellowplus.com  "
+        )
+        #expect(multiline == "[Work Mail · hwang@yellowplus.com] Send mail\n\n(MCP server: gmail_2, tool: send)")
+
+        let generic = MCPToolAdapter.description(
+            server: "gmail_2",
+            tool: MCPTool(name: "ping"),
+            serverLabel: "Work"
+        )
+        #expect(generic == "[Work] MCP tool ping\n\n(MCP server: gmail_2, tool: ping)")
+
+        let longLabel = String(repeating: "a", count: 119) + " " + String(repeating: "b", count: 20)
+        let normalized = MCPToolAdapter.normalizeServerLabel(longLabel)
+        #expect(normalized == String(repeating: "a", count: 119))
+        #expect((normalized?.count ?? 0) <= MCPToolAdapter.maxServerLabelLength)
+
+        let exactMax = String(repeating: "x", count: 150)
+        #expect(MCPToolAdapter.normalizeServerLabel(exactMax)?.count == MCPToolAdapter.maxServerLabelLength)
+
+        let agentTool = MCPToolAdapter.makeAgentTool(
+            server: "calendar_2",
+            tool: tool,
+            name: "mcp__calendar_2__list_events",
+            serverLabel: "公司日历 · hwang@yellowplus.com"
+        ) { _, _, _, _ in MCPCallToolResult(content: []) }
+        #expect(agentTool.name == "mcp__calendar_2__list_events")
+        #expect(agentTool.description == labeled)
+    }
 }

@@ -12,7 +12,7 @@ public enum MCPToolExposure: String, Sendable, Hashable, Codable, CaseIterable {
 }
 
 /// How kwwk talks to an MCP server.
-public enum MCPTransportConfig: Sendable, Hashable {
+public enum MCPTransportConfig: Sendable, Hashable, Codable {
     /// Spawn `command` with `args` and speak newline-delimited JSON-RPC over
     /// its stdin/stdout. `env` is added to the inherited environment; a bare
     /// `command` is looked up on the resulting `PATH`. `cwd` nil inherits the
@@ -24,7 +24,7 @@ public enum MCPTransportConfig: Sendable, Hashable {
 
 /// One MCP server. The SDK never reads configuration on its own; callers
 /// build these values (the kwwk TUI parses `mcp.json` into them).
-public struct MCPServerConfig: Sendable, Hashable {
+public struct MCPServerConfig: Sendable, Hashable, Codable {
     /// Server name: letters, digits, `_` and `-`.
     public var name: String
     public var transport: MCPTransportConfig
@@ -45,6 +45,10 @@ public struct MCPServerConfig: Sendable, Hashable {
     /// One line about what the server offers, for the model (the system
     /// prompt's server list).
     public var description: String?
+    /// Optional short human/account label (e.g., `"公司日历 · hwang@yellowplus.com"`)
+    /// injected into each tool's description and `tool_search` summary without
+    /// changing the MCP tool name.
+    public var serverLabel: String?
 
     public init(
         name: String,
@@ -54,7 +58,8 @@ public struct MCPServerConfig: Sendable, Hashable {
         startupTimeoutSeconds: Double = 30,
         toolTimeoutSeconds: Double = MCPClient.defaultRequestTimeoutSeconds,
         toolMaxTotalTimeoutSeconds: Double? = nil,
-        description: String? = nil
+        description: String? = nil,
+        serverLabel: String? = nil
     ) {
         self.name = name
         self.transport = transport
@@ -64,6 +69,7 @@ public struct MCPServerConfig: Sendable, Hashable {
         self.toolTimeoutSeconds = toolTimeoutSeconds
         self.toolMaxTotalTimeoutSeconds = toolMaxTotalTimeoutSeconds
         self.description = description
+        self.serverLabel = serverLabel
     }
 
     /// Effective exposure of one tool: its exact `toolExposure` entry, else

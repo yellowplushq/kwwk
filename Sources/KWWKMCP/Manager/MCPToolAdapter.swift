@@ -162,19 +162,40 @@ public enum MCPToolAdapter {
         _ onProgress: (@Sendable (MCPProgress) -> Void)?
     ) async throws -> MCPCallToolResult
 
+    /// Maximum character count kept from a normalized `serverLabel`.
+    public static let maxServerLabelLength = 120
+
+    /// Trim and collapse whitespace/newlines in a `serverLabel` into a single
+    /// line capped at ``maxServerLabelLength`` characters, returning `nil` when
+    /// empty.
+    public static func normalizeServerLabel(_ label: String?) -> String? {
+        guard let label else { return nil }
+        let collapsed = label
+            .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
+            .joined(separator: " ")
+        guard !collapsed.isEmpty else { return nil }
+        if collapsed.count <= maxServerLabelLength {
+            return collapsed
+        }
+        let truncated = String(collapsed.prefix(maxServerLabelLength))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return truncated.isEmpty ? nil : truncated
+    }
+
     /// Build the agent tool for one MCP tool.
     public static func makeAgentTool(
         server: String,
         tool: MCPTool,
         name: String,
         options: MCPResultOptions = .default,
+        serverLabel: String? = nil,
         call: @escaping Caller
     ) -> AgentTool {
         let toolName = tool.name
         return AgentTool(
             name: name,
             label: "\(server)/\(tool.name)",
-            description: description(server: server, tool: tool),
+            description: description(server: server, tool: tool, serverLabel: serverLabel),
             parameters: parameters(from: tool.inputSchema)
         ) { _, args, cancellation, onUpdate in
             let progress: (@Sendable (MCPProgress) -> Void)?
@@ -196,9 +217,14 @@ public enum MCPToolAdapter {
     }
 
     /// Model-facing description: the tool's description (else its title, else
-    /// a generic line), followed by the server name so tool search can match
-    /// on it.
-    public static func description(server: String, tool: MCPTool) -> String {
+    /// a generic line), prefixed with `[<serverLabel>] ` when a non-empty
+    /// `serverLabel` is provided, followed by the server name so tool search
+    /// can match on it.
+    public static func description(
+        server: String,
+        tool: MCPTool,
+        serverLabel: String? = nil
+    ) -> String {
         let base = tool.description?.trimmingCharacters(in: .whitespacesAndNewlines)
         let text: String
         if let base, !base.isEmpty {
@@ -207,6 +233,9 @@ public enum MCPToolAdapter {
             text = title
         } else {
             text = "MCP tool \(tool.name)"
+        }
+        if let cleanLabel = normalizeServerLabel(serverLabel) {
+            return "[\(cleanLabel)] \(text)\n\n(MCP server: \(server), tool: \(tool.name))"
         }
         return "\(text)\n\n(MCP server: \(server), tool: \(tool.name))"
     }

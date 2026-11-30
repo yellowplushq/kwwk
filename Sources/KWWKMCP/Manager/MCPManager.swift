@@ -258,12 +258,22 @@ public actor MCPManager {
         await client?.close()
     }
 
-    /// Replace a server's configuration and auth: the old connection closes
-    /// and its tools leave until the new one connects.
+    /// Replace a server's configuration and auth. When only metadata
+    /// (`description` or `serverLabel`) changed and `auth` is unchanged, the
+    /// configuration updates in place and tools are rebuilt without closing
+    /// the live connection; otherwise the old connection closes and its tools
+    /// leave until the new one connects.
     public func updateServer(_ config: MCPServerConfig, auth: MCPTransportAuth? = nil) async throws {
         guard !isShutDown else { throw MCPManagerError.shutDown }
-        guard let existing = servers[config.name] else {
+        guard var existing = servers[config.name] else {
             try addServer(config, auth: auth)
+            return
+        }
+        if Self.isMetadataOnlyChange(from: existing.config, to: config),
+           Self.isSameAuth(existing.auth, auth) {
+            existing.config = config
+            servers[config.name] = existing
+            rebuildTools()
             return
         }
         existing.connectTask?.cancel()
@@ -275,6 +285,53 @@ public actor MCPManager {
         rebuildTools()
         await client?.close()
         if started { _ = ensureConnecting(config.name) }
+    }
+
+    private static func isMetadataOnlyChange(from old: MCPServerConfig, to new: MCPServerConfig) -> Bool {
+        old.name == new.name
+            && old.transport == new.transport
+            && old.exposure == new.exposure
+            && old.toolExposure == new.toolExposure
+            && old.startupTimeoutSeconds == new.startupTimeoutSeconds
+            && old.toolTimeoutSeconds == new.toolTimeoutSeconds
+            && old.toolMaxTotalTimeoutSeconds == new.toolMaxTotalTimeoutSeconds
+    }
+
+    private static func isSameAuth(_ lhs: MCPTransportAuth?, _ rhs: MCPTransportAuth?) -> Bool {
+        switch (lhs, rhs) {
+        case (nil, nil):
+            return true
+        case (.provider(let a), .provider(let b)):
+            return isSameProvider(a, b)
+        case (.oauth(let a, let aInteractive), .oauth(let b, let bInteractive)):
+            return aInteractive == bInteractive && isSameProvider(a, b)
+        default:
+            return false
+        }
+    }
+
+    private static func isSameProvider(_ lhs: Any, _ rhs: Any) -> Bool {
+        if let lhsID = classIdentity(lhs), let rhsID = classIdentity(rhs), lhsID == rhsID {
+            return true
+        }
+        func equal<T: Equatable>(_ x: T, _ y: Any) -> Bool {
+            guard let y = y as? T else { return false }
+            return x == y
+        }
+        if let eq = lhs as? any Equatable {
+            return equal(eq, rhs)
+        }
+        return false
+    }
+
+    private static func classIdentity(_ value: Any) -> ObjectIdentifier? {
+        guard type(of: value) is AnyClass else { return nil }
+        #if canImport(ObjectiveC)
+        return ObjectIdentifier(value as AnyObject)
+        #else
+        guard let object = value as? AnyObject else { return nil }
+        return ObjectIdentifier(object)
+        #endif
     }
 
     /// Drop the current connection (if any) and connect again now, e.g.
@@ -644,7 +701,7 @@ public actor MCPManager {
     // MARK: - Tools
 
     private func rebuildTools() {
-        var entries: [(server: String, tool: MCPTool)] = []
+        var entries: [(server: String, serverLabel: String?, tool: MCPTool)] = []
         if !isShutDown {
             for name in order {
                 guard let server = servers[name] else { continue }
@@ -654,8 +711,9 @@ public actor MCPManager {
                 default:
                     break
                 }
+                let serverLabel = MCPToolAdapter.normalizeServerLabel(server.config.serverLabel)
                 for tool in server.tools where server.config.exposure(forTool: tool.name) != .hidden {
-                    entries.append((name, tool))
+                    entries.append((name, serverLabel, tool))
                 }
             }
         }
@@ -668,7 +726,8 @@ public actor MCPManager {
                 server: server,
                 tool: entry.tool,
                 name: names[index],
-                options: resultOptions
+                options: resultOptions,
+                serverLabel: entry.serverLabel
             ) { [weak self] toolName, arguments, cancellation, onProgress in
                 guard let self else { throw MCPManagerError.shutDown }
                 return try await self.callTool(
@@ -680,7 +739,7 @@ public actor MCPManager {
                 )
             }
             result.append(MCPAgentTool(tool: agentTool, server: server))
-            signature.append("\(names[index])\u{0}\(entry.tool.hashValue)")
+            signature.append("\(names[index])\u{0}\(entry.serverLabel ?? "")\u{0}\(entry.tool.hashValue)")
         }
         agentTools = result
         guard signature != toolsSignature else { return }
