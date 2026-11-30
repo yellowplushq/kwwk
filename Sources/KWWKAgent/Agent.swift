@@ -456,6 +456,7 @@ internal struct AutoCompactionBreakerState: Sendable, Equatable {
     var compactedPrefixSignature: String?
     var consecutiveFailures: Int
     var blockedUntil: TimeInterval?
+    var blockedUntilWall: TimeInterval?
     var lastFailedOutcome: AgentContextCompactionOutcome?
 }
 
@@ -1114,7 +1115,8 @@ extension Agent {
         thinkingRevision: UInt64,
         prefixSignature: () -> String?,
         isBlockingPreflight: Bool,
-        forced: Bool
+        forced: Bool,
+        clearOnPrefixMismatch: Bool = true
     ) -> (decision: AutoCompactionBreakerDecision, generation: UInt64) {
         let inspection: BreakerInspection = lockedState.withLockedValue { state in
             let generation = state.breakerGeneration
@@ -1125,15 +1127,18 @@ extension Agent {
                 state.autoCompactionBreaker = nil
                 return .decided(decision: .allow, generation: generation)
             }
-            if Self.isPrefixDeterministicCategory(breaker.category) {
+            if Self.isPrefixDeterministicCategory(breaker.category),
+               breaker.compactedPrefixSignature != nil {
                 if breaker.thinkingRevision != thinkingRevision {
                     state.autoCompactionBreaker = nil
                     return .decided(decision: .allow, generation: generation)
                 }
                 return .checkPrefix(breaker: breaker, generation: generation)
             }
+            let nowMonotonic = state.monotonicClock()
+            let nowWall = state.wallClock().timeIntervalSince1970
             if Self.isAccountScopedCategory(breaker.category) {
-                if let blockedUntil = breaker.blockedUntil, state.monotonicClock() < blockedUntil {
+                if Self.isCooldownActive(breaker, monotonicNow: nowMonotonic, wallNow: nowWall) {
                     if isBlockingPreflight {
                         let outcome = breaker.lastFailedOutcome
                             ?? .failed("compaction blocked after \(breaker.category.rawValue) failure")
@@ -1143,10 +1148,10 @@ extension Agent {
                 }
                 return .decided(decision: .allow, generation: generation)
             }
-            // Transient or unclassified failure: exponential cooldown on non-blocking preflight.
+            // Transient, unclassified, or encoding-fallback failure:
+            // exponential cooldown on non-blocking preflight.
             if !isBlockingPreflight && !forced,
-               let blockedUntil = breaker.blockedUntil,
-               state.monotonicClock() < blockedUntil {
+               Self.isCooldownActive(breaker, monotonicNow: nowMonotonic, wallNow: nowWall) {
                 return .decided(decision: .skip, generation: generation)
             }
             return .decided(decision: .allow, generation: generation)
@@ -1160,9 +1165,11 @@ extension Agent {
             guard let storedSignature = breaker.compactedPrefixSignature,
                   let currentSignature,
                   storedSignature == currentSignature else {
-                lockedState.withLockedValue { state in
-                    if state.breakerGeneration == generation, state.autoCompactionBreaker == breaker {
-                        state.autoCompactionBreaker = nil
+                if clearOnPrefixMismatch {
+                    lockedState.withLockedValue { state in
+                        if state.breakerGeneration == generation, state.autoCompactionBreaker == breaker {
+                            state.autoCompactionBreaker = nil
+                        }
                     }
                 }
                 return (.allow, generation)
@@ -1225,10 +1232,14 @@ extension Agent {
                     compactedPrefixSignature: signature,
                     consecutiveFailures: failures,
                     blockedUntil: nil,
+                    blockedUntilWall: nil,
                     lastFailedOutcome: outcome
                 )
                 return
             }
+
+            let nowMonotonic = state.monotonicClock()
+            let nowWall = state.wallClock().timeIntervalSince1970
 
             if Self.isAccountScopedCategory(category) {
                 let failures: Int
@@ -1240,16 +1251,20 @@ extension Agent {
                 } else {
                     failures = 1
                 }
+                let fallbackCooldown = Self.accountBreakerCooldown(
+                    category: category,
+                    consecutiveFailures: failures
+                )
                 let cooldown: TimeInterval
                 if category == .quota,
-                   let resetsAt = failure?.resetsAt,
-                   resetsAt.isFinite {
-                    let remaining = resetsAt - state.wallClock().timeIntervalSince1970
+                   let rawResetsAt = failure?.resetsAt,
+                   let resetsAt = Self.normalizedUnixSeconds(rawResetsAt) {
+                    let remaining = resetsAt - nowWall
                     cooldown = remaining > 0
-                        ? remaining
-                        : Self.accountBreakerCooldown(category: category, consecutiveFailures: failures)
+                        ? min(remaining, Self.maxQuotaBreakerCooldown)
+                        : fallbackCooldown
                 } else {
-                    cooldown = Self.accountBreakerCooldown(category: category, consecutiveFailures: failures)
+                    cooldown = fallbackCooldown
                 }
                 state.autoCompactionBreaker = AutoCompactionBreakerState(
                     category: category,
@@ -1258,7 +1273,8 @@ extension Agent {
                     thinkingRevision: thinkingRevision,
                     compactedPrefixSignature: nil,
                     consecutiveFailures: failures,
-                    blockedUntil: state.monotonicClock() + cooldown,
+                    blockedUntil: nowMonotonic + cooldown,
+                    blockedUntilWall: nowWall + cooldown,
                     lastFailedOutcome: outcome
                 )
                 return
@@ -1269,7 +1285,7 @@ extension Agent {
             if let existing = state.autoCompactionBreaker,
                existing.summaryModelKey == summaryModelKey,
                existing.modelRevision == modelRevision,
-               !Self.isPrefixDeterministicCategory(existing.category),
+               !(Self.isPrefixDeterministicCategory(existing.category) && existing.compactedPrefixSignature != nil),
                !Self.isAccountScopedCategory(existing.category) {
                 failures = existing.consecutiveFailures + 1
             } else {
@@ -1283,10 +1299,49 @@ extension Agent {
                 thinkingRevision: thinkingRevision,
                 compactedPrefixSignature: nil,
                 consecutiveFailures: failures,
-                blockedUntil: state.monotonicClock() + cooldown,
+                blockedUntil: nowMonotonic + cooldown,
+                blockedUntilWall: nowWall + cooldown,
                 lastFailedOutcome: outcome
             )
         }
+    }
+
+    private static let maxQuotaBreakerCooldown: TimeInterval = 300
+
+    private static func isCooldownActive(
+        _ breaker: AutoCompactionBreakerState,
+        monotonicNow: TimeInterval,
+        wallNow: TimeInterval
+    ) -> Bool {
+        guard let blockedUntil = breaker.blockedUntil else { return false }
+        if monotonicNow >= blockedUntil { return false }
+        if let blockedUntilWall = breaker.blockedUntilWall, wallNow >= blockedUntilWall {
+            return false
+        }
+        return true
+    }
+
+    private static func normalizedUnixSeconds(_ raw: Double) -> TimeInterval? {
+        guard raw.isFinite, raw > 0 else { return nil }
+        // Relays sometimes report unix timestamps in milliseconds (~1.7e12) instead of seconds (~1.7e9).
+        return raw > 1e11 ? raw / 1_000 : raw
+    }
+
+    func sharedBreakerTargetTokens(
+        model: Model,
+        autoCompact: AgentAutoCompactOptions?
+    ) -> Int? {
+        guard let autoCompact,
+              let threshold = autoCompact.threshold,
+              threshold.isFinite,
+              threshold > 0 else {
+            return nil
+        }
+        return automaticRecoveryTarget(
+            model: model,
+            threshold: threshold,
+            recoveryRatio: autoCompact.config.recoveryRatio
+        )
     }
 
     private static func isPrefixDeterministicCategory(_ category: ProviderFailure.Category) -> Bool {
@@ -1359,7 +1414,7 @@ extension Agent {
         return "\(prefix.count):\(payload.count):\(digest)"
     }
 
-    private func automaticRecoveryTarget(
+    func automaticRecoveryTarget(
         model: Model,
         threshold: Double,
         recoveryRatio: Double

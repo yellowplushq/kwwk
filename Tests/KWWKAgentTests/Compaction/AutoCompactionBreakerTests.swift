@@ -312,13 +312,17 @@ struct AutoCompactionBreakerTests {
 
         // Turn 1: non-blocking preflight trips `.invalidRequest` breaker once; main succeeds.
         try await agent.prompt("turn 1")
-        #expect(await router.snapshot().summaryCalls == 1)
+        let afterTurn1 = await router.snapshot()
+        #expect(afterTurn1.summaryCalls == 1)
+        #expect(afterTurn1.mainCalls == 1)
         #expect(agent.autoCompactionBreakerState?.category == .invalidRequest)
 
         // Turn 2: main returns provider overflow (forced compaction) with the exact same prefix.
-        // Breaker must suppress another redundant compaction call.
+        // Breaker must suppress another redundant compaction call and avoid extra main retries.
         try await agent.prompt("turn 2")
-        #expect(await router.snapshot().summaryCalls == 1)
+        let afterTurn2 = await router.snapshot()
+        #expect(afterTurn2.summaryCalls == 1)
+        #expect(afterTurn2.mainCalls == 2)
     }
 
     @Test("authentication and quota are decoupled from prefix and recover after cooldown or resetsAt")
@@ -613,6 +617,313 @@ struct AutoCompactionBreakerTests {
         #expect(agent.autoCompactionBreakerState == nil)
     }
 
+    @Test("prefixSignature nil fallback for refusal and invalidRequest honors cooldown and escalates without wiping breaker")
+    func prefixSignatureNilFallbackHonorsAndEscalatesCooldown() {
+        for failure in [refusalFailure(), invalidRequestFailure()] {
+            let model = testModel(id: "breaker-nil-sig-\(failure.category.rawValue)", contextWindow: 4_000, maxTokens: 500)
+            let clock = TestMonotonicClock(initial: 1_000)
+            let wall = TestMonotonicClock(initial: 1_700_000_000)
+            let agent = Agent(initialState: AgentInitialState(model: model, messages: largePrefix(model: model, repeatCount: 600)))
+            agent.monotonicClock = { clock.now() }
+            agent.wallClock = { Date(timeIntervalSince1970: wall.now()) }
+
+            let key = Agent.summaryModelKey(for: model)
+            let snapshot = agent.state.snapshotModelContext()
+
+            // Failure 1 with nil prefixSignature -> 30s fallback cooldown.
+            let eval0 = agent.evaluateAutoCompactionBreaker(
+                summaryModelKey: key,
+                modelRevision: snapshot.modelRevision,
+                thinkingRevision: snapshot.thinkingRevision,
+                prefixSignature: { nil },
+                isBlockingPreflight: false,
+                forced: false
+            )
+            agent.recordAutoCompactionFailure(
+                failure: failure,
+                summaryModelKey: key,
+                modelRevision: snapshot.modelRevision,
+                thinkingRevision: snapshot.thinkingRevision,
+                prefixSignature: { nil },
+                outcome: .failed(failure.message),
+                expectedGeneration: eval0.generation
+            )
+            #expect(agent.autoCompactionBreakerState?.category == failure.category)
+            #expect(agent.autoCompactionBreakerState?.compactedPrefixSignature == nil)
+            #expect(agent.autoCompactionBreakerState?.consecutiveFailures == 1)
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 1_030)
+
+            // Inside 30s cooldown: must return `.skip` and MUST NOT wipe the breaker.
+            clock.advance(by: 15)
+            wall.advance(by: 15)
+            let duringCooldown = agent.evaluateAutoCompactionBreaker(
+                summaryModelKey: key,
+                modelRevision: snapshot.modelRevision,
+                thinkingRevision: snapshot.thinkingRevision,
+                prefixSignature: { "some-sig" },
+                isBlockingPreflight: false,
+                forced: false
+            )
+            if case .skip = duringCooldown.decision {} else {
+                Issue.record("expected .skip during encoding-fallback cooldown")
+            }
+            #expect(agent.autoCompactionBreakerState != nil)
+
+            // After 30s cooldown: allows retry, and 2nd nil-signature failure escalates to 60s.
+            clock.advance(by: 15)
+            wall.advance(by: 15)
+            let after30 = agent.evaluateAutoCompactionBreaker(
+                summaryModelKey: key,
+                modelRevision: snapshot.modelRevision,
+                thinkingRevision: snapshot.thinkingRevision,
+                prefixSignature: { nil },
+                isBlockingPreflight: false,
+                forced: false
+            )
+            if case .allow = after30.decision {} else {
+                Issue.record("expected .allow after 30s cooldown expired")
+            }
+            agent.recordAutoCompactionFailure(
+                failure: failure,
+                summaryModelKey: key,
+                modelRevision: snapshot.modelRevision,
+                thinkingRevision: snapshot.thinkingRevision,
+                prefixSignature: { nil },
+                outcome: .failed(failure.message),
+                expectedGeneration: after30.generation
+            )
+            #expect(agent.autoCompactionBreakerState?.consecutiveFailures == 2)
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 1_090)
+
+            // After 60s cooldown: 3rd nil-signature failure escalates to 120s.
+            clock.advance(by: 60)
+            wall.advance(by: 60)
+            agent.recordAutoCompactionFailure(
+                failure: failure,
+                summaryModelKey: key,
+                modelRevision: snapshot.modelRevision,
+                thinkingRevision: snapshot.thinkingRevision,
+                prefixSignature: { nil },
+                outcome: .failed(failure.message),
+                expectedGeneration: after30.generation
+            )
+            #expect(agent.autoCompactionBreakerState?.consecutiveFailures == 3)
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 1_210)
+        }
+    }
+
+    @Test("scheduled idle compaction with tripped breaker does not loop or re-arm the idle timer")
+    func scheduledIdleCompactionWithTrippedBreakerDoesNotLoop() async throws {
+        let model = testModel(id: "breaker-idle-no-loop", contextWindow: 4_000, maxTokens: 500)
+        let router = BreakerStreamRouter(summaryAction: .fail(refusalFailure()))
+        let canCompactCalls = TestCounter()
+        let initial: [Message] = [
+            .user(UserMessage(text: "old 1 " + String(repeating: "history ", count: 600))),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "resp 1 " + String(repeating: "history ", count: 600)))],
+                api: model.api,
+                provider: model.provider,
+                model: model.id
+            )),
+            .user(UserMessage(text: "old 2")),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "resp 2"))],
+                api: model.api,
+                provider: model.provider,
+                model: model.id
+            )),
+        ]
+        let agent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(systemPrompt: "main-system", model: model, messages: initial),
+            streamFn: { model, context, _ in
+                let message = await router.response(model: model, context: context)
+                let pair = AssistantMessageStream.makeStream()
+                pair.continuation.end(message)
+                return pair.stream
+            },
+            autoCompact: AgentAutoCompactOptions(
+                threshold: 0.5,
+                config: AgentContextCompactionConfig(
+                    minMessages: 1,
+                    summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),
+                    useNativeCompaction: false
+                )
+            )
+        ))
+        defer { agent.retire() }
+
+        // Preflight trips the `.refusal` breaker first.
+        try await agent.prompt("turn 1")
+        #expect(await router.snapshot().summaryCalls == 1)
+        #expect(agent.autoCompactionBreakerState?.category == .refusal)
+
+        // Now arm a fast 10ms idle timer while the breaker is tripped.
+        agent.idleCompact = AgentIdleCompactOptions(
+            threshold: .ratio(0.01),
+            delay: 0.01,
+            canCompact: {
+                canCompactCalls.increment()
+                return true
+            }
+        )
+
+        // Wait well beyond the 10ms idle delay: the scheduled timer fires once, skips BEFORE
+        // `canCompact`/`withMaintenance`, does NOT re-arm, and preserves the preflight breaker.
+        try await Task.sleep(nanoseconds: 150_000_000)
+        #expect(await router.snapshot().summaryCalls == 1)
+        #expect(canCompactCalls.value == 0)
+        #expect(!agent.idleCompactionTimer.isArmed)
+        #expect(agent.autoCompactionBreakerState?.category == .refusal)
+
+        // Subsequent preflight still sees the aligned breaker (no preflight <-> idle ping-pong).
+        try await agent.prompt("turn 2")
+        #expect(await router.snapshot().summaryCalls == 1)
+    }
+
+    @Test("quota resetsAt caps huge/ms/past timestamps, releases after sleep wall-clock advance, and auth re-probes after cooldown")
+    func quotaBoundsSleepReleaseAndAuthCooldownReprobe() async throws {
+        let wallBase: TimeInterval = 1_700_000_000
+
+        // 1. 7-day `resetsAt` is capped at 300s, and sleep (wall-clock advance while monotonic freezes) releases it.
+        do {
+            let model = testModel(id: "breaker-quota-cap-sleep", contextWindow: 4_000, maxTokens: 500)
+            let mono = TestMonotonicClock(initial: 500)
+            let wall = TestMonotonicClock(initial: wallBase)
+            let sevenDayQuota = ProviderFailure(
+                message: "weekly quota spent",
+                httpStatus: 402,
+                resetsAt: wallBase + 7 * 86_400
+            )
+            let router = BreakerStreamRouter(summaryAction: .fail(sevenDayQuota))
+            let agent = makeAgent(
+                model: model,
+                initial: largePrefix(model: model, repeatCount: 600),
+                router: router,
+                threshold: 0.5
+            )
+            agent.monotonicClock = { mono.now() }
+            agent.wallClock = { Date(timeIntervalSince1970: wall.now()) }
+
+            try await agent.prompt("turn 1")
+            #expect(await router.snapshot().summaryCalls == 1)
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 800) // capped at 300s
+            #expect(agent.autoCompactionBreakerState?.blockedUntilWall == wallBase + 300)
+
+            // Simulate system sleep: monotonic clock stays frozen at 500, wall clock advances by 301s.
+            wall.advance(by: 301)
+            await router.setSummaryAction(.succeed)
+            try await agent.prompt("turn 2")
+            #expect(await router.snapshot().summaryCalls == 2)
+            #expect(agent.autoCompactionBreakerState == nil)
+        }
+
+        // 2. Millisecond `resetsAt` (~1.7e12) is normalized to seconds (120s cooldown), and bogus huge value caps at 300s.
+        do {
+            let model = testModel(id: "breaker-quota-ms", contextWindow: 4_000, maxTokens: 500)
+            let mono = TestMonotonicClock(initial: 100)
+            let wall = TestMonotonicClock(initial: wallBase)
+            let msQuota = ProviderFailure(
+                message: "ms resetsAt",
+                httpStatus: 402,
+                resetsAt: (wallBase + 120) * 1_000
+            )
+            let router = BreakerStreamRouter(summaryAction: .fail(msQuota))
+            let agent = makeAgent(
+                model: model,
+                initial: largePrefix(model: model, repeatCount: 600),
+                router: router,
+                threshold: 0.5
+            )
+            agent.monotonicClock = { mono.now() }
+            agent.wallClock = { Date(timeIntervalSince1970: wall.now()) }
+
+            try await agent.prompt("turn 1")
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 220) // 100 + 120
+
+            // Past `resetsAt` falls back to finite 60s cooldown.
+            agent.resetAutoCompactionBreaker()
+            await router.setSummaryAction(.fail(ProviderFailure(
+                message: "past resetsAt",
+                httpStatus: 402,
+                resetsAt: wallBase - 30
+            )))
+            try await agent.prompt("turn 2")
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 160) // 100 + 60
+
+            // Huge bogus `resetsAt` caps at 300s.
+            agent.resetAutoCompactionBreaker()
+            await router.setSummaryAction(.fail(ProviderFailure(
+                message: "huge resetsAt",
+                httpStatus: 402,
+                resetsAt: 9e15
+            )))
+            try await agent.prompt("turn 3")
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 400) // 100 + 300
+        }
+
+        // 3. `.authentication` naturally re-probes after 60s cooldown expiry (e.g. background OAuth refresh).
+        do {
+            let model = testModel(id: "breaker-auth-reprobe", contextWindow: 4_000, maxTokens: 500)
+            let mono = TestMonotonicClock(initial: 100)
+            let wall = TestMonotonicClock(initial: wallBase)
+            let router = BreakerStreamRouter(summaryAction: .fail(authFailure()))
+            let agent = makeAgent(
+                model: model,
+                initial: largePrefix(model: model, repeatCount: 600),
+                router: router,
+                threshold: 0.5
+            )
+            agent.monotonicClock = { mono.now() }
+            agent.wallClock = { Date(timeIntervalSince1970: wall.now()) }
+
+            try await agent.prompt("turn 1")
+            #expect(await router.snapshot().summaryCalls == 1)
+            #expect(agent.autoCompactionBreakerState?.blockedUntil == 160)
+
+            // Inside 60s cooldown: skipped.
+            mono.advance(by: 59)
+            wall.advance(by: 59)
+            try await agent.prompt("turn 2")
+            #expect(await router.snapshot().summaryCalls == 1)
+
+            // At 60s: cooldown expired -> re-probes and succeeds without explicit authResolver reset.
+            mono.advance(by: 1)
+            wall.advance(by: 1)
+            await router.setSummaryAction(.succeed)
+            try await agent.prompt("turn 3")
+            #expect(await router.snapshot().summaryCalls == 2)
+            #expect(agent.autoCompactionBreakerState == nil)
+        }
+    }
+
+    @Test("cancelled Task calling compactAgent without CancellationHandle preserves tripped breaker")
+    func cancelledTaskCompactAgentPreservesBreaker() async throws {
+        let model = testModel(id: "breaker-task-cancelled", contextWindow: 4_000, maxTokens: 500)
+        let router = BreakerStreamRouter(summaryAction: .fail(refusalFailure()))
+        let agent = makeAgent(
+            model: model,
+            initial: largePrefix(model: model, repeatCount: 600),
+            router: router,
+            threshold: 0.5
+        )
+
+        try await agent.prompt("trip")
+        #expect(agent.autoCompactionBreakerState?.category == .refusal)
+
+        let outcome: AgentContextCompactionOutcome = await withTaskGroup(of: AgentContextCompactionOutcome.self) { group in
+            group.cancelAll()
+            group.addTask {
+                await AgentContextCompactor.compactAgent(agent: agent, sessionId: "cancelled-task")
+            }
+            return await group.next()!
+        }
+        guard case .failed = outcome else {
+            Issue.record("expected cancelled failure outcome")
+            return
+        }
+        #expect(agent.autoCompactionBreakerState?.category == .refusal)
+    }
+
     // MARK: - Helpers
 
     private func testModel(id: String, contextWindow: Int, maxTokens: Int) -> Model {
@@ -690,6 +1001,13 @@ struct AutoCompactionBreakerTests {
     private func serverFailure() -> ProviderFailure {
         ProviderFailure(message: "service unavailable", httpStatus: 503)
     }
+}
+
+private final class TestCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    func increment() { lock.withLock { count += 1 } }
+    var value: Int { lock.withLock { count } }
 }
 
 private final class TestMonotonicClock: @unchecked Sendable {

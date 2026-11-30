@@ -127,7 +127,7 @@ public enum AgentContextCompactor {
         ignoreStreaming: Bool = false,
         cancellation: CancellationHandle? = nil
     ) async -> AgentContextCompactionOutcome {
-        if cancellation?.isCancelled == true {
+        if cancellation?.isCancelled == true || Task.isCancelled {
             return .failed(AgentContextCompactionError.cancelled.localizedDescription)
         }
         if !ignoreStreaming && agent.state.isStreaming {

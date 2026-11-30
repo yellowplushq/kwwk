@@ -39,6 +39,42 @@ extension Agent {
 
         let autoCompact = autoCompact
         let backgroundManager = autoCompact?.backgroundManager
+
+        // Evaluate the shared breaker BEFORE awaiting background tasks, veto
+        // hooks, or acquiring `withMaintenance`. Entering `withMaintenance`
+        // unconditionally calls `noteIdleActivity()` on exit, which would
+        // re-arm the idle timer into a loop whenever a breaker is tripped.
+        let preSnapshot = state.snapshotModelContext()
+        let preSummaryModel = compactionModel ?? preSnapshot.model
+        let preConfig = autoCompact?.config ?? .init()
+        let preTargetTokens = sharedBreakerTargetTokens(
+            model: preSnapshot.model,
+            autoCompact: autoCompact
+        )
+        let preEvaluation = evaluateAutoCompactionBreaker(
+            summaryModelKey: Self.summaryModelKey(for: preSummaryModel),
+            modelRevision: preSnapshot.modelRevision,
+            thinkingRevision: preSnapshot.thinkingRevision,
+            prefixSignature: {
+                Self.compactedPrefixSignature(
+                    context: preSnapshot.context,
+                    reservedMessages: [],
+                    model: preSnapshot.model,
+                    config: preConfig,
+                    targetTokens: preTargetTokens
+                )
+            },
+            isBlockingPreflight: false,
+            forced: false,
+            clearOnPrefixMismatch: false
+        )
+        switch preEvaluation.decision {
+        case .allow:
+            break
+        case .skip, .failPreflight:
+            return nil
+        }
+
         // Waiting on a background task is not idle: its completion is about to
         // continue this conversation and should find the context it left.
         if let backgroundManager, let sessionId, !sessionId.isEmpty,
@@ -58,6 +94,10 @@ extension Agent {
                 let summaryModel = compactionModel ?? snapshot.model
                 let config = autoCompact?.config ?? .init()
                 let summaryModelKey = Self.summaryModelKey(for: summaryModel)
+                let breakerTargetTokens = sharedBreakerTargetTokens(
+                    model: snapshot.model,
+                    autoCompact: autoCompact
+                )
                 var cachedPrefixSignature: String??
                 let computePrefixSignature: () -> String? = {
                     if let cached = cachedPrefixSignature { return cached }
@@ -66,7 +106,7 @@ extension Agent {
                         reservedMessages: [],
                         model: snapshot.model,
                         config: config,
-                        targetTokens: nil
+                        targetTokens: breakerTargetTokens
                     )
                     cachedPrefixSignature = computed
                     return computed
@@ -78,7 +118,8 @@ extension Agent {
                     thinkingRevision: snapshot.thinkingRevision,
                     prefixSignature: computePrefixSignature,
                     isBlockingPreflight: false,
-                    forced: false
+                    forced: false,
+                    clearOnPrefixMismatch: false
                 )
                 switch evaluation.decision {
                 case .allow:

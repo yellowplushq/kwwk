@@ -399,15 +399,42 @@ struct CompactionPlannerTests {
     @Test("keepRecentTokens == 0 does not bump budget to 1 or retry when collapsed output still exceeds targetTokens")
     func keepRecentZeroBreaksWithoutExtraRetryWhenTargetUnmet() async {
         let model = Model(id: "zero-keep-retry", api: "faux", provider: "faux", contextWindow: 8_000, maxTokens: 1_000)
-        // Trailing unanswered user prompt (~1_100 tokens) is protected verbatim even at keepRecentTokens == 0,
-        // forcing `tokensAfter > targetTokens` (1_200) on the first pass. Without the `keepRecentTokens > 0`
-        // guard, the retry loop would bump keepRecentTokens up from 0 and issue an extra summary call.
+        let call = ToolCall(id: "c1", name: "read", arguments: ["path": "/tmp/a"])
+        // Post-recap non-user turns (no trailing `.user` message, so `protectedUserStart == nil`).
+        // At `keepRecentTokens == 0`, CompactionPlanner collapses all 4 messages (`firstKeptMessageIndex == 4`);
+        // if the retry loop bumped `keepRecentTokens` to `1`, CompactionPlanner would cut at index 3
+        // (`firstKeptMessageIndex == 3 != 4`) and issue a redundant 2nd summary call.
         let messages: [Message] = [
-            .user(UserMessage(text: "turn 1 " + String(repeating: "a", count: 800))),
-            assistant("answer 1 " + String(repeating: "b", count: 800)),
-            .user(UserMessage(text: "small turn 2")),
-            assistant("small answer 2"),
-            .user(UserMessage(text: "pending " + String(repeating: "p", count: 4_400))),
+            recap("prior summary"),
+            .assistant(AssistantMessage(
+                content: [.toolCall(call)],
+                api: model.api,
+                provider: model.provider,
+                model: model.id,
+                stopReason: .toolUse
+            )),
+            .toolResult(ToolResultMessage(
+                toolCallId: call.id,
+                toolName: call.name,
+                content: [.text(TextContent(text: String(repeating: "x", count: 800)))]
+            )),
+            assistant("final non-user reply"),
+        ]
+        // Verify that `keepRecentTokens == 0` vs `1` genuinely produce different cuts on this shape.
+        #expect(CompactionPlanner.plan(messages: messages, keepRecentTokens: 0)?.firstKeptMessageIndex == 4)
+        #expect(CompactionPlanner.plan(messages: messages, keepRecentTokens: 1)?.firstKeptMessageIndex == 3)
+
+        // Reserved message with high provider-reported usage (stamped after the recap) forces
+        // `tokensAfter > targetTokens` (1_200) while keeping `fixedTokenEstimate` small.
+        let highUsageReserved: [Message] = [
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "reserved"))],
+                api: model.api,
+                provider: model.provider,
+                model: model.id,
+                usage: Usage(input: 5_000, output: 1),
+                timestamp: Timestamp.now() + 60_000
+            )),
         ]
         let callCounter = LockedCounter()
         let result = await AgentContextCompactor.compactContext(
@@ -421,11 +448,12 @@ struct CompactionPlannerTests {
                 useNativeCompaction: false
             ),
             targetTokens: 1_200,
+            additionalMessages: highUsageReserved,
             streamFn: { model, _, _ in
                 callCounter.increment()
                 let pair = AssistantMessageStream.makeStream()
                 pair.continuation.end(AssistantMessage(
-                    content: [.text(TextContent(text: "## Goal\n" + String(repeating: "summary ", count: 200)))],
+                    content: [.text(TextContent(text: "## Goal\ncollapsed summary"))],
                     api: model.api,
                     provider: model.provider,
                     model: model.id
