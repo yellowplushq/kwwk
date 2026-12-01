@@ -170,10 +170,10 @@ public enum ProviderVariants {
     /// Claude Code CLI version advertised on the OAuth identity headers. The
     /// subscription endpoint stamps requests as Claude Code via `user-agent`
     /// and `x-app`, plus a `claude-code-20250219` beta prefix.
-    /// Matches the npm latest (2026-11-30).
+    /// Matches the npm latest (2026-12-01).
     /// Older versions are rejected with claude_code_version_too_old (5.2 needs
     /// 2.1.290 or newer).
-    public static let claudeCodeVersion = "2.1.333"
+    public static let claudeCodeVersion = "2.1.334"
 
     public static func anthropicOAuth(
         accessToken: String? = nil,
