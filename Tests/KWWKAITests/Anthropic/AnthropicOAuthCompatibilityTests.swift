@@ -15,7 +15,7 @@ struct AnthropicOAuthCompatibilityTests {
     }
 
     @Test("OAuth preserves catalog wire capabilities while applying subscription ceilings",
-          arguments: ["claude-fable-5-1", "claude-opus-4-8", "claude-sonnet-4-5"])
+          arguments: ["claude-fable-5-1", "claude-opus-4-8", "claude-haiku-4-5"])
     func preservesCatalogCapabilities(id: String) async throws {
         let catalog = try #require(ModelsCatalog.model(provider: "anthropic", id: id))
         let resolved = try await resolve(id)

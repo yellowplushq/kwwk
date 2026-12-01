@@ -24,8 +24,7 @@ struct ModelsCatalogTests {
 
     @Test("lookup returns a fully-decoded Model")
     func lookup() throws {
-        let sonnet = ModelsCatalog.model(provider: "anthropic", id: "claude-sonnet-4-5")
-            ?? ModelsCatalog.model(provider: "anthropic", id: "claude-sonnet-4-5-20250929")
+        let sonnet = ModelsCatalog.model(provider: "anthropic", id: "claude-sonnet-4-6")
         #expect(sonnet != nil)
         #expect(sonnet?.api == "anthropic-messages")
         #expect(sonnet?.provider == "anthropic")
