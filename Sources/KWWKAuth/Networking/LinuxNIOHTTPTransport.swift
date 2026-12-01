@@ -36,7 +36,10 @@ final class LinuxNIOHTTPTransport: Sendable {
     private let sslContextBox: NIOLockedValueBox<Result<NIOSSLContext, Error>?>
     private let pool: ConnectionPool
 
-    init(numberOfThreads: Int = 1) {
+    // At least 2 event loops so NIOPosix's per-EventLoop serial
+    // GetaddrinfoResolver offloadQueue cannot stall every concurrent HTTP/SSE
+    // connect in the process behind a single slow DNS lookup.
+    init(numberOfThreads: Int = 2) {
         self.group = MultiThreadedEventLoopGroup(numberOfThreads: numberOfThreads)
         self.sslContextBox = NIOLockedValueBox(nil)
         self.pool = ConnectionPool(

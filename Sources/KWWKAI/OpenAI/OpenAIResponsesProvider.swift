@@ -9,8 +9,10 @@ import FoundationNetworking
 /// GPT-5 / Codex model family. Wire format differs substantially from
 /// Completions:
 ///
-///  - Request body uses `input` (not `messages`), `instructions` (not a
-///    system message), `tools: [{type: "function", name, description,
+///  - Request body uses `input` (not `messages`), a leading `developer` (or
+///    `system`) message in `input` for the system prompt rather than top-level
+///    `instructions` (GPT-6.2+ appends top-level `instructions` after `input`,
+///    bypassing prompt caching), `tools: [{type: "function", name, description,
 ///    parameters}]`, and `reasoning: {effort}`.
 ///  - SSE events have structured types: `response.created`,
 ///    `response.output_item.added`, `response.output_text.delta`,
@@ -121,7 +123,19 @@ public final class OpenAIResponsesProvider:
             ),
             model: model
         )
-        let input = Self.encodeInput(context: nativeContext, model: model, refusedSeals: refusedSeals)
+        // For V1 /responses/compact (`!codex`), keep the system prompt in
+        // top-level `instructions` rather than prepending a developer item into
+        // `input`: `/responses/compact` echoes leading developer items back in
+        // `output`, which would duplicate the system prompt on replay.
+        // For Codex V2 (`codex`), `makeRequest` encodes the leading developer
+        // item inside `input` with no top-level `instructions`, matching live
+        // turn cache prefixes byte-for-byte.
+        let input = Self.encodeInput(
+            context: nativeContext,
+            model: model,
+            refusedSeals: refusedSeals,
+            includeSystemPrompt: codex
+        )
         var body: [String: JSONValue] = [
             "model": .string(model.id),
             "input": .array(input),
@@ -154,23 +168,26 @@ public final class OpenAIResponsesProvider:
                 options: options
             )
         }
+        let encodedBody = try OpenAIResponsesRequest(fields: body).data()
         let json: [String: JSONValue]
         if codex {
             let compacted = try await client.compactionSSE(
                 url: url,
                 headers: headers,
-                body: JSONEncoder().encode(body),
+                body: encodedBody,
                 cancellation: options?.cancellation
             )
-            // V2 compacts assistant history; original user messages remain
-            // part of the replacement input, as in omp/Codex.
-            let retained = input.filter { $0["role"] == .string("user") }
+            // V2 compacts assistant history; keep a bounded, text-only tail of
+            // genuine user messages beside the new encrypted compaction item
+            // (excluding synthetic tool-result image carriers, stale compaction
+            // recaps, and inline base64 images so chained compactions stay O(1)).
+            let retained = Self.retainedCodexUserItems(from: nativeContext.messages, model: model)
             json = ["output": .array(retained + [compacted])]
         } else {
             json = try await client.compactionJSON(
                 url: url,
                 headers: headers,
-                body: JSONEncoder().encode(body),
+                body: encodedBody,
                 cancellation: options?.cancellation
             )
         }
@@ -191,11 +208,11 @@ public final class OpenAIResponsesProvider:
             return .object(object)
         }
         return NativeCompactionResult(
-            summary: "Earlier conversation is preserved in provider-native compacted context.",
+            summary: Self.nativeCompactionSummaryText,
             payload: NativeCompactionPayload(
                 model: model,
                 items: items,
-                fallbackMessages: TransformMessages.expandNativeCompaction(context.messages)
+                fallbackMessages: Self.boundedFallbackMessages(from: context.messages)
             ),
             usage: json["usage"].flatMap { value -> Usage? in
                 guard case .object(let reported) = value else { return nil }
@@ -1388,9 +1405,11 @@ public final class OpenAIResponsesProvider:
         if let serviceTier = Self.requestServiceTier(options?.serviceTier, for: model) {
             root["service_tier"] = .string(serviceTier.rawValue)
         }
-        if let sys = context.systemPrompt, !sys.isEmpty {
-            root["instructions"] = .string(sys)
-        }
+        // System prompt travels as a leading developer/system item in `input`
+        // (encoded by `encodeInput`), not top-level `instructions`. Starting
+        // with GPT-6.2, OpenAI appends top-level `instructions` after `input`,
+        // leaving the entire system prompt uncached on every turn (codex-rs
+        // 0.162+, pi-mono #12273).
         if let tools = context.tools, !tools.isEmpty {
             // xAI answers 400 "[invalid_client_tool_schema] ... tool parameter
             // root must be an object type (root schema is an anyOf/oneOf union
@@ -1592,13 +1611,33 @@ public final class OpenAIResponsesProvider:
         return SHA256.hash(data: Data(id.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
+    /// Role for the leading system-prompt message in `input`: `developer` for
+    /// Codex and reasoning models that accept the developer role, else
+    /// `system` (matching pi's `openai-responses-shared.ts`).
+    static func systemPromptRole(for model: Model) -> String {
+        if model.api == "chatgpt-codex" || model.api == "openai-codex-responses" {
+            return "developer"
+        }
+        return (model.reasoning && model.compat?.supportsDeveloperRole != false) ? "developer" : "system"
+    }
+
     private static func encodeInput(
         context: Context,
         model: Model,
         anchorsToolChanges: Bool = false,
-        refusedSeals: Set<String> = []
+        refusedSeals: Set<String> = [],
+        includeSystemPrompt: Bool = true
     ) -> [JSONValue] {
         var out: [JSONValue] = []
+        if includeSystemPrompt, let sys = context.systemPrompt, !sys.isEmpty {
+            out.append(.object([
+                "type": .string("message"),
+                "role": .string(systemPromptRole(for: model)),
+                "content": .array([
+                    .object(["type": .string("input_text"), "text": .string(sys)]),
+                ]),
+            ]))
+        }
         let initialDeclaration = TranscriptTools.initialDeclarationIndex(in: context.messages)
         for (index, message) in context.messages.enumerated() {
             switch message {
@@ -1707,7 +1746,7 @@ public final class OpenAIResponsesProvider:
                     var carrier: [JSONValue] = [
                         .object([
                             "type": .string("input_text"),
-                            "text": .string("Attached image(s) from tool result:")
+                            "text": .string(Self.toolResultImageCarrierPrefix)
                         ]),
                     ]
                     carrier.append(contentsOf: imageParts)
@@ -1720,6 +1759,404 @@ public final class OpenAIResponsesProvider:
             }
         }
         return out
+    }
+
+    // MARK: - Native compaction retention & portable fallback
+
+    private static let nativeCompactionSummaryText =
+        "Earlier conversation is preserved in provider-native compacted context."
+    private static let toolResultImageCarrierPrefix = "Attached image(s) from tool result:"
+    static let compactedImagePlaceholder = "[image omitted from compacted history]"
+
+    /// Maximum number of recent user messages kept verbatim beside a Codex V2
+    /// encrypted compaction item. Older directives stay inside the encrypted
+    /// compaction blob.
+    static let maxCodexRetainedUserItems = 20
+    /// Total UTF-8 byte budget for user messages retained beside a Codex V2
+    /// encrypted compaction item (~10K tokens). Prevents chained compactions
+    /// from snowballing `nativeCompaction.items`.
+    static let maxCodexRetainedUserBytes = 40_000
+    /// Per-message UTF-8 byte cap for retained Codex V2 user items.
+    static let maxCodexRetainedSingleUserBytes = 12_000
+
+    /// Total UTF-8 byte budget for `NativeCompactionPayload.fallbackMessages`.
+    /// Only used when switching away from the native provider or recovering
+    /// from a refused seal; bounding it keeps compaction entries O(1) across
+    /// arbitrarily many chained compactions.
+    static let maxFallbackMessagesBytes = 64_000
+    static let maxFallbackMessageCount = 80
+    static let maxFallbackToolResultBytes = 2_000
+    static let maxFallbackToolArgStringBytes = 1_000
+    static let maxFallbackTextBytes = 16_000
+
+    /// Builds the bounded list of user-role items to retain beside a Codex V2
+    /// encrypted compaction item. Drops synthetic tool-result image carriers,
+    /// stale compaction recaps, and inline base64 images (including any carried
+    /// over from pre-fix persisted sessions), keeping the newest user turns
+    /// within the retention budget in chronological order.
+    static func retainedCodexUserItems(from messages: [Message], model: Model) -> [JSONValue] {
+        var candidates: [JSONValue] = []
+        for message in messages {
+            guard case .user(let u) = message else { continue }
+            if let native = u.nativeCompaction, native.canReplay(with: model) {
+                for item in native.items {
+                    guard item["role"] == .string("user"),
+                          !isSyntheticOrRecapUserItem(item),
+                          let sanitized = sanitizedRetainedUserItem(item) else { continue }
+                    candidates.append(sanitized)
+                }
+            }
+            // Skip compaction recaps (they are superseded by the new recap and
+            // already folded into the new encrypted compaction blob).
+            guard u.source != .compaction, u.nativeCompaction == nil else { continue }
+            if let encoded = encodeRetainedUserMessage(u),
+               !isSyntheticOrRecapUserItem(encoded) {
+                candidates.append(encoded)
+            }
+        }
+        return boundRetainedUserItems(candidates)
+    }
+
+    private static func encodeRetainedUserMessage(_ user: UserMessage) -> JSONValue? {
+        var parts: [JSONValue] = []
+        var previousWasImagePlaceholder = false
+        for block in user.content {
+            switch block {
+            case .text(let t):
+                parts.append(.object(["type": .string("input_text"), "text": .string(t.text)]))
+                previousWasImagePlaceholder = t.text == compactedImagePlaceholder
+            case .image:
+                if !previousWasImagePlaceholder {
+                    parts.append(.object(["type": .string("input_text"), "text": .string(compactedImagePlaceholder)]))
+                    previousWasImagePlaceholder = true
+                }
+            }
+        }
+        guard !parts.isEmpty else { return nil }
+        return .object([
+            "type": .string("message"),
+            "role": .string("user"),
+            "content": .array(parts),
+        ])
+    }
+
+    private static func isSyntheticOrRecapUserItem(_ item: JSONValue) -> Bool {
+        let texts = userItemTexts(item)
+        guard !texts.isEmpty else { return false }
+        if texts.first == toolResultImageCarrierPrefix { return true }
+        let combined = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        if combined == nativeCompactionSummaryText { return true }
+        if combined.hasPrefix("<kwwk-compaction") && combined.hasSuffix("</kwwk-compaction>") {
+            return true
+        }
+        if combined.hasPrefix("<previous-session-summary>") && combined.hasSuffix("</previous-session-summary>") {
+            return true
+        }
+        return false
+    }
+
+    private static func userItemTexts(_ item: JSONValue) -> [String] {
+        switch item["content"] {
+        case .string(let text):
+            return [text]
+        case .array(let parts):
+            return parts.compactMap { part in
+                guard case .object(let obj) = part,
+                      case .string(let text) = obj["text"] else { return nil }
+                return text
+            }
+        default:
+            return []
+        }
+    }
+
+    private static func sanitizedRetainedUserItem(_ item: JSONValue) -> JSONValue? {
+        guard case .object(var object) = item else { return nil }
+        object.removeValue(forKey: "status")
+        switch object["content"] {
+        case .string(let text):
+            guard !text.isEmpty else { return nil }
+            return .object(object)
+        case .array(let parts):
+            var sanitizedParts: [JSONValue] = []
+            var previousWasImagePlaceholder = false
+            for part in parts {
+                guard case .object(let partObj) = part else { continue }
+                let type = partObj["type"]
+                if type == .string("input_image") || type == .string("image") || partObj["image_url"] != nil {
+                    if !previousWasImagePlaceholder {
+                        sanitizedParts.append(.object([
+                            "type": .string("input_text"),
+                            "text": .string(compactedImagePlaceholder),
+                        ]))
+                        previousWasImagePlaceholder = true
+                    }
+                } else if case .string(let text) = partObj["text"] {
+                    sanitizedParts.append(.object([
+                        "type": .string("input_text"),
+                        "text": .string(text),
+                    ]))
+                    previousWasImagePlaceholder = text == compactedImagePlaceholder
+                }
+            }
+            guard !sanitizedParts.isEmpty else { return nil }
+            object["content"] = .array(sanitizedParts)
+            return .object(object)
+        default:
+            return nil
+        }
+    }
+
+    private static func boundRetainedUserItems(_ candidates: [JSONValue]) -> [JSONValue] {
+        var keptReversed: [JSONValue] = []
+        var usedBytes = 0
+        for item in candidates.reversed() {
+            guard keptReversed.count < maxCodexRetainedUserItems else { break }
+            let remaining = maxCodexRetainedUserBytes - usedBytes
+            if remaining < 256, !keptReversed.isEmpty { break }
+            let cap = min(maxCodexRetainedSingleUserBytes, max(256, remaining))
+            let bounded = truncatingUserItem(item, maxBytes: cap)
+            let size = max(1, estimatedUserItemBytes(bounded))
+            if size > remaining, !keptReversed.isEmpty { break }
+            keptReversed.append(bounded)
+            usedBytes += size
+        }
+        return keptReversed.reversed()
+    }
+
+    private static func truncatingUserItem(_ item: JSONValue, maxBytes: Int) -> JSONValue {
+        guard case .object(var object) = item else { return item }
+        let marker = "\n[... truncated in compacted history]"
+        switch object["content"] {
+        case .string(let text):
+            if text.utf8.count > maxBytes {
+                object["content"] = .string(truncateUTF8(text, maxBytes: maxBytes, marker: marker))
+            }
+            return .object(object)
+        case .array(let parts):
+            var remaining = maxBytes
+            var out: [JSONValue] = []
+            for part in parts {
+                guard case .object(var partObj) = part,
+                      case .string(let text) = partObj["text"] else {
+                    out.append(part)
+                    continue
+                }
+                if text.utf8.count <= remaining {
+                    out.append(.object(partObj))
+                    remaining -= text.utf8.count
+                } else {
+                    if remaining > 0 {
+                        partObj["text"] = .string(truncateUTF8(text, maxBytes: remaining, marker: marker))
+                        out.append(.object(partObj))
+                    }
+                    remaining = 0
+                    break
+                }
+            }
+            object["content"] = .array(out)
+            return .object(object)
+        default:
+            return .object(object)
+        }
+    }
+
+    private static func estimatedUserItemBytes(_ item: JSONValue) -> Int {
+        userItemTexts(item).reduce(0) { $0 + $1.utf8.count }
+    }
+
+    /// Produces a compact, portable fallback transcript from `messages` for
+    /// cross-provider migration or seal-refusal recovery. Strips inline base64
+    /// images, encrypted thinking signatures, and bulky tool payloads, then
+    /// bounds total history size so chained native compactions never snowball.
+    static func boundedFallbackMessages(from messages: [Message]) -> [Message] {
+        let expanded = TransformMessages.expandNativeCompaction(messages)
+        var droppedAny = false
+        var sanitized: [Message] = []
+        sanitized.reserveCapacity(expanded.count)
+        for message in expanded {
+            if let cleaned = sanitizeForFallback(message) {
+                sanitized.append(cleaned)
+            } else {
+                droppedAny = true
+            }
+        }
+        guard !sanitized.isEmpty else { return [] }
+
+        var keptReversed: [Message] = []
+        var usedBytes = 0
+        for message in sanitized.reversed() {
+            guard keptReversed.count < maxFallbackMessageCount else {
+                droppedAny = true
+                break
+            }
+            let size = estimatedFallbackBytes(of: message)
+            if usedBytes + size > maxFallbackMessagesBytes, !keptReversed.isEmpty {
+                droppedAny = true
+                break
+            }
+            keptReversed.append(message)
+            usedBytes += size
+        }
+        let kept = Array(keptReversed.reversed())
+        return droppedAny ? TransformMessages.repairToolFlow(kept) : kept
+    }
+
+    private static func sanitizeForFallback(_ message: Message) -> Message? {
+        let marker = "\n[... truncated in compacted fallback]"
+        switch message {
+        case .system:
+            return nil
+        case .user(var u):
+            u.nativeCompaction = nil
+            var newContent: [UserBlock] = []
+            var previousWasPlaceholder = false
+            for block in u.content {
+                switch block {
+                case .image:
+                    if !previousWasPlaceholder {
+                        newContent.append(.text(TextContent(text: compactedImagePlaceholder)))
+                        previousWasPlaceholder = true
+                    }
+                case .text(var t):
+                    t.textSignature = nil
+                    if t.text.utf8.count > maxFallbackTextBytes {
+                        t.text = truncateUTF8(t.text, maxBytes: maxFallbackTextBytes, marker: marker)
+                    }
+                    newContent.append(.text(t))
+                    previousWasPlaceholder = t.text == compactedImagePlaceholder
+                }
+            }
+            u.content = newContent
+            return .user(u)
+        case .assistant(var a):
+            var newContent: [AssistantBlock] = []
+            for block in a.content {
+                switch block {
+                case .thinking, .fallback:
+                    continue
+                case .text(var t):
+                    t.textSignature = nil
+                    if t.text.utf8.count > maxFallbackTextBytes {
+                        t.text = truncateUTF8(t.text, maxBytes: maxFallbackTextBytes, marker: marker)
+                    }
+                    newContent.append(.text(t))
+                case .toolCall(var tc):
+                    tc.thoughtSignature = nil
+                    tc.arguments = truncateJSONStrings(tc.arguments, maxBytes: maxFallbackToolArgStringBytes)
+                    newContent.append(.toolCall(tc))
+                }
+            }
+            guard !newContent.isEmpty else { return nil }
+            a.content = newContent
+            return .assistant(a)
+        case .toolResult(var tr):
+            tr.details = nil
+            var newContent: [ToolResultBlock] = []
+            var previousWasPlaceholder = false
+            for block in tr.content {
+                switch block {
+                case .image:
+                    if !previousWasPlaceholder {
+                        newContent.append(.text(TextContent(text: compactedImagePlaceholder)))
+                        previousWasPlaceholder = true
+                    }
+                case .text(var t):
+                    t.textSignature = nil
+                    if t.text.utf8.count > maxFallbackToolResultBytes {
+                        t.text = truncateUTF8(t.text, maxBytes: maxFallbackToolResultBytes, marker: marker)
+                    }
+                    newContent.append(.text(t))
+                    previousWasPlaceholder = t.text == compactedImagePlaceholder
+                }
+            }
+            tr.content = newContent
+            return .toolResult(tr)
+        }
+    }
+
+    private static func truncateJSONStrings(_ value: JSONValue, maxBytes: Int) -> JSONValue {
+        switch value {
+        case .string(let s):
+            guard s.utf8.count > maxBytes else { return value }
+            return .string(truncateUTF8(s, maxBytes: maxBytes, marker: "... [truncated]"))
+        case .array(let items):
+            return .array(items.map { truncateJSONStrings($0, maxBytes: maxBytes) })
+        case .object(let fields):
+            return .object(fields.mapValues { truncateJSONStrings($0, maxBytes: maxBytes) })
+        default:
+            return value
+        }
+    }
+
+    private static func estimatedFallbackBytes(of message: Message) -> Int {
+        var bytes = 128 // per-message JSON envelope overhead
+        switch message {
+        case .system:
+            break
+        case .user(let u):
+            for block in u.content {
+                switch block {
+                case .text(let t): bytes += t.text.utf8.count + 32
+                case .image(let i): bytes += i.data.utf8.count + 64
+                }
+            }
+        case .assistant(let a):
+            for block in a.content {
+                switch block {
+                case .text(let t): bytes += t.text.utf8.count + 32
+                case .thinking(let th): bytes += th.thinking.utf8.count + (th.thinkingSignature?.utf8.count ?? 0) + 32
+                case .toolCall(let tc): bytes += tc.name.utf8.count + tc.id.utf8.count + estimatedJSONBytes(tc.arguments) + 64
+                case .fallback: bytes += 64
+                }
+            }
+        case .toolResult(let tr):
+            bytes += tr.toolName.utf8.count + tr.toolCallId.utf8.count
+            for block in tr.content {
+                switch block {
+                case .text(let t): bytes += t.text.utf8.count + 32
+                case .image(let i): bytes += i.data.utf8.count + 64
+                }
+            }
+        }
+        return bytes
+    }
+
+    private static func estimatedJSONBytes(_ value: JSONValue) -> Int {
+        switch value {
+        case .null: return 4
+        case .bool: return 5
+        case .int, .double: return 16
+        case .string(let s): return s.utf8.count + 2
+        case .array(let items): return items.reduce(2) { $0 + estimatedJSONBytes($1) + 1 }
+        case .object(let fields): return fields.reduce(2) { $0 + $1.key.utf8.count + estimatedJSONBytes($1.value) + 4 }
+        }
+    }
+
+    private static func truncateUTF8(_ text: String, maxBytes: Int, marker: String) -> String {
+        guard text.utf8.count > maxBytes else { return text }
+        let markerBytes = marker.utf8.count
+        guard maxBytes > markerBytes else {
+            var out = String.UnicodeScalarView()
+            var count = 0
+            for scalar in text.unicodeScalars {
+                let len = scalar.utf8.count
+                if count + len > maxBytes { break }
+                out.append(scalar)
+                count += len
+            }
+            return String(out)
+        }
+        let budget = maxBytes - markerBytes
+        var out = String.UnicodeScalarView()
+        var count = 0
+        for scalar in text.unicodeScalars {
+            let len = scalar.utf8.count
+            if count + len > budget { break }
+            out.append(scalar)
+            count += len
+        }
+        return String(out) + marker
     }
 
     private static func encodeAssistantOutputItems(_ message: AssistantMessage, model: Model) -> [JSONValue] {

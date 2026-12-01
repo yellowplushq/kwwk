@@ -455,24 +455,61 @@ public actor SessionStore {
     }
 
     private func loadFull(at url: URL) throws -> LoadedSession {
-        guard let raw = try? String(contentsOf: url, encoding: .utf8) else {
+        let raw: Data
+        do {
+            raw = try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch {
             throw SessionStoreError.notFound(url.lastPathComponent)
         }
-        let lines = raw.split(separator: "\n", omittingEmptySubsequences: true)
-        guard let first = lines.first else {
+        let lineRanges = Self.nonEmptyLineRanges(in: raw)
+        guard let firstRange = lineRanges.first else {
             throw SessionStoreError.missingHeader(url.path)
         }
-        var replay = Replay(header: try parseHeader(String(first), path: url.path), tracksDisplay: true)
+        var replay = Replay(
+            header: try parseHeader(raw[firstRange], path: url.path),
+            tracksDisplay: true
+        )
+
+        let bodyRanges = lineRanges.dropFirst()
+        guard !bodyRanges.isEmpty else {
+            return replay.loaded
+        }
+
+        // Find the newest valid compaction marker in reverse so every earlier
+        // `.compact`/`.rewind` marker can be decoded without materializing its
+        // superseded `replacementMessages` payload (which otherwise dominates
+        // load time on long-lived sessions with dozens of compactions).
+        var lastCompactionOffset: Int?
+        var lastCompactionEntry: Entry?
+        for (offset, range) in bodyRanges.enumerated().reversed() {
+            let slice = raw[range]
+            guard Self.contains(slice, Self.compactionDiscriminator),
+                  let entry = try? Self.decoder.decode(Entry.self, from: slice),
+                  case .compaction = entry else { continue }
+            lastCompactionOffset = offset
+            lastCompactionEntry = entry
+            break
+        }
 
         // Line 1 is the header; entries start at line 2. An entry that fails
         // to decode (schema drift after an up/downgrade, mid-file corruption)
         // is an error — throwing with the exact line keeps a resumed context
         // from silently losing messages out of the middle of a conversation.
-        for (offset, line) in lines.dropFirst().enumerated() {
-            guard let data = String(line).data(using: .utf8) else {
-                throw SessionStoreError.undecodableEntry(path: url.path, line: offset + 2)
+        for (offset, range) in bodyRanges.enumerated() {
+            let lineNumber = offset + 2
+            let beforeLastCompaction = lastCompactionOffset.map { offset < $0 } ?? false
+            if offset == lastCompactionOffset, let cached = lastCompactionEntry {
+                replay.apply(cached, tracksMessages: true)
+                continue
             }
-            replay.apply(try Self.decodeEntry(data, path: url.path, line: offset + 2))
+            let slice = raw[range]
+            if beforeLastCompaction,
+               let lightweight = Self.decodeSupersededCompaction(slice) {
+                replay.apply(lightweight, tracksMessages: false)
+                continue
+            }
+            let entry = try Self.decodeEntry(slice, path: url.path, line: lineNumber)
+            replay.apply(entry, tracksMessages: !beforeLastCompaction)
         }
         return replay.loaded
     }
@@ -501,10 +538,7 @@ public actor SessionStore {
             fileSize: fileSize,
             path: url.path
         )
-        guard let headerLine = String(data: headerData, encoding: .utf8) else {
-            throw SessionStoreError.invalidHeader(url.path)
-        }
-        var replay = Replay(header: try parseHeader(headerLine, path: url.path), tracksDisplay: false)
+        var replay = Replay(header: try parseHeader(headerData, path: url.path), tracksDisplay: false)
         guard bodyStartOffset < fileSize else {
             return replay.loaded
         }
@@ -515,15 +549,16 @@ public actor SessionStore {
         let chunkSize = max(1, tailChunkSize)
         var cursor = fileSize
         var fragmentChunks: [Data] = []
-        var collectedReversed: [(data: Data, offset: UInt64)] = []
+        var collectedReversed: [(data: Data, offset: UInt64, decoded: Entry?)] = []
         var foundCompaction = false
 
-        func isCompactionMarker(_ lineData: Data) -> Bool {
-            guard Self.contains(lineData, Self.compactionDiscriminator) else { return false }
-            if case .compaction? = try? Self.decoder.decode(Entry.self, from: lineData) {
-                return true
+        func decodeCompactionMarker(_ lineData: Data) -> Entry? {
+            guard Self.contains(lineData, Self.compactionDiscriminator) else { return nil }
+            if let entry = try? Self.decoder.decode(Entry.self, from: lineData),
+               case .compaction = entry {
+                return entry
             }
-            return false
+            return nil
         }
 
         while cursor > bodyStartOffset && !foundCompaction {
@@ -547,8 +582,9 @@ public actor SessionStore {
                         segmentEnd = i
                         if !lineData.isEmpty {
                             let lineOffset = readStart + UInt64(lineStart)
-                            collectedReversed.append((lineData, lineOffset))
-                            if isCompactionMarker(lineData) {
+                            let marker = decodeCompactionMarker(lineData)
+                            collectedReversed.append((lineData, lineOffset, marker))
+                            if marker != nil {
                                 foundCompaction = true
                                 break
                             }
@@ -573,11 +609,15 @@ public actor SessionStore {
                 trailingChunksReversed: fragmentChunks
             )
             if !lineData.isEmpty {
-                collectedReversed.append((lineData, bodyStartOffset))
+                collectedReversed.append((lineData, bodyStartOffset, nil))
             }
         }
 
         for item in collectedReversed.reversed() {
+            if let cached = item.decoded {
+                replay.apply(cached)
+                continue
+            }
             do {
                 let entry = try Self.decoder.decode(Entry.self, from: item.data)
                 replay.apply(entry)
@@ -603,6 +643,9 @@ public actor SessionStore {
         /// Byte length of this line in the file, including its terminating
         /// `\n` when one is present.
         let byteLength: Int
+        /// Cached decoded entry when scanning already decoded this line (e.g.
+        /// the newest compaction marker in `collectContextLines`).
+        var decoded: Entry? = nil
     }
 
     private struct ByteRangeReplacement {
@@ -695,14 +738,42 @@ public actor SessionStore {
                 throw error
             }
 
-            for record in records {
+            var lastCompactionIndex: Int?
+            var lastCompactionEntry: Entry?
+            if scope == .full {
+                for index in records.indices.reversed() {
+                    let data = records[index].data
+                    guard Self.contains(data, Self.compactionDiscriminator),
+                          let entry = try? Self.decoder.decode(Entry.self, from: data),
+                          case .compaction = entry else { continue }
+                    lastCompactionIndex = index
+                    lastCompactionEntry = entry
+                    break
+                }
+            }
+
+            for (index, record) in records.enumerated() {
+                if let cached = record.decoded {
+                    replay.apply(cached)
+                    continue
+                }
+                if index == lastCompactionIndex, let cached = lastCompactionEntry {
+                    replay.apply(cached, tracksMessages: true)
+                    continue
+                }
+                let beforeLastCompaction = lastCompactionIndex.map { index < $0 } ?? false
+                if beforeLastCompaction,
+                   let lightweight = Self.decodeSupersededCompaction(record.data) {
+                    replay.apply(lightweight, tracksMessages: false)
+                    continue
+                }
                 if let entry = try? Self.decoder.decode(Entry.self, from: record.data) {
-                    replay.apply(entry)
+                    replay.apply(entry, tracksMessages: !beforeLastCompaction)
                     continue
                 }
                 recoveredCount += 1
                 if let salvaged = Self.salvageTrailingEntry(from: record.data) {
-                    replay.apply(salvaged.entry)
+                    replay.apply(salvaged.entry, tracksMessages: !beforeLastCompaction)
                     var replacement = salvaged.rawBytes
                     replacement.append(0x0A)
                     replacements.append(ByteRangeReplacement(
@@ -817,12 +888,13 @@ public actor SessionStore {
         var collectedReversed: [RawLineRecord] = []
         var foundCompaction = false
 
-        func isCompactionMarker(_ lineData: Data) -> Bool {
-            guard contains(lineData, compactionDiscriminator) else { return false }
-            if case .compaction? = try? decoder.decode(Entry.self, from: lineData) {
-                return true
+        func decodeCompactionMarker(_ lineData: Data) -> Entry? {
+            guard contains(lineData, compactionDiscriminator) else { return nil }
+            if let entry = try? decoder.decode(Entry.self, from: lineData),
+               case .compaction = entry {
+                return entry
             }
-            return false
+            return nil
         }
 
         while cursor > bodyStartOffset && !foundCompaction {
@@ -851,12 +923,14 @@ public actor SessionStore {
                         if !lineData.isEmpty {
                             let lineOffset = readStart + UInt64(lineStart)
                             let byteLength = lineData.count + (hasNewline ? 1 : 0)
+                            let marker = decodeCompactionMarker(lineData)
                             collectedReversed.append(RawLineRecord(
                                 data: lineData,
                                 offset: lineOffset,
-                                byteLength: byteLength
+                                byteLength: byteLength,
+                                decoded: marker
                             ))
-                            if isCompactionMarker(lineData) {
+                            if marker != nil {
                                 foundCompaction = true
                                 break
                             }
@@ -1024,12 +1098,198 @@ public actor SessionStore {
     }
 
     private static let compactionDiscriminator = Array(#""type":"compaction""#.utf8)
+    private static let metaDiscriminator = Array(#""type":"meta""#.utf8)
+    private static let messageLinePrefix = Array(#"{"message":"#.utf8)
+    private static let replacementMessagesKey = Array("replacementMessages".utf8)
 
     private static func decodeEntry(_ data: Data, path: String, line: Int) throws -> Entry {
         do {
             return try decoder.decode(Entry.self, from: data)
         } catch {
             throw SessionStoreError.undecodableEntry(path: path, line: line)
+        }
+    }
+
+    /// Decodes a compaction marker known to be superseded by a later compaction
+    /// marker without parsing its `replacementMessages` array. Returns `nil` if
+    /// the line is not a valid typed (`.compact` / `.rewind`) compaction marker
+    /// — including legacy `reason == nil` markers whose `replacementMessages`
+    /// also replace `displayMessages`, lookalike messages, or corrupt lines — so
+    /// callers fall back to full decoding.
+    private static func decodeSupersededCompaction(_ line: Data) -> Entry? {
+        guard contains(line, compactionDiscriminator),
+              let stripped = strippingReplacementMessages(from: line),
+              let entry = try? decoder.decode(Entry.self, from: stripped),
+              case .compaction(_, let compaction) = entry,
+              compaction.reason != nil else {
+            return nil
+        }
+        return entry
+    }
+
+    /// Replaces the top-level `"replacementMessages":[...]` array value in a
+    /// JSON object line with `[]`, returning the compact JSON bytes. Returns
+    /// `nil` if the line does not have a single well-formed top-level
+    /// `"replacementMessages":[...]` array (including truncated lines or
+    /// non-compaction entries), so callers fall back to full decoding.
+    static func strippingReplacementMessages(from line: Data) -> Data? {
+        line.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Data? in
+            let count = bytes.count
+            guard count >= 2, let base = bytes.baseAddress else { return nil }
+
+            func isSpace(_ b: UInt8) -> Bool {
+                b == 0x20 || b == 0x09 || b == 0x0A || b == 0x0D
+            }
+
+            var i = 0
+            while i < count && isSpace(bytes[i]) { i += 1 }
+            guard i < count, bytes[i] == 0x7B else { return nil } // '{'
+            i += 1
+            var depth = 1
+            var arrayStart: Int?
+            var arrayEnd: Int?
+
+            while i < count && depth > 0 {
+                let b = bytes[i]
+                if b == 0x22 { // '"'
+                    let strStart = i + 1
+                    i += 1
+                    var escaped = false
+                    var hasEscape = false
+                    while i < count {
+                        let c = bytes[i]
+                        if escaped {
+                            escaped = false
+                        } else if c == 0x5C { // '\\'
+                            escaped = true
+                            hasEscape = true
+                        } else if c == 0x22 { // '"'
+                            break
+                        }
+                        i += 1
+                    }
+                    guard i < count else { return nil }
+                    let strEnd = i
+                    i += 1 // past closing '"'
+
+                    if depth == 1 && !hasEscape && (strEnd - strStart) == replacementMessagesKey.count {
+                        var matchesKey = true
+                        for k in 0..<replacementMessagesKey.count {
+                            if bytes[strStart + k] != replacementMessagesKey[k] {
+                                matchesKey = false
+                                break
+                            }
+                        }
+                        if matchesKey {
+                            var j = i
+                            while j < count && isSpace(bytes[j]) { j += 1 }
+                            if j < count && bytes[j] == 0x3A { // ':'
+                                guard arrayStart == nil else { return nil }
+                                j += 1
+                                while j < count && isSpace(bytes[j]) { j += 1 }
+                                guard j < count && bytes[j] == 0x5B else { return nil } // '['
+                                let start = j
+                                var arrDepth = 1
+                                var objDepth = 0
+                                j += 1
+                                var inStr = false
+                                var esc = false
+                                while j < count && arrDepth > 0 {
+                                    let c = bytes[j]
+                                    if inStr {
+                                        if esc {
+                                            esc = false
+                                        } else if c == 0x5C {
+                                            esc = true
+                                        } else if c == 0x22 {
+                                            inStr = false
+                                        }
+                                    } else {
+                                        switch c {
+                                        case 0x22: // '"'
+                                            inStr = true
+                                        case 0x5B: // '['
+                                            arrDepth += 1
+                                        case 0x5D: // ']'
+                                            arrDepth -= 1
+                                            if arrDepth == 0 {
+                                                guard objDepth == 0 else { return nil }
+                                                break
+                                            }
+                                        case 0x7B: // '{'
+                                            objDepth += 1
+                                        case 0x7D: // '}'
+                                            objDepth -= 1
+                                            guard objDepth >= 0 else { return nil }
+                                        default:
+                                            break
+                                        }
+                                        if arrDepth == 0 { break }
+                                    }
+                                    j += 1
+                                }
+                                guard arrDepth == 0, objDepth == 0, !inStr, j < count else { return nil }
+                                arrayStart = start
+                                arrayEnd = j
+                                i = j + 1
+                                continue
+                            }
+                        }
+                    }
+                } else if b == 0x7B || b == 0x5B {
+                    depth += 1
+                    i += 1
+                } else if b == 0x7D || b == 0x5D {
+                    depth -= 1
+                    i += 1
+                } else {
+                    i += 1
+                }
+            }
+
+            guard depth == 0, let start = arrayStart, let end = arrayEnd else { return nil }
+            while i < count && isSpace(bytes[i]) { i += 1 }
+            guard i == count else { return nil }
+
+            let ptr = base.assumingMemoryBound(to: UInt8.self)
+            var stripped = Data(capacity: (start + 1) + (count - end))
+            stripped.append(ptr, count: start + 1)
+            stripped.append(ptr.advanced(by: end), count: count - end)
+            return stripped
+        }
+    }
+
+    /// Splits `data` on `\n` (`0x0A`), omitting empty lines (matching
+    /// `String.split(separator: "\n", omittingEmptySubsequences: true)`).
+    private static func nonEmptyLineRanges(in data: Data) -> [Range<Int>] {
+        let baseIndex = data.startIndex
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> [Range<Int>] in
+            let count = bytes.count
+            var ranges: [Range<Int>] = []
+            var lineStart = 0
+            for i in 0..<count {
+                if bytes[i] == 0x0A {
+                    if i > lineStart {
+                        ranges.append((baseIndex + lineStart)..<(baseIndex + i))
+                    }
+                    lineStart = i + 1
+                }
+            }
+            if count > lineStart {
+                ranges.append((baseIndex + lineStart)..<(baseIndex + count))
+            }
+            return ranges
+        }
+    }
+
+    /// Whether `data` begins with `prefix`, without copying.
+    private static func startsWith(_ data: Data, _ prefix: [UInt8]) -> Bool {
+        guard data.count >= prefix.count else { return false }
+        return data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> Bool in
+            for i in 0..<prefix.count {
+                if bytes[i] != prefix[i] { return false }
+            }
+            return true
         }
     }
 
@@ -1184,10 +1444,10 @@ public actor SessionStore {
             self.provider = header.provider
         }
 
-        mutating func apply(_ entry: Entry) {
+        mutating func apply(_ entry: Entry, tracksMessages: Bool = true) {
             switch entry {
             case .message(_, let message):
-                messages.append(message)
+                if tracksMessages { messages.append(message) }
                 if tracksDisplay { displayMessages.append(message) }
             case .meta(_, let m, let p, let t, let ti):
                 if let m { model = m }
@@ -1199,11 +1459,13 @@ public actor SessionStore {
                 if let p = compaction.provider { provider = p }
                 if let t = compaction.thinkingLevel { thinkingLevel = t }
                 if let ti = compaction.title { title = ti }
-                messages = SessionStore.upgradingLegacyRecapSource(
-                    in: compaction.replacementMessages,
-                    reason: compaction.reason,
-                    trustedRecap: compaction.trustedRecap
-                )
+                if tracksMessages {
+                    messages = SessionStore.upgradingLegacyRecapSource(
+                        in: compaction.replacementMessages,
+                        reason: compaction.reason,
+                        trustedRecap: compaction.trustedRecap
+                    )
+                }
                 guard tracksDisplay else { return }
                 switch compaction.reason {
                 case .compact:
@@ -1276,8 +1538,14 @@ public actor SessionStore {
     }
 
     private func parseHeader(_ line: String, path: String) throws -> Header {
-        guard let data = line.data(using: .utf8),
-              let header = try? Self.decoder.decode(Header.self, from: data) else {
+        guard let data = line.data(using: .utf8) else {
+            throw SessionStoreError.invalidHeader(path)
+        }
+        return try parseHeader(data, path: path)
+    }
+
+    private func parseHeader(_ data: Data, path: String) throws -> Header {
+        guard let header = try? Self.decoder.decode(Header.self, from: data) else {
             throw SessionStoreError.invalidHeader(path)
         }
         guard header.type == "session" else {
@@ -1321,20 +1589,24 @@ public actor SessionStore {
     }
 
     private func info(at url: URL) throws -> SessionInfo {
-        guard let raw = try? String(contentsOf: url, encoding: .utf8) else {
+        let raw: Data
+        do {
+            raw = try Data(contentsOf: url, options: .mappedIfSafe)
+        } catch {
             throw SessionStoreError.notFound(url.lastPathComponent)
         }
-        let lines = raw.split(separator: "\n", omittingEmptySubsequences: true)
-        guard let first = lines.first else {
+        let lineRanges = Self.nonEmptyLineRanges(in: raw)
+        guard let firstRange = lineRanges.first else {
             throw SessionStoreError.missingHeader(url.path)
         }
-        let header = try parseHeader(String(first), path: url.path)
+        let header = try parseHeader(raw[firstRange], path: url.path)
 
         var model = header.model
         var provider = header.provider
         var title: String?
         var messageCount = 0
-        for line in lines.dropFirst() {
+        for range in lineRanges.dropFirst() {
+            let slice = raw[range]
             // Listing only needs a message count plus the latest meta values, so
             // never JSON-decode the message bodies (full transcripts, embedded
             // base64 images) — that is what made `--continue` startup pay for
@@ -1342,14 +1614,13 @@ public actor SessionStore {
             // transcript-message entry is always `{"message":{…`; classify by
             // that prefix and skip the decode. Only the small/rare `meta` lines
             // are decoded (compaction markers are irrelevant to listing).
-            if line.hasPrefix("{\"message\":") {
+            if Self.startsWith(slice, Self.messageLinePrefix) {
                 messageCount += 1
                 continue
             }
-            guard line.contains("\"type\":\"meta\""),
-                  let data = String(line).data(using: .utf8),
+            guard Self.contains(slice, Self.metaDiscriminator),
                   case .meta(_, let m, let p, _, let ti)? =
-                    try? Self.decoder.decode(Entry.self, from: data) else { continue }
+                    try? Self.decoder.decode(Entry.self, from: slice) else { continue }
             if let m { model = m }
             if let p { provider = p }
             if let ti { title = ti }

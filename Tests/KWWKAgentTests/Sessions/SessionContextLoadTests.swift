@@ -316,6 +316,187 @@ struct SessionContextLoadTests {
         #expect(context.provider == "p0")
     }
 
+    @Test("full load skips decoding superseded compaction replacementMessages while preserving displayMessages, rewinds, and metadata")
+    func fullLoadSkipsSupersededCompactionsEquivalently() async throws {
+        let (store, dir) = tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = "multi-compact-full"
+        let cwd = "/w"
+
+        try await store.append(id: id, cwd: cwd, messages: [user("u1"), assistant("a1")], model: "m0", provider: "p0")
+        try await store.appendMeta(id: id, model: "m1", thinkingLevel: "medium")
+        try await store.setTitle(id: id, cwd: cwd, title: "early title")
+
+        // Superseded compaction #1 (.compact) with a large replacement payload + metadata snapshot.
+        let largeBlob = String(repeating: "Z", count: 50_000)
+        try await store.appendCompaction(
+            id: id,
+            cwd: cwd,
+            replacementMessages: [user("<previous-session-summary>s1 \(largeBlob)</previous-session-summary>")],
+            messagesCompacted: 2,
+            reason: .compact
+        )
+        try await store.append(id: id, cwd: cwd, messages: [
+            user("u2"),
+            assistant("a2"),
+            user(#"lookalike {"type":"compaction","replacementMessages":[1,2,3]} text"#),
+            assistant("a3"),
+        ])
+
+        // Superseded compaction #2 (.rewind) drops the last 2 display messages (lookalike + a3).
+        try await store.appendMeta(id: id, provider: "p1")
+        try await store.appendCompaction(
+            id: id,
+            cwd: cwd,
+            replacementMessages: [user("s1"), user("u2"), assistant("a2")],
+            messagesCompacted: 2,
+            reason: .rewind
+        )
+        try await store.append(id: id, cwd: cwd, messages: [user("u3"), assistant("a4")])
+
+        // Superseded compaction #3 (.compact) after a title/thinking change.
+        try await store.appendMeta(id: id, thinkingLevel: "high", title: "mid title")
+        try await store.appendCompaction(
+            id: id,
+            cwd: cwd,
+            replacementMessages: [user("<previous-session-summary>s3 \(largeBlob)</previous-session-summary>")],
+            messagesCompacted: 5,
+            reason: .compact
+        )
+        try await store.append(id: id, cwd: cwd, messages: [user("u4"), assistant("a5")])
+
+        // Final compaction #4 (.compact) — the only one whose replacementMessages must project to `messages`.
+        try await store.appendCompaction(
+            id: id,
+            cwd: cwd,
+            replacementMessages: [user("<previous-session-summary>final summary</previous-session-summary>"), user("u4"), assistant("a5")],
+            messagesCompacted: 3,
+            reason: .compact
+        )
+        try await store.append(id: id, cwd: cwd, message: user("u5"))
+
+        // Reopen with a brand-new SessionStore to guarantee no in-memory cache shortcuts.
+        let reopened = SessionStore(directory: dir)
+        let full = try await reopened.load(id: id, scope: .full)
+        let context = try await reopened.load(id: id, scope: .context)
+
+        #expect(texts(full.messages) == ["<previous-session-summary>final summary</previous-session-summary>", "u4", "a5", "u5"])
+        #expect(full.messages == context.messages)
+        #expect(full.persistedContextCount == 4)
+        #expect(context.persistedContextCount == 4)
+        // Display messages include u1, a1, u2, a2 (lookalike + a3 were rewound), u3, a4, u4, a5, u5.
+        #expect(texts(full.displayMessages) == ["u1", "a1", "u2", "a2", "u3", "a4", "u4", "a5", "u5"])
+        #expect(full.model == "m1")
+        #expect(full.provider == "p1")
+        #expect(full.thinkingLevel == "high")
+        #expect(full.title == "mid title")
+        #expect(context.model == full.model)
+        #expect(context.provider == full.provider)
+        #expect(context.thinkingLevel == full.thinkingLevel)
+        #expect(context.title == full.title)
+
+        // Listing should count the raw message entries (11 appended messages) and surface latest meta.
+        let info = try #require(await reopened.list().first { $0.id == id })
+        #expect(info.messageCount == 11)
+        #expect(info.title == "mid title")
+        #expect(info.model == "m1")
+        #expect(info.provider == "p1")
+    }
+
+    @Test("full load preserves legacy (reason == nil) superseded compaction displayMessages behavior")
+    func fullLoadHandlesSupersededLegacyCompaction() async throws {
+        let (store, dir) = tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = "superseded-legacy"
+        let cwd = "/w"
+
+        try await store.append(id: id, cwd: cwd, messages: [user("u1"), assistant("a1"), user("u2")])
+        try await store.appendCompaction(
+            id: id,
+            cwd: cwd,
+            replacementMessages: [user("legacy-kept")],
+            messagesCompacted: 2,
+            reason: .rewind
+        )
+        try await store.append(id: id, cwd: cwd, message: user("u3"))
+        try await store.appendCompaction(
+            id: id,
+            cwd: cwd,
+            replacementMessages: [user("newest-recap")],
+            messagesCompacted: 2,
+            reason: .compact
+        )
+        try await store.append(id: id, cwd: cwd, message: assistant("a4"))
+
+        // Strip `"reason":"rewind",` from the first compaction to make it a legacy marker.
+        let url = dir.appendingPathComponent("\(id).jsonl")
+        let raw = try String(contentsOf: url, encoding: .utf8)
+        let mutated = raw.replacingOccurrences(of: #""reason":"rewind","#, with: "")
+        #expect(mutated != raw)
+        try mutated.write(to: url, atomically: true, encoding: .utf8)
+
+        let full = try await store.load(id: id, scope: .full)
+        #expect(texts(full.messages) == ["newest-recap", "a4"])
+        // Legacy compaction replaced displayMessages with ["legacy-kept"], then u3 and a4 appended.
+        #expect(texts(full.displayMessages) == ["legacy-kept", "u3", "a4"])
+    }
+
+    @Test("strippingReplacementMessages handles nested JSON, escapes, and rejects malformed or non-compaction lines")
+    func strippingReplacementMessagesEdgeCases() throws {
+        let valid = Data(#"{"messagesCompacted":4,"model":"m1","reason":"compact","replacementMessages":[{"content":[{"text":"brackets [ ] { } \"escaped\" \\\\ done","type":"text"}],"role":"user"}],"timestamp":9,"type":"compaction"}"#.utf8)
+        let stripped = try #require(SessionStore.strippingReplacementMessages(from: valid))
+        let strippedText = String(decoding: stripped, as: UTF8.self)
+        #expect(strippedText == #"{"messagesCompacted":4,"model":"m1","reason":"compact","replacementMessages":[],"timestamp":9,"type":"compaction"}"#)
+
+        // Truncated inside replacementMessages -> nil (falls back to strict decode / recovery).
+        let truncated = Data(#"{"messagesCompacted":4,"reason":"compact","replacementMessages":[{"text":"cut"#.utf8)
+        #expect(SessionStore.strippingReplacementMessages(from: truncated) == nil)
+
+        // Mismatched brace inside replacementMessages -> nil.
+        let unbalanced = Data(#"{"messagesCompacted":4,"reason":"compact","replacementMessages":[{"a":1],"timestamp":9,"type":"compaction"}"#.utf8)
+        #expect(SessionStore.strippingReplacementMessages(from: unbalanced) == nil)
+
+        // Fused two objects on one line -> nil.
+        let fused = Data(#"{"messagesCompacted":1,"reason":"compact","replacementMessages":[],"type":"compaction"}{"type":"message"}"#.utf8)
+        #expect(SessionStore.strippingReplacementMessages(from: fused) == nil)
+
+        // Ordinary message whose text mentions `"replacementMessages"` -> nil (not top-level key).
+        let messageLine = Data(#"{"message":{"content":[{"text":"\"replacementMessages\":[1,2]","type":"text"}],"role":"user","timestamp":1},"timestamp":1,"type":"message"}"#.utf8)
+        #expect(SessionStore.strippingReplacementMessages(from: messageLine) == nil)
+    }
+
+    @Test("full load still throws exact line number on a truncated superseded compaction line")
+    func fullLoadThrowsOnTruncatedSupersededCompaction() async throws {
+        let (store, dir) = tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let id = "corrupt-superseded-compact"
+
+        try await store.append(id: id, cwd: "/w", message: user("u1"))
+        try appendRaw(#"{"messagesCompacted":1,"reason":"compact","replacementMessages":[{"role":"user","content":[{"text":"cut"#, id: id, dir: dir)
+        try await store.appendCompaction(
+            id: id,
+            cwd: "/w",
+            replacementMessages: [user("valid-later-compaction")],
+            messagesCompacted: 1,
+            reason: .compact
+        )
+
+        let url = dir.appendingPathComponent("\(id).jsonl")
+        var caught: SessionStore.SessionStoreError?
+        do {
+            _ = try await store.load(id: id, scope: .full)
+        } catch let error as SessionStore.SessionStoreError {
+            caught = error
+        }
+        #expect(caught == .undecodableEntry(path: url.path, line: 3))
+
+        // Recovery still repairs the corrupt superseded compaction line on full scope.
+        let recovered = try await store.loadRecoveringCorruptEntries(id: id, scope: .full)
+        #expect(recovered.recoveredCorruptLines == 1)
+        #expect(texts(recovered.loaded.messages) == ["valid-later-compaction"])
+        #expect(texts(recovered.loaded.displayMessages) == ["u1"])
+    }
+
     private func tempStore() -> (SessionStore, URL) {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("kwsess-context-\(UUID().uuidString)")

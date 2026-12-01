@@ -318,7 +318,7 @@ struct OpenAIResponsesTests {
         #expect(headers["x-ms-client-request-id"] == "req-1")
     }
 
-    @Test("encodes input array with instructions + tools")
+    @Test("encodes system prompt as leading developer input message + tools, omitting top-level instructions")
     func bodyEncoding() async throws {
         let client = StubSSEClient(body: Self.textSSE)
         let provider = OpenAIResponsesProvider(client: client, webSocketClient: nil, defaultAPIKey: "k")
@@ -342,7 +342,7 @@ struct OpenAIResponsesTests {
         try? await Task.sleep(nanoseconds: 300_000_000)
         let body = client.lastRequest?.body ?? Data()
         let json = try JSONSerialization.jsonObject(with: body) as? [String: Any]
-        #expect(json?["instructions"] as? String == "Be concise.")
+        #expect(json?["instructions"] == nil)
         #expect(json?["parallel_tool_calls"] as? Bool == false)
         #expect(json?["tool_choice"] as? String == "required")
         let reasoning = json?["reasoning"] as? [String: Any]
@@ -351,13 +351,154 @@ struct OpenAIResponsesTests {
         // encrypted-reasoning round-tripping.
         #expect(json?["store"] as? Bool == false)
         #expect(json?["include"] as? [String] == ["reasoning.encrypted_content"])
-        let input = json?["input"] as? [[String: Any]]
-        #expect(input?.first?["type"] as? String == "message")
-        #expect(input?.first?["role"] as? String == "user")
+        let input = try #require(json?["input"] as? [[String: Any]])
+        #expect(input.count == 2)
+        #expect(input[0]["type"] as? String == "message")
+        #expect(input[0]["role"] as? String == "developer")
+        let devContent = try #require(input[0]["content"] as? [[String: Any]])
+        #expect(devContent.first?["type"] as? String == "input_text")
+        #expect(devContent.first?["text"] as? String == "Be concise.")
+        #expect(input[1]["type"] as? String == "message")
+        #expect(input[1]["role"] as? String == "user")
         let tools = json?["tools"] as? [[String: Any]]
         #expect(tools?.first?["type"] as? String == "function")
         #expect(tools?.first?["name"] as? String == "calc")
         #expect(tools?.first?["strict"] == nil)
+    }
+
+    @Test("system prompt role uses developer on Codex/reasoning models and system when non-reasoning or developer role unsupported")
+    func systemPromptRoleAndCachePlacement() async throws {
+        func sentPayload(for model: Model, systemPrompt: String?) async throws -> [String: Any] {
+            let client = StubSSEClient(body: Self.textSSE)
+            let provider = OpenAIResponsesProvider(
+                api: model.api,
+                client: client,
+                webSocketClient: nil,
+                defaultAPIKey: "k"
+            )
+            let stream = provider.stream(
+                model: model,
+                context: Context(
+                    systemPrompt: systemPrompt,
+                    messages: [.user(UserMessage(text: "hello"))]
+                ),
+                options: nil
+            )
+            for await _ in stream {}
+            let body = try #require(client.lastRequest?.body)
+            return try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+        }
+
+        // ChatGPT Codex (including GPT-6.2 Sol) puts systemPrompt in input[0] as developer, never top-level instructions.
+        let codex = Model(
+            id: "gpt-6.2-sol",
+            name: "GPT-6.2 Sol",
+            api: "chatgpt-codex",
+            provider: "chatgpt-codex",
+            baseURL: "https://chatgpt.com",
+            reasoning: true,
+            input: [.text, .image],
+            contextWindow: 500_000,
+            maxTokens: 0
+        )
+        let codexJSON = try await sentPayload(for: codex, systemPrompt: "Stable agent prompt.")
+        #expect(codexJSON["instructions"] == nil)
+        let codexInput = try #require(codexJSON["input"] as? [[String: Any]])
+        #expect(codexInput.count == 2)
+        #expect(codexInput[0]["role"] as? String == "developer")
+        #expect((codexInput[0]["content"] as? [[String: Any]])?.first?["text"] as? String == "Stable agent prompt.")
+        #expect(codexInput[1]["role"] as? String == "user")
+
+        // Non-reasoning model uses role: system in input[0].
+        var nonReasoning = Self.model
+        nonReasoning.reasoning = false
+        let nonReasoningJSON = try await sentPayload(for: nonReasoning, systemPrompt: "System rule.")
+        #expect(nonReasoningJSON["instructions"] == nil)
+        let nonReasoningInput = try #require(nonReasoningJSON["input"] as? [[String: Any]])
+        #expect(nonReasoningInput.count == 2)
+        #expect(nonReasoningInput[0]["role"] as? String == "system")
+
+        // Reasoning model with supportsDeveloperRole == false also uses role: system.
+        var noDevRole = Self.model
+        var noDevCompat = ModelCompat()
+        noDevCompat.supportsDeveloperRole = false
+        noDevRole.compat = noDevCompat
+        let noDevRoleJSON = try await sentPayload(for: noDevRole, systemPrompt: "System rule.")
+        #expect(noDevRoleJSON["instructions"] == nil)
+        let noDevRoleInput = try #require(noDevRoleJSON["input"] as? [[String: Any]])
+        #expect(noDevRoleInput.count == 2)
+        #expect(noDevRoleInput[0]["role"] as? String == "system")
+
+        // Empty or nil systemPrompt emits no leading developer/system item and no instructions key.
+        for empty in [nil, ""] as [String?] {
+            let emptyJSON = try await sentPayload(for: codex, systemPrompt: empty)
+            #expect(emptyJSON["instructions"] == nil)
+            let emptyInput = try #require(emptyJSON["input"] as? [[String: Any]])
+            #expect(emptyInput.count == 1)
+            #expect(emptyInput[0]["role"] as? String == "user")
+        }
+    }
+
+    @Test("WebSocket incremental follow-up preserves leading developer system prompt in prefix")
+    func webSocketIncrementalWithSystemPrompt() async throws {
+        let first = Self.textSSE
+        let second = Self.textSSE.replacingOccurrences(of: "resp_1", with: "resp_2")
+        let connection = StubWebSocketConnection(batches: [
+            Self.webSocketMessages(from: first),
+            Self.webSocketMessages(from: second),
+        ])
+        let ws = StubWebSocketClient(connection: connection)
+        let provider = OpenAIResponsesProvider(
+            api: "chatgpt-codex",
+            client: StubSSEClient(body: ""),
+            webSocketClient: ws,
+            defaultAPIKey: "k"
+        )
+        let codex = Model(
+            id: "gpt-6.2-sol",
+            name: "GPT-6.2 Sol",
+            api: "chatgpt-codex",
+            provider: "chatgpt-codex",
+            baseURL: "https://chatgpt.com",
+            reasoning: true
+        )
+
+        let s1 = provider.stream(
+            model: codex,
+            context: Context(systemPrompt: "Stable instructions.", messages: [.user(UserMessage(text: "hi"))]),
+            options: StreamOptions(sessionId: "ws-sys-inc")
+        )
+        for await _ in s1 {}
+        let r1 = await s1.result()
+
+        let s2 = provider.stream(
+            model: codex,
+            context: Context(
+                systemPrompt: "Stable instructions.",
+                messages: [
+                    .user(UserMessage(text: "hi")),
+                    .assistant(r1),
+                    .user(UserMessage(text: "again")),
+                ]
+            ),
+            options: StreamOptions(sessionId: "ws-sys-inc")
+        )
+        for await _ in s2 {}
+        _ = await s2.result()
+
+        let p1 = try Self.jsonObject(connection.sentTexts[0])
+        #expect(p1["instructions"] == nil)
+        let input1 = try #require(p1["input"] as? [[String: Any]])
+        #expect(input1.count == 2)
+        #expect(input1[0]["role"] as? String == "developer")
+        #expect(input1[1]["role"] as? String == "user")
+
+        let p2 = try Self.jsonObject(connection.sentTexts[1])
+        #expect(p2["instructions"] == nil)
+        #expect(p2["previous_response_id"] as? String == "resp_1")
+        let input2 = try #require(p2["input"] as? [[String: Any]])
+        #expect(input2.count == 1)
+        #expect(input2[0]["role"] as? String == "user")
     }
 
     @Test("Function tools send strict: false when supportsStrictMode is true or on Azure/Codex, and omit it otherwise")

@@ -25,17 +25,27 @@ struct NativeCompactionTests {
         let body = try JSONDecoder().decode([String: JSONValue].self, from: #require(request.body))
         #expect(body["stream"] == true)
         #expect(body["store"] == false)
-        #expect(body["input"]?.arrayValue?.last == ["type": "compaction_trigger"])
-        #expect(body["instructions"] == "system")
+        #expect(body["instructions"] == nil)
+        let compactInput = try #require(body["input"]?.arrayValue)
+        #expect(compactInput.first == [
+            "type": "message",
+            "role": "developer",
+            "content": [["type": "input_text", "text": "system"]],
+        ])
+        #expect(compactInput.last == ["type": "compaction_trigger"])
         var recap = UserMessage(text: compacted.summary, source: .compaction)
         recap.nativeCompaction = compacted.payload
         let restored = try JSONDecoder().decode(UserMessage.self, from: JSONEncoder().encode(recap))
         #expect(restored.nativeCompaction == compacted.payload)
+        // Compacted payload retains user messages + compaction item, never duplicating the leading developer message.
+        #expect(compacted.payload.items.filter { $0["role"] == "developer" }.isEmpty)
         let stream = provider.stream(model: Self.codex,
-            context: Context(messages: [.user(restored), .user(UserMessage(text: "continue"))]), options: nil)
+            context: Context(systemPrompt: "system", messages: [.user(restored), .user(UserMessage(text: "continue"))]), options: nil)
         for await _ in stream {}
         let replay = try JSONDecoder().decode([String: JSONValue].self, from: #require(client.lastRequest?.body))
+        #expect(replay["instructions"] == nil)
         let input = try #require(replay["input"]?.arrayValue)
+        #expect(input.filter { $0["role"] == "developer" }.count == 1)
         #expect(input.contains(["type": "compaction", "encrypted_content": "opaque"]))
         #expect(TransformMessages.normalize([.user(restored)], model: Self.claude) == source)
     }
@@ -323,6 +333,221 @@ struct NativeCompactionTests {
         #expect(usage.cacheRead == 200_000)
         #expect(usage.cacheWrite == 1_200)
         #expect(usage.totalTokens == 206_212)
+    }
+
+    @Test("chained Codex V2 compactions stay bounded and strip images, tool carriers, recaps, and thinking signatures")
+    func chainedCodexCompactionsDoNotSnowball() async throws {
+        let codexVision = Model(
+            id: "gpt-6.2-sol",
+            api: "chatgpt-codex",
+            provider: "chatgpt-codex",
+            input: [.text, .image]
+        )
+        let fakeImageBase64 = String(repeating: "A", count: 80_000)
+        let fakeThinkingSig = #"{"type":"reasoning","encrypted_content":""# + String(repeating: "S", count: 20_000) + #""}"#
+        let bigToolOutput = "line 1\n" + String(repeating: "LOG_OUTPUT_", count: 2_000)
+        let bigWriteArg = String(repeating: "FILE_BODY_", count: 1_500)
+
+        var currentRecap: UserMessage?
+        var payloadSizes: [Int] = []
+
+        for round in 1...6 {
+            let sse = "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"compaction\",\"encrypted_content\":\"enc_round_\(round)\",\"status\":\"completed\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{}}\n\n"
+            let client = StubSSEClient(body: sse)
+            let provider = ProviderVariants.chatgptCodex(
+                accessToken: "token",
+                accountId: "account",
+                client: client,
+                webSocketClient: nil
+            )
+
+            var history: [Message] = []
+            if let prior = currentRecap {
+                history.append(.user(prior))
+            }
+            for step in 1...6 {
+                let tag = "round-\(round)-step-\(step)"
+                history.append(.user(UserMessage(content: [
+                    .text(TextContent(text: "User directive \(tag)")),
+                    .image(ImageContent(data: fakeImageBase64, mimeType: "image/png")),
+                ])))
+                history.append(.assistant(AssistantMessage(
+                    content: [
+                        .thinking(ThinkingContent(thinking: "reasoning \(tag)", thinkingSignature: fakeThinkingSig)),
+                        .text(TextContent(text: "Working on \(tag)")),
+                        .toolCall(ToolCall(
+                            id: "call_\(tag)",
+                            name: "write",
+                            arguments: .object(["path": .string("file.swift"), "content": .string(bigWriteArg)]),
+                            thoughtSignature: "thought_sig_\(tag)"
+                        )),
+                    ],
+                    api: codexVision.api,
+                    provider: codexVision.provider,
+                    model: codexVision.id,
+                    stopReason: .toolUse
+                )))
+                history.append(.toolResult(ToolResultMessage(
+                    toolCallId: "call_\(tag)",
+                    toolName: "write",
+                    content: [
+                        .text(TextContent(text: bigToolOutput)),
+                        .image(ImageContent(data: fakeImageBase64, mimeType: "image/png")),
+                    ],
+                    details: .object(["raw": .string(String(repeating: "D", count: 10_000))])
+                )))
+                history.append(.assistant(AssistantMessage(
+                    content: [.text(TextContent(text: "Done \(tag)"))],
+                    api: codexVision.api,
+                    provider: codexVision.provider,
+                    model: codexVision.id
+                )))
+            }
+
+            let compacted = try #require(try await provider.compact(
+                model: codexVision,
+                context: Context(systemPrompt: "sys", messages: history),
+                instructions: "summarize",
+                options: StreamOptions(sessionId: "chained")
+            ))
+
+            let payload = compacted.payload
+            let encodedPayload = try JSONEncoder().encode(payload)
+            let payloadJSON = String(decoding: encodedPayload, as: UTF8.self)
+            payloadSizes.append(encodedPayload.count)
+
+            // No base64 images, tool-result carriers, stale recap envelopes, or thinking signatures.
+            #expect(!payloadJSON.contains(fakeImageBase64))
+            #expect(!payloadJSON.contains("Attached image(s) from tool result:"))
+            #expect(!payloadJSON.contains("<kwwk-compaction"))
+            #expect(!payloadJSON.contains(fakeThinkingSig))
+            #expect(!payloadJSON.contains("data:image/"))
+
+            // Retained items stay bounded: <= maxCodexRetainedUserItems user items + 1 compaction item.
+            #expect(payload.items.count <= OpenAIResponsesProvider.maxCodexRetainedUserItems + 1)
+            #expect(payload.items.last == ["type": "compaction", "encrypted_content": .string("enc_round_\(round)")])
+
+            // Newest directive is always retained in items.
+            let itemsJSON = String(decoding: try JSONEncoder().encode(payload.items), as: UTF8.self)
+            #expect(itemsJSON.contains("User directive round-\(round)-step-6"))
+
+            // Fallback messages stay bounded and normalize cleanly for a foreign provider (Claude).
+            let fallback = try #require(payload.fallbackMessages)
+            #expect(!fallback.isEmpty)
+            #expect(fallback.count <= OpenAIResponsesProvider.maxFallbackMessageCount)
+            let fallbackEncoded = try JSONEncoder().encode(fallback)
+            #expect(fallbackEncoded.count < 120_000)
+
+            var recap = UserMessage(
+                text: "<kwwk-compaction version=\"2\"><summary>\(compacted.summary)</summary></kwwk-compaction>",
+                source: .compaction
+            )
+            recap.nativeCompaction = payload
+            currentRecap = recap
+
+            // Verify replay to Codex includes the newest compaction item and retained directives.
+            let replayClient = StubSSEClient(body: "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"output\":[]}}\n\n")
+            let replayProvider = ProviderVariants.chatgptCodex(
+                accessToken: "token",
+                accountId: "account",
+                client: replayClient,
+                webSocketClient: nil
+            )
+            let stream = replayProvider.stream(
+                model: codexVision,
+                context: Context(messages: [.user(recap), .user(UserMessage(text: "continue"))]),
+                options: nil
+            )
+            for await _ in stream {}
+            let replayBody = try JSONDecoder().decode([String: JSONValue].self, from: #require(replayClient.lastRequest?.body))
+            let replayInput = try #require(replayBody["input"]?.arrayValue)
+            #expect(replayInput.contains(["type": "compaction", "encrypted_content": .string("enc_round_\(round)")]))
+
+            // Verify foreign-provider fallback expands cleanly without orphaned tool results.
+            let foreign = TransformMessages.normalize([.user(recap)], model: Self.claude)
+            #expect(!foreign.isEmpty)
+            if case .toolResult = foreign.first {
+                Issue.record("fallback must never start with an orphaned tool result")
+            }
+        }
+
+        // Size must stay bounded (O(1)) rather than snowballing from round 1 to round 6.
+        let finalSize = try #require(payloadSizes.last)
+        #expect(finalSize < 150_000)
+        // Rounds 4, 5, 6 should plateau instead of growing unboundedly.
+        #expect(abs(payloadSizes[5] - payloadSizes[4]) < 15_000)
+    }
+
+    @Test("Codex V2 compaction self-heals pre-fix bloated nativeCompaction items and fallbackMessages")
+    func codexCompactionSelfHealsBloatedLegacyPayload() async throws {
+        let fakeImage = "data:image/png;base64," + String(repeating: "B", count: 100_000)
+        var bloatedItems: [JSONValue] = []
+        for i in 1...30 {
+            bloatedItems.append(.object([
+                "type": .string("message"),
+                "role": .string("user"),
+                "content": .array([
+                    .object(["type": .string("input_text"), "text": .string("old prompt \(i)")]),
+                    .object(["type": .string("input_image"), "image_url": .string(fakeImage)]),
+                ]),
+            ]))
+            bloatedItems.append(.object([
+                "type": .string("message"),
+                "role": .string("user"),
+                "content": .array([
+                    .object(["type": .string("input_text"), "text": .string("Attached image(s) from tool result:")]),
+                    .object(["type": .string("input_image"), "image_url": .string(fakeImage)]),
+                ]),
+            ]))
+            bloatedItems.append(.object([
+                "type": .string("message"),
+                "role": .string("user"),
+                "content": .array([
+                    .object(["type": .string("input_text"), "text": .string("<kwwk-compaction version=\"2\">stale recap \(i)</kwwk-compaction>")]),
+                ]),
+            ]))
+        }
+        bloatedItems.append(.object(["type": .string("compaction"), "encrypted_content": .string("old_seal")]))
+
+        let bloatedFallback: [Message] = (1...20).map { i in
+            .user(UserMessage(content: [
+                .text(TextContent(text: "ancient fallback \(i)")),
+                .image(ImageContent(data: String(repeating: "C", count: 50_000), mimeType: "image/png")),
+            ]))
+        }
+
+        var legacyRecap = UserMessage(text: "<previous-session-summary>old</previous-session-summary>")
+        legacyRecap.nativeCompaction = NativeCompactionPayload(
+            model: Self.codex,
+            items: bloatedItems,
+            fallbackMessages: bloatedFallback
+        )
+
+        let client = StubSSEClient(body: Self.codexSSE)
+        let provider = ProviderVariants.chatgptCodex(
+            accessToken: "token",
+            accountId: "account",
+            client: client,
+            webSocketClient: nil
+        )
+        let compacted = try #require(try await provider.compact(
+            model: Self.codex,
+            context: Context(messages: [.user(legacyRecap), .user(UserMessage(text: "fresh prompt"))]),
+            instructions: "summary",
+            options: nil
+        ))
+
+        let encoded = try JSONEncoder().encode(compacted.payload)
+        let json = String(decoding: encoded, as: UTF8.self)
+        #expect(compacted.payload.items.count == OpenAIResponsesProvider.maxCodexRetainedUserItems + 1)
+        #expect(!json.contains("data:image/"))
+        #expect(!json.contains("Attached image(s) from tool result:"))
+        #expect(!json.contains("<kwwk-compaction"))
+        #expect(!json.contains(String(repeating: "C", count: 1_000)))
+        #expect(json.contains("fresh prompt"))
+        #expect(json.contains("old prompt 30"))
+        #expect(!json.contains("old prompt 1\""))
+        #expect(encoded.count < 100_000)
     }
 }
 
