@@ -357,6 +357,123 @@ struct OpenAIResponsesTests {
         let tools = json?["tools"] as? [[String: Any]]
         #expect(tools?.first?["type"] as? String == "function")
         #expect(tools?.first?["name"] as? String == "calc")
+        #expect(tools?.first?["strict"] == nil)
+    }
+
+    @Test("Function tools send strict: false when supportsStrictMode is true or on Azure/Codex, and omit it otherwise")
+    func functionToolStrictMode() async throws {
+        let tool = Tool(
+            name: "update_group",
+            description: "edit group chat",
+            parameters: [
+                "type": "object",
+                "properties": [
+                    "channel_id": ["type": "string"],
+                    "title": ["type": "string"],
+                    "description": ["type": "string"],
+                ],
+                "required": ["channel_id"],
+            ]
+        )
+
+        func sentTool(for model: Model) async throws -> [String: Any] {
+            let client = StubSSEClient(body: Self.textSSE)
+            let provider = OpenAIResponsesProvider(client: client, webSocketClient: nil, defaultAPIKey: "k")
+            _ = provider.stream(
+                model: model,
+                context: Context(messages: [.user(UserMessage(text: "rename"))], tools: [tool]),
+                options: nil
+            )
+            for _ in 0..<200 where client.lastRequest == nil {
+                try? await Task.sleep(nanoseconds: 5_000_000)
+            }
+            let body = try #require(client.lastRequest?.body)
+            let json = try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+            let tools = try #require(json["tools"] as? [[String: Any]])
+            return try #require(tools.first)
+        }
+
+        // Bundled catalog models that declare supportsStrictMode: true (OpenAI,
+        // Copilot, Cloudflare AI Gateway) emit strict: false.
+        let catalogOpenAI = try #require(ModelsCatalog.model(provider: "openai", id: "gpt-5.4"))
+        let catalogCopilot = try #require(
+            ModelsCatalog.models(for: "github-copilot").first { $0.api == "openai-responses" }
+        )
+        let catalogCloudflare = try #require(
+            ModelsCatalog.models(for: "cloudflare-ai-gateway").first { $0.api == "openai-responses" }
+        )
+
+        // Azure and Codex default to strict: false even when compat is unset (matching pi).
+        var azure = Self.model
+        azure.api = "azure-openai-responses"
+        azure.provider = "azure"
+
+        var codex = Self.model
+        codex.api = "chatgpt-codex"
+        codex.provider = "chatgpt-codex"
+
+        var codexCatalogAPI = Self.model
+        codexCatalogAPI.api = "openai-codex-responses"
+        codexCatalogAPI.provider = "openai-codex"
+
+        for model in [catalogOpenAI, catalogCopilot, catalogCloudflare, azure, codex, codexCatalogAPI] {
+            let encoded = try await sentTool(for: model)
+            #expect(encoded["strict"] as? Bool == false, "expected strict: false for \(model.provider)/\(model.api)")
+        }
+
+        // Responses models without supportsStrictMode (xAI, Meta, OpenCode, bare custom relays)
+        // omit `strict` (matching pi's openai-responses default).
+        let catalogXai = try #require(ModelsCatalog.models(for: "xai").first { $0.api == "openai-responses" })
+        let catalogMeta = try #require(ModelsCatalog.models(for: "meta").first { $0.api == "openai-responses" })
+        let catalogOpenCode = try #require(ModelsCatalog.models(for: "opencode").first { $0.api == "openai-responses" })
+        var customRelay = Self.model
+        customRelay.provider = "airbuild"
+        customRelay.baseURL = "https://relay.example.com/v1"
+
+        for model in [Self.model, catalogXai, catalogMeta, catalogOpenCode, customRelay] {
+            let encoded = try await sentTool(for: model)
+            #expect(encoded["strict"] == nil, "expected omitted strict for \(model.provider)/\(model.api)")
+        }
+
+        // Explicit compat overrides win in both directions.
+        var relayOptIn = customRelay
+        var optInCompat = ModelCompat()
+        optInCompat.supportsStrictMode = true
+        relayOptIn.compat = optInCompat
+        #expect(try await sentTool(for: relayOptIn)["strict"] as? Bool == false)
+
+        var codexOptOut = codex
+        var optOutCompat = ModelCompat()
+        optOutCompat.supportsStrictMode = false
+        codexOptOut.compat = optOutCompat
+        #expect(try await sentTool(for: codexOptOut)["strict"] == nil)
+
+        // Mid-conversation tool additions (both additional_tools and tool_search_output)
+        // follow the same strictness rule.
+        let system = SystemMessage(toolsAdded: [tool])
+        for (flag, itemType) in [(\ModelCompat.supportsAdditionalTools, "additional_tools"), (\.supportsToolSearch, "tool_search_output")] {
+            var enabled = catalogOpenAI
+            var enabledCompat = enabled.compat ?? ModelCompat()
+            enabledCompat[keyPath: flag] = true
+            enabled.compat = enabledCompat
+            let enabledItems = OpenAIResponsesProvider.encodeToolAdditions(system, model: enabled, seed: "s")
+            let enabledItem = try #require(
+                enabledItems.compactMap { anyFromJSONValue($0) as? [String: Any] }
+                    .first { $0["type"] as? String == itemType }
+            )
+            let enabledAdded = try #require((enabledItem["tools"] as? [[String: Any]])?.first)
+            #expect(enabledAdded["strict"] as? Bool == false)
+
+            var disabled = enabled
+            disabled.compat?.supportsStrictMode = false
+            let disabledItems = OpenAIResponsesProvider.encodeToolAdditions(system, model: disabled, seed: "s")
+            let disabledItem = try #require(
+                disabledItems.compactMap { anyFromJSONValue($0) as? [String: Any] }
+                    .first { $0["type"] as? String == itemType }
+            )
+            let disabledAdded = try #require((disabledItem["tools"] as? [[String: Any]])?.first)
+            #expect(disabledAdded["strict"] == nil)
+        }
     }
 
     // ChatGPT's Codex backend refuses `"metadata": {}` as an unsupported

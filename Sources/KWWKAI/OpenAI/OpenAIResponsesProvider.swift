@@ -1399,7 +1399,8 @@ public final class OpenAIResponsesProvider:
             // packages/grok schema.test.mjs sends Codex desktop's
             // automation_update schema).
             let objectRoot = isXai(model)
-            root["tools"] = .array(tools.map { encodeTool($0, objectRoot: objectRoot) })
+            let strict: Bool? = supportsStrictMode(for: model) ? false : nil
+            root["tools"] = .array(tools.map { encodeTool($0, objectRoot: objectRoot, strict: strict) })
             if let choice = encodeToolChoice(options?.toolChoice) {
                 root["tool_choice"] = choice
             }
@@ -1492,15 +1493,43 @@ public final class OpenAIResponsesProvider:
         return OpenAIResponsesRequest(fields: root)
     }
 
+    /// Whether this Responses endpoint accepts the `strict` field on function
+    /// tools, matching pi's `openai-responses` / `azure-openai-responses` /
+    /// `openai-codex-responses` rule:
+    /// - Explicit `model.compat?.supportsStrictMode` always wins (the bundled
+    ///   catalog sets `true` on OpenAI, GitHub Copilot, Cloudflare AI Gateway,
+    ///   and OpenRouter).
+    /// - Otherwise enabled for `azure-openai-responses`, `chatgpt-codex`, and
+    ///   `openai-codex-responses`, and omitted for other Responses hosts
+    ///   (such as xAI, Meta, OpenCode, or unknown relays without compat opt-in).
+    static func supportsStrictMode(for model: Model) -> Bool {
+        if let explicit = model.compat?.supportsStrictMode {
+            return explicit
+        }
+        return model.api == "azure-openai-responses"
+            || model.api == "chatgpt-codex"
+            || model.api == "openai-codex-responses"
+    }
+
     /// One Responses function tool definition. Tools loaded through a
     /// client `tool_search_output` carry `defer_loading`.
-    static func encodeTool(_ tool: Tool, deferLoading: Bool = false, objectRoot: Bool = false) -> JSONValue {
+    ///
+    /// When `strict` is non-nil (typically `false` for endpoints that support
+    /// `strict`), emit it explicitly so OpenAI's Responses API does not default
+    /// to `strict: true` and turn every optional property into a required field.
+    static func encodeTool(
+        _ tool: Tool,
+        deferLoading: Bool = false,
+        objectRoot: Bool = false,
+        strict: Bool? = nil
+    ) -> JSONValue {
         var entry: [String: JSONValue] = [
             "type": .string("function"),
             "name": .string(tool.name),
             "description": .string(tool.description),
             "parameters": objectRoot ? ToolSchemaRoot.objectRoot(tool.parameters) : tool.parameters,
         ]
+        if let strict { entry["strict"] = .bool(strict) }
         if deferLoading { entry["defer_loading"] = .bool(true) }
         return .object(entry)
     }
@@ -1511,14 +1540,16 @@ public final class OpenAIResponsesProvider:
     static func encodeToolAdditions(_ system: SystemMessage, model: Model, seed: String) -> [JSONValue] {
         let tools = system.toolsAdded ?? []
         guard !tools.isEmpty else { return [] }
-        // A tool added mid-conversation is held to the same root rule as one
-        // in `tools`: xAI refuses the request over either.
+        // A tool added mid-conversation is held to the same root and strictness
+        // rules as one in `tools`: xAI refuses a root union over either, and
+        // omitting `strict: false` lets Responses default to strict mode.
         let objectRoot = isXai(model)
+        let strict: Bool? = supportsStrictMode(for: model) ? false : nil
         if model.compat?.supportsAdditionalTools == true {
             return [.object([
                 "type": .string("additional_tools"),
                 "role": .string("developer"),
-                "tools": .array(tools.map { encodeTool($0, objectRoot: objectRoot) }),
+                "tools": .array(tools.map { encodeTool($0, objectRoot: objectRoot, strict: strict) }),
             ])]
         }
         guard model.compat?.supportsToolSearch == true else { return [] }
@@ -1542,7 +1573,7 @@ public final class OpenAIResponsesProvider:
                 "call_id": .string(callId),
                 "execution": .string("client"),
                 "status": .string("completed"),
-                "tools": .array(tools.map { encodeTool($0, deferLoading: true, objectRoot: objectRoot) }),
+                "tools": .array(tools.map { encodeTool($0, deferLoading: true, objectRoot: objectRoot, strict: strict) }),
             ]),
         ]
     }
