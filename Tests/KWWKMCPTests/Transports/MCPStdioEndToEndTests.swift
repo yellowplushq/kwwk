@@ -166,14 +166,19 @@ struct MCPStdioEndToEndTests {
         await #expect(throws: MCPError.spawnFailed("command not found: definitely-not-a-command-kwwk")) {
             try await client.connect()
         }
-        // A server that exits immediately reports its stderr.
-        let crash = MCPStdioTransport(command: "/bin/sh", args: ["-c", "echo boom >&2; exit 2"], cwd: "/tmp")
-        let crashClient = MCPClient(transport: crash)
-        do {
-            try await crashClient.connect(timeoutSeconds: 5)
-            Issue.record("expected failure")
-        } catch {
-            #expect(error.localizedDescription.contains("boom"))
+        // A server that exits immediately reports its stderr, even when the
+        // initialize write hits EPIPE before the stderr reader has read it
+        // (a race Linux CI lost: the error was the bare write failure).
+        // Several rounds give that race a chance to show.
+        for round in 0..<10 {
+            let crash = MCPStdioTransport(command: "/bin/sh", args: ["-c", "echo boom >&2; exit 2"], cwd: "/tmp")
+            let crashClient = MCPClient(transport: crash)
+            do {
+                try await crashClient.connect(timeoutSeconds: 5)
+                Issue.record("expected failure in round \(round)")
+            } catch {
+                #expect(error.localizedDescription.contains("boom"), "round \(round): \(error.localizedDescription)")
+            }
         }
     }
 

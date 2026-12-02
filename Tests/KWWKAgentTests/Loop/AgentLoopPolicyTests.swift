@@ -400,15 +400,19 @@ struct AgentLoopPolicyTests {
             initialState: AgentInitialState(model: faux.getModel()),
             streamFn: streamFn
         ))
-        agent.retryBaseDelayMs = 5_000
+        // The backoff is capped at `ProviderRetryPolicy.maxBackoffMs` (30s) and
+        // jittered down to 75% of it, so an abort that did not interrupt the
+        // wait would take at least 22.5s. The 10s bound proves the interrupt
+        // without tripping on a loaded runner (a 1s bound failed at 1.2–4s).
+        agent.retryBaseDelayMs = 30_000
         let run = Task { try await agent.prompt("retry until aborted") }
-        #expect(await awaitUntil(1_000) { await attempts.snapshot() == 1 })
+        #expect(await awaitUntil(5_000) { await attempts.snapshot() == 1 })
 
         let abortedAt = Date()
         agent.abort()
         _ = try await run.value
 
-        #expect(Date().timeIntervalSince(abortedAt) < 1)
+        #expect(Date().timeIntervalSince(abortedAt) < 10)
         #expect(await attempts.snapshot() == 1)
         guard case .assistant(let failure) = agent.state.messages.last else {
             Issue.record("expected aborted terminal message")

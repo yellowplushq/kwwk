@@ -97,7 +97,7 @@ struct MaxTaskTimeoutTests {
             nil, nil
         )
         // Returned around the 1s cap, not the 300s the model asked for.
-        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(Date().timeIntervalSince(started) < waitBound)
         guard case .object(let details) = result.details ?? .null else {
             Issue.record("expected details object")
             return
@@ -209,7 +209,7 @@ struct MaxTaskTimeoutTests {
             ]),
             nil, nil
         )
-        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(Date().timeIntervalSince(started) < waitBound)
         #expect(detail(result, "status") == .string("auto_backgrounded"))
         #expect(detail(result, "softTimeoutSeconds") == .int(1))
         FileManager.default.createFile(atPath: releaseFile.path, contents: Data())
@@ -253,7 +253,7 @@ struct MaxTaskTimeoutTests {
             ]),
             nil, nil
         )
-        #expect(Date().timeIntervalSince(started2) < 10)
+        #expect(Date().timeIntervalSince(started2) < waitBound)
         #expect(detail(result2, "status") == .string("auto_backgrounded"))
         #expect(detail(result2, "softTimeoutSeconds") == .int(1))
         FileManager.default.createFile(atPath: releaseFile.path, contents: Data())
@@ -341,7 +341,7 @@ struct MaxTaskTimeoutTests {
             ]),
             nil, nil
         )
-        #expect(Date().timeIntervalSince(started) < 10)
+        #expect(Date().timeIntervalSince(started) < waitBound)
         #expect(detail(result, "status") == .string("auto_backgrounded"))
         #expect(detail(result, "softTimeoutSeconds") == .int(1))
         #expect(detail(result, "subagent_type") == .string("slow"))
@@ -468,7 +468,7 @@ struct MaxTaskTimeoutTests {
             )
             Issue.record("expected the capped child to time out")
         } catch let error as StructuredToolExecutionError {
-            #expect(Date().timeIntervalSince(started) < 10)
+            #expect(Date().timeIntervalSince(started) < waitBound)
             guard case .object(let details) = error.details ?? .null else {
                 Issue.record("expected structured failure details")
                 return
@@ -477,6 +477,12 @@ struct MaxTaskTimeoutTests {
         }
     }
 }
+
+/// Upper bound on a wait the 1s cap must cut short. Without the cap these
+/// waits last 120s (the bash and subagent foreground defaults) or 300s (the
+/// model's `timeout`), so 60s still proves the cap while leaving room for a
+/// loaded CI runner; 10s failed at 11–20s when parallel suites stalled it.
+private let waitBound: TimeInterval = 60
 
 private func slowSubagent() -> SubagentDefinition {
     SubagentDefinition(

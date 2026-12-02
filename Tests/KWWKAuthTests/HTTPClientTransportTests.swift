@@ -80,8 +80,8 @@ private final class LocalTestHTTPServer: @unchecked Sendable {
 @Suite("URLSessionHTTPClient streaming transport")
 struct HTTPClientTransportTests {
     #if os(Linux)
-    private static func readSelfIOSyscalls() -> (syscr: Int, syscw: Int)? {
-        guard let text = try? String(contentsOfFile: "/proc/self/io", encoding: .utf8) else { return nil }
+    private static func readIOSyscalls(path: String) -> (syscr: Int, syscw: Int)? {
+        guard let text = try? String(contentsOfFile: path, encoding: .utf8) else { return nil }
         var syscr: Int?
         var syscw: Int?
         for line in text.split(separator: "\n") {
@@ -92,6 +92,17 @@ struct HTTPClientTransportTests {
         }
         guard let r = syscr, let w = syscw else { return nil }
         return (r, w)
+    }
+
+    /// Read/write syscall counters of every live thread in this process,
+    /// keyed by thread id (`/proc/self/task/<tid>/io`).
+    private static func readPerThreadIOSyscalls() -> [String: (syscr: Int, syscw: Int)]? {
+        guard let tids = try? FileManager.default.contentsOfDirectory(atPath: "/proc/self/task") else { return nil }
+        var counters: [String: (syscr: Int, syscw: Int)] = [:]
+        for tid in tids {
+            if let io = readIOSyscalls(path: "/proc/self/task/\(tid)/io") { counters[tid] = io }
+        }
+        return counters.isEmpty ? nil : counters
     }
     #endif
 
@@ -126,7 +137,11 @@ struct HTTPClientTransportTests {
 
         let client = URLSessionHTTPClient()
         #if os(Linux)
-        let before = Self.readSelfIOSyscalls()
+        // The deterministic half of the regression guard: real HTTP traffic
+        // must not go through swift-corelibs-foundation's URLSession.
+        #expect(client.useLinuxNIOTransport)
+        let before = Self.readPerThreadIOSyscalls()
+        let measureStart = Date()
         #endif
 
         let (response, stream) = try await client.stream(
@@ -143,14 +158,28 @@ struct HTTPClientTransportTests {
         }
 
         #if os(Linux)
-        if let before, let after = Self.readSelfIOSyscalls() {
-            let deltaRead = after.syscr - before.syscr
-            let deltaWrite = after.syscw - before.syscw
+        if let before, let after = Self.readPerThreadIOSyscalls() {
             // swift-corelibs-foundation's URLSession spins at ~65,000–86,000
-            // eventfd read/write syscalls/sec during this ~1s wait. Allow
-            // headroom for concurrent test suites sharing /proc/self/io.
-            #expect(deltaRead < 15_000, "unexpected read syscall spin: \(deltaRead)")
-            #expect(deltaWrite < 15_000, "unexpected write syscall spin: \(deltaWrite)")
+            // eventfd read/write syscalls/sec during this ~1s wait, all on the
+            // thread draining its multi-handle queue. The process-wide
+            // /proc/self/io count also includes every other suite `swift test`
+            // runs in parallel, which alone reached 18k–40k on loaded CI
+            // runners and failed this test without any spin. So measure each
+            // thread on its own and compare its rate with the spin's: one
+            // thread doing over 40k syscalls/sec is the busy loop, while the
+            // parallel suites spread their I/O over many threads.
+            let elapsed = max(Date().timeIntervalSince(measureStart), 0.5)
+            var maxReadRate = 0.0
+            var maxWriteRate = 0.0
+            for (tid, end) in after {
+                let start = before[tid] ?? (0, 0)
+                // A reused thread id can count from zero again; skip it.
+                guard end.syscr >= start.syscr, end.syscw >= start.syscw else { continue }
+                maxReadRate = max(maxReadRate, Double(end.syscr - start.syscr) / elapsed)
+                maxWriteRate = max(maxWriteRate, Double(end.syscw - start.syscw) / elapsed)
+            }
+            #expect(maxReadRate < 40_000, "a thread spun on read syscalls: \(Int(maxReadRate))/s")
+            #expect(maxWriteRate < 40_000, "a thread spun on write syscalls: \(Int(maxWriteRate))/s")
         }
         #endif
 

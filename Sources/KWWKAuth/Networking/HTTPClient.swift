@@ -94,7 +94,8 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
     private let delegate: StreamingSessionDelegate
     #if os(Linux)
     private let redirects: RedirectPolicy
-    private let useLinuxNIOTransport: Bool
+    /// Internal for the transport regression test.
+    let useLinuxNIOTransport: Bool
     #endif
 
     /// One client that lives as long as the process, for short-lived callers

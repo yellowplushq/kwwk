@@ -228,7 +228,11 @@ struct ToolExecutionPolicyTests {
         let startedAt = Date()
         try await agent.prompt("send then poll")
 
-        #expect(Date().timeIntervalSince(startedAt) < 1.5)
+        // A poll that was not skipped waits its full 300s (`taskPollMaxTimeoutSeconds`);
+        // the result details below prove the skip. This bound only catches
+        // that wait, so it leaves room for a loaded runner: 1.5s failed at
+        // 4.6s when parallel suites starved the cooperative pool on CI.
+        #expect(Date().timeIntervalSince(startedAt) < 60)
         let results = toolResultMessages(in: agent.state.messages)
         #expect(results.map(\.toolCallId) == ["send-fail", "poll-skip"])
         #expect(results[0].isError == true)
@@ -291,7 +295,11 @@ struct ToolExecutionPolicyTests {
         let startedAt = Date()
         try await agent.prompt("send held message then poll")
 
-        #expect(Date().timeIntervalSince(startedAt) < 1.5)
+        // A poll that was not skipped waits its full 300s (`taskPollMaxTimeoutSeconds`);
+        // the result details below prove the skip. This bound only catches
+        // that wait, so it leaves room for a loaded runner: 1.5s failed at
+        // 4.6s when parallel suites starved the cooperative pool on CI.
+        #expect(Date().timeIntervalSince(startedAt) < 60)
         let results = toolResultMessages(in: agent.state.messages)
         #expect(results.map(\.toolCallId) == ["held-send", "poll-after-held"])
         #expect(results[0].isError == false)
@@ -421,7 +429,11 @@ struct ToolExecutionPolicyTests {
         let startedAt = Date()
         try await agent.prompt("send plus two polls")
 
-        #expect(Date().timeIntervalSince(startedAt) < 1.5)
+        // A poll that was not skipped waits its full 300s (`taskPollMaxTimeoutSeconds`);
+        // the result details below prove the skip. This bound only catches
+        // that wait, so it leaves room for a loaded runner: 1.5s failed at
+        // 4.6s when parallel suites starved the cooperative pool on CI.
+        #expect(Date().timeIntervalSince(startedAt) < 60)
         let results = toolResultMessages(in: agent.state.messages)
         #expect(results.map(\.toolCallId) == ["send-ok", "p1", "p2"])
         #expect(results[0].isError == false)

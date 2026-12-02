@@ -23,6 +23,9 @@ public final class MCPStdioTransport: MCPTransport, @unchecked Sendable {
     /// How long a server may take to exit after stdin closes before it is
     /// sent SIGTERM.
     public static let stdinCloseGraceSeconds: Double = 1
+    /// How long a failure report waits for the stderr reader to catch up
+    /// with a server that already exited, so the error can quote it.
+    static let stderrDrainGraceSeconds: Double = 2
 
     public let command: String
     public let args: [String]
@@ -31,6 +34,9 @@ public final class MCPStdioTransport: MCPTransport, @unchecked Sendable {
 
     private struct State {
         var stderrBuffer = Data()
+        /// The stderr reader saw EOF: every byte the server wrote is in
+        /// `stderrBuffer`.
+        var stderrDrained = false
         var continuation: AsyncThrowingStream<JSONRPCMessage, Error>.Continuation?
         var closing = false
         var started = false
@@ -59,6 +65,10 @@ public final class MCPStdioTransport: MCPTransport, @unchecked Sendable {
         let tail = state.withLockedValue { $0.stderrBuffer }
         let text = String(decoding: tail, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? nil : text
+    }
+
+    private var stderrDrained: Bool {
+        state.withLockedValue { $0.stderrDrained }
     }
 
     #if os(macOS) || os(Linux)
@@ -146,6 +156,7 @@ public final class MCPStdioTransport: MCPTransport, @unchecked Sendable {
                 if data.isEmpty { break }
                 appendStderr(data)
             }
+            state.withLockedValue { $0.stderrDrained = true }
         }
         return stream
     }
@@ -159,6 +170,14 @@ public final class MCPStdioTransport: MCPTransport, @unchecked Sendable {
         do {
             try writeLock.withLock { try handle.write(contentsOf: data) }
         } catch {
+            // A write fails (EPIPE) once the server has exited, which can be
+            // before the stderr reader thread has read what it printed on
+            // the way out. Give the reader a bounded moment to reach EOF so
+            // the error quotes the server's last words.
+            let deadline = Date().addingTimeInterval(Self.stderrDrainGraceSeconds)
+            while !stderrDrained && Date() < deadline {
+                try? await Task.sleep(nanoseconds: 10_000_000)
+            }
             throw MCPError.connectionClosed(details: diagnostics ?? error.localizedDescription)
         }
     }
@@ -230,6 +249,12 @@ public final class MCPStdioTransport: MCPTransport, @unchecked Sendable {
             return result
         }
         guard let continuation else { return }
+        // stdout can close before the stderr reader has read the server's
+        // final output; wait for it briefly so the close error carries it.
+        let deadline = Date().addingTimeInterval(Self.stderrDrainGraceSeconds)
+        while !stderrDrained && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
         var details: [String] = []
         if let process, !process.isRunning {
             details.append("server exited with status \(process.terminationStatus)")
