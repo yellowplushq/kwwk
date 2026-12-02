@@ -232,7 +232,9 @@ struct HTTPClientTransportTests {
                 headers: [:],
                 body: nil,
                 cancellation: handle,
-                timeoutSeconds: 10
+                // Far past the 150ms cancel: a 10s timeout won the race on a
+                // stalled macOS CI runner (NSURLErrorTimedOut, not Cancelled).
+                timeoutSeconds: 120
             )
             Issue.record("expected cancellation error")
         } catch {

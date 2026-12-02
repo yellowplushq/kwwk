@@ -131,12 +131,13 @@ struct AzureCloudflareTests {
             client: client
         )
         let model = Model(id: "gpt-5", name: "gpt-5", api: "azure-openai-responses", provider: "azure-openai-responses")
-        _ = provider.stream(
+        // Await the whole (stubbed) response so the request has certainly
+        // been sent; a fixed 30ms sleep lost that race on loaded runners.
+        _ = await provider.stream(
             model: model,
             context: Context(messages: [.user(UserMessage(text: "hi"))]),
             options: StreamOptions(transport: .sse)
-        )
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        ).result()
         let u = client.lastRequest?.url.absoluteString ?? ""
         #expect(u == "https://contoso.openai.azure.com/openai/v1/responses?api-version=v1")
         #expect(client.lastRequest?.headers["api-key"] == "az-key")
@@ -155,12 +156,13 @@ struct AzureCloudflareTests {
             provider: "cloudflare-ai-gateway",
             baseURL: "https://gateway.ai.cloudflare.com/v1/acct/gw/compat"
         )
-        _ = provider.stream(
+        // Await the whole (stubbed) response so the request has certainly
+        // been sent; a fixed 30ms sleep lost that race on loaded runners.
+        _ = await provider.stream(
             model: model,
             context: Context(messages: [.user(UserMessage(text: "hi"))]),
             options: StreamOptions(transport: .sse)
-        )
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        ).result()
         let headers = client.lastRequest?.headers ?? [:]
         #expect(headers["cf-aig-authorization"] == "Bearer cf-key")
         #expect(headers["Authorization"] == nil)
@@ -183,12 +185,13 @@ struct AzureCloudflareTests {
             provider: "cloudflare-workers-ai",
             baseURL: "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1"
         )
-        _ = provider.stream(
+        // Await the whole (stubbed) response so the request has certainly
+        // been sent; a fixed 30ms sleep lost that race on loaded runners.
+        _ = await provider.stream(
             model: model,
             context: Context(messages: [.user(UserMessage(text: "hi"))]),
             options: StreamOptions(transport: .sse)
-        )
-        try? await Task.sleep(nanoseconds: 30_000_000)
+        ).result()
         let u = client.lastRequest?.url.absoluteString ?? ""
         #expect(u == "https://api.cloudflare.com/client/v4/accounts/acctABC/ai/v1/chat/completions")
         #expect(client.lastRequest?.headers["Authorization"] == "Bearer cf-key")

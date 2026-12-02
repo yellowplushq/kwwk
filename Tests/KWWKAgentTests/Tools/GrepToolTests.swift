@@ -99,7 +99,8 @@ struct GrepScanTests {
         workers: Int,
         budget: TimeInterval,
         limit: Int = 1000,
-        delay: TimeInterval
+        delay: TimeInterval,
+        gauge: ConcurrencyGauge? = nil
     ) async -> GrepScanOutcome {
         let scan = GrepScan(GrepScan.Configuration(
             root: root,
@@ -111,7 +112,9 @@ struct GrepScanTests {
             workers: workers,
             timeBudget: budget,
             match: { path, _, _ in
+                gauge?.enter()
                 Thread.sleep(forTimeInterval: delay)
+                gauge?.exit()
                 return [GrepMatch(file: path, line: 1, text: "needle")]
             },
             bytes: { _ in 1 }
@@ -125,13 +128,14 @@ struct GrepScanTests {
         defer { try? FileManager.default.removeItem(at: root) }
         for i in 0..<32 { try file(String(format: "f%02d.txt", i), in: root) }
 
-        let started = Date()
-        let outcome = await scan(root: root, workers: 16, budget: 60, delay: 0.5)
+        let gauge = ConcurrencyGauge()
+        let outcome = await scan(root: root, workers: 16, budget: 60, delay: 0.5, gauge: gauge)
         #expect(outcome.stop == nil)
         #expect(outcome.filesSearched == 32)
-        // Serial would take 16 s; 16 workers need about 1 s. The bound leaves
-        // room for loaded CI machines.
-        #expect(Date().timeIntervalSince(started) < 8)
+        // Files are read concurrently. Counted directly rather than timed:
+        // a wall-clock bound (serial 16 s vs ~1 s parallel) tripped at 8.4 s
+        // on a loaded macOS CI runner.
+        #expect(gauge.peak >= 2)
         // Results stay in walk (name) order regardless of completion order.
         let names = outcome.matches.map { URL(fileURLWithPath: $0.file).lastPathComponent }
         #expect(names == (0..<32).map { String(format: "f%02d.txt", $0) })
@@ -198,5 +202,31 @@ struct GrepScanTests {
         #expect(LocalGrepOperations.timeBudget(0) == Truncate.grepDefaultTimeBudgetSeconds)
         #expect(LocalGrepOperations.timeBudget(5) == 5)
         #expect(LocalGrepOperations.timeBudget(1e9) == Truncate.grepMaxTimeBudgetSeconds)
+    }
+}
+
+/// Peak number of callers inside `enter()`/`exit()` at once.
+private final class ConcurrencyGauge: @unchecked Sendable {
+    private let lock = NSLock()
+    private var active = 0
+    private var maximum = 0
+
+    func enter() {
+        lock.lock()
+        active += 1
+        maximum = max(maximum, active)
+        lock.unlock()
+    }
+
+    func exit() {
+        lock.lock()
+        active -= 1
+        lock.unlock()
+    }
+
+    var peak: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return maximum
     }
 }
