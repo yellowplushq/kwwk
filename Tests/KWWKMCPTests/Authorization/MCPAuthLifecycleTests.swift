@@ -30,6 +30,12 @@ final class SteppingTokenProvider: MCPAuthProvider, @unchecked Sendable {
     }
 }
 
+/// Upper bound for connecting to the in-process fake servers in these
+/// suites. They answer at once, so the bound only matters when a loaded
+/// runner stalls the process: 5s timed out on macos-26 CI and left the
+/// manager with no tools. Waits end as soon as the servers connect.
+let startupBound: Double = 30
+
 @Suite("MCP auth in the transport and manager")
 struct MCPAuthLifecycleTests {
     let url = URL(string: "https://mcp.example.com/mcp")!
@@ -49,7 +55,7 @@ struct MCPAuthLifecycleTests {
         server.acceptedTokens = ["fresh"]
         let provider = SteppingTokenProvider(["stale", "fresh"])
         let client = MCPClient(transport: transport(server, .provider(provider)))
-        try await client.connect(timeoutSeconds: 5)
+        try await client.connect(timeoutSeconds: startupBound)
         #expect(provider.unauthorizedCalls.count == 1)
         let context = try #require(provider.unauthorizedCalls.first)
         #expect(context.rejectedToken == "stale")
@@ -69,7 +75,7 @@ struct MCPAuthLifecycleTests {
         let provider = SteppingTokenProvider(["stale"])
         let client = MCPClient(transport: transport(server, .provider(provider)))
         await #expect(throws: MCPAuthError.unauthorized("sign in again")) {
-            try await client.connect(timeoutSeconds: 5)
+            try await client.connect(timeoutSeconds: startupBound)
         }
     }
 
@@ -80,7 +86,7 @@ struct MCPAuthLifecycleTests {
         let provider = SteppingTokenProvider(["a", "b", "c"])
         let client = MCPClient(transport: transport(server, .provider(provider)))
         await #expect(throws: MCPAuthError.unauthorizedAfterRetry) {
-            try await client.connect(timeoutSeconds: 5)
+            try await client.connect(timeoutSeconds: startupBound)
         }
         #expect(provider.unauthorizedCalls.count == 1)
     }
@@ -90,7 +96,7 @@ struct MCPAuthLifecycleTests {
         let server = FakeHTTPMCPServer()
         server.acceptedTokens = ["x"]
         let client = MCPClient(transport: transport(server, nil))
-        await #expect(throws: MCPAuthError.self) { try await client.connect(timeoutSeconds: 5) }
+        await #expect(throws: MCPAuthError.self) { try await client.connect(timeoutSeconds: startupBound) }
     }
 
     @Test("403 insufficient_scope without an OAuth client reports the required scope")
@@ -99,7 +105,7 @@ struct MCPAuthLifecycleTests {
         server.scopedTokens = ["admin"]
         let provider = SteppingTokenProvider(["reader"])
         let client = MCPClient(transport: transport(server, .provider(provider)))
-        try await client.connect(timeoutSeconds: 5)
+        try await client.connect(timeoutSeconds: startupBound)
         await #expect(throws: MCPAuthError.insufficientScope(requiredScope: "write", description: "needs write")) {
             _ = try await client.callTool(name: "one", arguments: [:])
         }
@@ -126,7 +132,7 @@ struct MCPAuthLifecycleTests {
             authHTTPClient: auth
         )
         let client = MCPClient(transport: transport)
-        try await client.connect(timeoutSeconds: 5)
+        try await client.connect(timeoutSeconds: startupBound)
         let result = try await client.callTool(name: "one", arguments: [:])
         #expect(result.content == [.text("called")])
         let calls = mcp.requests.filter { $0.body?["method"] == "tools/call" }
@@ -149,7 +155,7 @@ struct MCPAuthLifecycleTests {
         let server = FakeHTTPMCPServer()
         let provider = SlowProvider()
         let client = MCPClient(transport: transport(server, .provider(provider)))
-        try await client.connect(timeoutSeconds: 5)
+        try await client.connect(timeoutSeconds: startupBound)
         server.acceptedTokens = ["fresh"]
         provider.lock.withLock { provider.current = "stale" }
         await #expect(throws: MCPError.self) {
@@ -168,7 +174,7 @@ struct MCPAuthLifecycleTests {
     ) -> MCPManager {
         let url = url
         return MCPManager(
-            configs: [MCPServerConfig(name: "remote", transport: .http(url: url), startupTimeoutSeconds: 5)],
+            configs: [MCPServerConfig(name: "remote", transport: .http(url: url), startupTimeoutSeconds: startupBound)],
             auth: provider.map { ["remote": .provider($0)] } ?? [:],
             reconnectPolicy: policy,
             transportFactory: { config, auth in
@@ -184,7 +190,7 @@ struct MCPAuthLifecycleTests {
         server.acceptedTokens = ["good"]
         let provider = SteppingTokenProvider(["bad"])
         let manager = manager(server, provider, policy: MCPReconnectPolicy(maxAttempts: 3, initialDelaySeconds: 0.01))
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         guard case .authorizationRequired = await manager.statuses().first?.state else {
             Issue.record("expected authorizationRequired, got \(String(describing: await manager.statuses().first?.state))")
             return
@@ -204,7 +210,7 @@ struct MCPAuthLifecycleTests {
 
         // The provider has a new token; the next search picks it up.
         provider.setTokens(["good"])
-        await manager.prepareForSearch(timeout: 5)
+        await manager.prepareForSearch(timeout: startupBound)
         #expect(await manager.statuses().first?.state == .connected)
         #expect(await manager.tools().map(\.tool.name) == ["mcp__remote__one", "mcp__remote__two"])
         #expect(await manager.unavailableServers().isEmpty)
@@ -217,7 +223,7 @@ struct MCPAuthLifecycleTests {
         server.acceptedTokens = ["good"]
         let provider = SteppingTokenProvider(["bad"])
         let manager = manager(server, provider)
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         guard case .authorizationRequired = await manager.statuses().first?.state else {
             Issue.record("expected authorizationRequired")
             return
@@ -235,7 +241,7 @@ struct MCPAuthLifecycleTests {
         server.acceptedTokens = ["good"]
         let provider = SteppingTokenProvider(["good"])
         let manager = manager(server, provider)
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         #expect(await manager.tools().count == 2)
         server.acceptedTokens = ["rotated"]
         await #expect(throws: MCPManagerError.authorizationRequired("remote")) {
@@ -251,7 +257,7 @@ struct MCPAuthLifecycleTests {
         let server = FakeHTTPMCPServer()
         server.scopedTokens = ["admin"]
         let manager = manager(server, SteppingTokenProvider(["reader"]))
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         #expect(await manager.tools().count == 2)
         await #expect(throws: MCPManagerError.insufficientScope("remote", "write")) {
             _ = try await manager.callTool(server: "remote", tool: "one", arguments: [:])
@@ -269,7 +275,7 @@ struct MCPAuthLifecycleTests {
         let server = FakeHTTPMCPServer()
         server.acceptedTokens = ["secret"]
         let manager = manager(server, nil)
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         guard case .failed = await manager.statuses().first?.state else {
             Issue.record("expected failed, got \(String(describing: await manager.statuses().first?.state))")
             return
@@ -284,7 +290,7 @@ struct MCPAuthLifecycleTests {
         server.acceptedTokens = ["good"]
         let provider = SteppingTokenProvider(["bad"])
         let manager = manager(server, provider)
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         provider.setTokens(["good"])
         let initializes = server.requests.filter { $0.body?["method"] == "initialize" }.count
         try await withThrowingTaskGroup(of: Void.self) { group in
@@ -305,7 +311,7 @@ struct MCPAuthLifecycleTests {
         let server = FakeHTTPMCPServer()
         let url = url
         let manager = MCPManager(
-            configs: [MCPServerConfig(name: "remote", transport: .http(url: url), startupTimeoutSeconds: 5)],
+            configs: [MCPServerConfig(name: "remote", transport: .http(url: url), startupTimeoutSeconds: startupBound)],
             auth: ["remote": .provider(FailingProvider())],
             reconnectPolicy: .none,
             transportFactory: { config, auth in
@@ -313,7 +319,7 @@ struct MCPAuthLifecycleTests {
                 return MCPStreamableHTTPTransport(url: url, headers: headers, httpClient: server, auth: auth)
             }
         )
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         guard case .failed = await manager.statuses().first?.state else {
             Issue.record("expected failed, got \(String(describing: await manager.statuses().first?.state))")
             return
@@ -329,18 +335,18 @@ struct MCPAuthLifecycleTests {
         let manager = manager(server, nil)
         weak var released: ToolCatalog?
         do {
-            let catalog = await manager.makeToolCatalog(searchWaitSeconds: 5)
+            let catalog = await manager.makeToolCatalog(searchWaitSeconds: startupBound)
             released = catalog
-            await manager.waitForStartup(timeout: 5)
+            await manager.waitForStartup(timeout: startupBound)
             #expect(catalog.registeredTools.count == 2)
         }
         #expect(released == nil)
         try await manager.addServer(MCPServerConfig(
             name: "second",
             transport: .http(url: url),
-            startupTimeoutSeconds: 5
+            startupTimeoutSeconds: startupBound
         ))
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         #expect(await waitUntil { await manager.observerCount == 0 })
         await manager.shutdown()
     }
@@ -351,13 +357,13 @@ struct MCPAuthLifecycleTests {
         let manager = manager(server, nil)
         let seen = Collector<[String]>()
         await manager.onToolsChanged { tools in seen.append(tools.map(\.tool.name)) }
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         try await manager.addServer(MCPServerConfig(
             name: "second",
             transport: .http(url: url),
-            startupTimeoutSeconds: 5
+            startupTimeoutSeconds: startupBound
         ))
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         #expect(await manager.tools().map(\.server) == ["remote", "remote", "second", "second"])
         await #expect(throws: MCPManagerError.duplicateServer("second")) {
             try await manager.addServer(MCPServerConfig(name: "second", transport: .http(url: url)))
@@ -375,7 +381,7 @@ struct MCPAuthLifecycleTests {
         let server = FakeHTTPMCPServer()
         let url = url
         let manager = MCPManager(
-            configs: [MCPServerConfig(name: "flaky", transport: .http(url: url), startupTimeoutSeconds: 5)],
+            configs: [MCPServerConfig(name: "flaky", transport: .http(url: url), startupTimeoutSeconds: startupBound)],
             reconnectPolicy: MCPReconnectPolicy(maxAttempts: 3, initialDelaySeconds: 0.05, maxDelaySeconds: 0.1),
             transportFactory: { _, _ in
                 attempts.append(1)
@@ -384,7 +390,7 @@ struct MCPAuthLifecycleTests {
             }
         )
         await manager.start()
-        #expect(await waitUntil(timeout: 20) { await manager.statuses().first?.state == .connected })
+        #expect(await waitUntil(timeout: 60) { await manager.statuses().first?.state == .connected })
         #expect(attempts.values.count == 3)
         #expect(await manager.tools().count == 2)
         await manager.shutdown()

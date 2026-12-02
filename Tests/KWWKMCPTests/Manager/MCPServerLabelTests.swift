@@ -18,12 +18,12 @@ struct MCPServerLabelTests {
                 MCPServerConfig(
                     name: "gmail",
                     transport: .http(url: url),
-                    startupTimeoutSeconds: 5
+                    startupTimeoutSeconds: startupBound
                 ),
                 MCPServerConfig(
                     name: "gmail_2",
                     transport: .http(url: url),
-                    startupTimeoutSeconds: 5,
+                    startupTimeoutSeconds: startupBound,
                     serverLabel: "公司日历 · hwang@yellowplus.com"
                 ),
             ],
@@ -35,8 +35,8 @@ struct MCPServerLabelTests {
             }
         )
 
-        let catalog = await manager.makeToolCatalog(searchWaitSeconds: 5)
-        await manager.waitForStartup(timeout: 5)
+        let catalog = await manager.makeToolCatalog(searchWaitSeconds: startupBound)
+        await manager.waitForStartup(timeout: startupBound)
 
         let tools = await manager.tools()
         #expect(tools.map(\.tool.name) == [
@@ -82,7 +82,7 @@ struct MCPServerLabelTests {
         let initialConfig = MCPServerConfig(
             name: "gmail",
             transport: .http(url: url),
-            startupTimeoutSeconds: 5,
+            startupTimeoutSeconds: startupBound,
             description: "Initial",
             serverLabel: "Personal"
         )
@@ -102,7 +102,7 @@ struct MCPServerLabelTests {
             descriptions.append(tools.map(\.tool.description))
         }
 
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         #expect(connectCount.values.count == 1)
         #expect(await waitUntil { descriptions.values.count == 1 })
         #expect(await manager.tools().first?.tool.description.hasPrefix("[Personal] ") == true)
@@ -138,14 +138,14 @@ struct MCPServerLabelTests {
         // Passing a different auth provider instance forces a reconnect.
         let otherProvider = SteppingTokenProvider(["token-1"])
         try await manager.updateServer(whitespace, auth: .provider(otherProvider))
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         #expect(connectCount.values.count == 2)
 
         // Changing transport headers forces a reconnect.
         var changedTransport = whitespace
         changedTransport.transport = .http(url: url, headers: ["X-Extra": "1"])
         try await manager.updateServer(changedTransport, auth: .provider(otherProvider))
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         #expect(connectCount.values.count == 3)
 
         await manager.shutdown()
@@ -165,7 +165,7 @@ struct MCPServerLabelTests {
         let config = MCPServerConfig(
             name: "gmail",
             transport: .http(url: url),
-            startupTimeoutSeconds: 5,
+            startupTimeoutSeconds: startupBound,
             serverLabel: "Account A"
         )
         let manager = MCPManager(
@@ -179,7 +179,7 @@ struct MCPServerLabelTests {
             }
         )
 
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         #expect(connectCount.values.count == 1)
 
         var renamed = config
@@ -189,7 +189,7 @@ struct MCPServerLabelTests {
         #expect(await manager.tools().first?.tool.description.hasPrefix("[Account B] ") == true)
 
         try await manager.updateServer(renamed, auth: .provider(StaticTokenAuth(value: "tok-2")))
-        await manager.waitForStartup(timeout: 5)
+        await manager.waitForStartup(timeout: startupBound)
         #expect(connectCount.values.count == 2)
 
         await manager.shutdown()
