@@ -220,6 +220,9 @@ public final class AnthropicProvider: APIProvider, NativeCompactionProvider, @un
         } else if let key = options?.apiKey ?? defaultAPIKey {
             for (k, v) in authHeaderBuilder(key) { headers[k] = v }
         }
+        for (k, v) in SessionAffinityHeaders.headers(for: model, options: options, wire: .anthropicMessages) {
+            headers[k] = v
+        }
         if let extra = options?.headers {
             for (k, v) in extra { headers[k] = v }
         }

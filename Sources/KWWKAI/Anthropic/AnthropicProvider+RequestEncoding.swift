@@ -49,10 +49,12 @@ extension AnthropicProvider {
         let modelCeiling = OutputTokenPolicy.maximumAllowedLimit(for: model)
         let routeCeiling = maximumOutputTokens.map { min(modelCeiling, $0) }
             ?? modelCeiling
-        var maxTokens = min(
-            OutputTokenPolicy.effectiveLimit(for: model, requested: options?.maxTokens) ?? 0,
-            routeCeiling
-        )
+        // Anthropic Messages requires a positive `max_tokens`, so a relay that
+        // omits the automatic limit on optional-limit APIs (e.g. OpenRouter)
+        // still falls back to the model's declared limit when positive.
+        let automaticOrRequested = OutputTokenPolicy.effectiveLimit(for: model, requested: options?.maxTokens)
+            ?? (model.maxTokens > 0 ? model.maxTokens : 0)
+        var maxTokens = min(automaticOrRequested, routeCeiling)
         guard maxTokens > 0 else {
             throw AnthropicRequestEncodingError.invalidMaxTokens(maxTokens)
         }

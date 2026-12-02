@@ -589,4 +589,57 @@ struct MultiProviderAuthTests {
         #expect(routed.compat?.thinkingFormat == "openrouter")
         #expect(routed.thinkingLevelMap == ["xhigh": "xhigh"])
     }
+
+    @Test("registerStored openai-compatible defaults image input on, raises image budget, and reads compat overrides")
+    func registerStoredOpenAICompatibleDefaultsAndOverrides() async throws {
+        try await withSharedAPIRegistry {
+            await APIRegistry.shared.unregisterScope("openai-compatible")
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kwwk-compat-\(UUID().uuidString.prefix(8))")
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            let store = try OAuthStore(url: dir.appendingPathComponent("oauth.json"))
+
+            // Default: vision enabled and image budget not stuck at the 5-image floor.
+            try await store.set(OAuthCredentials(
+                access: "sk-relay",
+                refresh: "",
+                expires: .max,
+                extras: [
+                    "baseUrl": .string("http://127.0.0.1:3425/v1"),
+                    "defaultModel": .string("gpt-6.1-sol"),
+                ]
+            ), for: "openai-compatible")
+            let defaulted = try #require(try await registerStored(storeId: "openai-compatible", store: store))
+            #expect(defaulted.model.input == [.text, .image])
+            #expect(defaulted.model.compat?.maxImagesPerRequest == 90)
+            #expect(defaulted.model.compat?.sendsPromptCacheKey == nil)
+
+            // Explicit opt-out of image input + custom compat cache/affinity overrides.
+            try await store.set(OAuthCredentials(
+                access: "sk-relay",
+                refresh: "",
+                expires: .max,
+                extras: [
+                    "baseUrl": .string("http://127.0.0.1:3425/v1"),
+                    "defaultModel": .string("text-only-model"),
+                    "imageInput": .bool(false),
+                    "reasoning": .bool(true),
+                    "compat": .object([
+                        "sendsPromptCacheKey": .bool(true),
+                        "sendSessionAffinityHeaders": .bool(true),
+                        "sessionAffinityFormat": .string("openai"),
+                        "maxImagesPerRequest": .int(12),
+                    ]),
+                ]
+            ), for: "openai-compatible")
+            let overridden = try #require(try await registerStored(storeId: "openai-compatible", store: store))
+            #expect(overridden.model.input == [.text])
+            #expect(overridden.model.reasoning == true)
+            #expect(overridden.model.compat?.sendsPromptCacheKey == true)
+            #expect(overridden.model.compat?.sendSessionAffinityHeaders == true)
+            #expect(overridden.model.compat?.sessionAffinityFormat == "openai")
+            #expect(overridden.model.compat?.maxImagesPerRequest == 12)
+            await APIRegistry.shared.unregisterScope("openai-compatible")
+        }
+    }
 }

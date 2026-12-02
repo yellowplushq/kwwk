@@ -156,10 +156,7 @@ public final class OpenAIResponsesProvider:
             body["store"] = false
             body["stream"] = true
         }
-        var headers = model.headers ?? [:]
-        for (key, value) in makeHeaders(options: options, accept: codex ? "text/event-stream" : "application/json") {
-            mergeHeader(&headers, name: key, value: value, append: false)
-        }
+        var headers = makeHeaders(model: model, options: options, accept: codex ? "text/event-stream" : "application/json")
         if let sessionId = options?.sessionId { headers["session_id"] = sessionId }
         if OpenCodeRequestProvider.isOpenCode(provider: model.behaviorProvider, url: url) {
             OpenCodeRequestProvider.applyGatewayHeaders(
@@ -381,7 +378,7 @@ public final class OpenAIResponsesProvider:
         options: StreamOptions?,
         holdSealRefusal: Bool
     ) async -> Bool {
-        var headers = makeHeaders(options: options, accept: "text/event-stream")
+        var headers = makeHeaders(model: model, options: options, accept: "text/event-stream")
         Self.nameXaiConversation(&headers, model: model, options: options)
         if OpenCodeRequestProvider.isOpenCode(provider: model.behaviorProvider, url: url) {
             OpenCodeRequestProvider.applyGatewayHeaders(
@@ -467,7 +464,7 @@ public final class OpenAIResponsesProvider:
         session: OpenAIResponsesSessionState,
         holdSealRefusal: Bool = false
     ) async -> WebSocketRunResult {
-        var headers = makeHeaders(options: options, accept: nil)
+        var headers = makeHeaders(model: model, options: options, accept: nil)
         Self.nameXaiConversation(&headers, model: model, options: options)
         if OpenCodeRequestProvider.isOpenCode(provider: model.behaviorProvider, url: url) {
             OpenCodeRequestProvider.applyGatewayHeaders(
@@ -798,22 +795,12 @@ public final class OpenAIResponsesProvider:
         out.end(aborted)
     }
 
-    private func makeHeaders(options: StreamOptions?, accept: String?) -> [String: String] {
+    private func makeHeaders(model: Model, options: StreamOptions?, accept: String?) -> [String: String] {
         var headers: [String: String] = ["content-type": "application/json"]
         if let accept {
             headers["accept"] = accept
         }
-        // The ChatGPT backend finds a conversation's prompt cache by its
-        // session headers, not by the body's `prompt_cache_key`. Measured
-        // 2026-10-11 on a 5.4K-token prompt with 13 tools: key in the body
-        // only, cached 0 on three requests; with these headers 0, 4608, 4608
-        // (magpie #1473 saw the same). The names are the ones Codex CLI
-        // 0.162 sends; the WebSocket handshake takes them too.
-        if api == "chatgpt-codex", (options?.cacheRetention ?? .short) != .none,
-           let sid = OpenAICompletionsProvider.clampOpenAIPromptCacheKey(options?.sessionId) {
-            headers["session-id"] = sid
-            headers["thread-id"] = sid
-        }
+        for (k, v) in model.headers ?? [:] { mergeHeader(&headers, name: k, value: v, append: false) }
         for (k, v) in extraHeaders { mergeHeader(&headers, name: k, value: v, append: false) }
         if let auth = options?.resolvedAuth {
             applyResolvedAuth(auth, to: &headers) { headers, name, value in
@@ -821,6 +808,23 @@ public final class OpenAIResponsesProvider:
             }
         } else if let key = options?.apiKey ?? defaultAPIKey {
             for (k, v) in authHeaderBuilder(key) {
+                mergeHeader(&headers, name: k, value: v, append: false)
+            }
+        }
+        // The ChatGPT backend finds a conversation's prompt cache by its
+        // session headers, not by the body's `prompt_cache_key`. Measured
+        // 2026-10-11 on a 5.4K-token prompt with 13 tools: key in the body
+        // only, cached 0 on three requests; with these headers 0, 4608, 4608
+        // (magpie #1473 saw the same). The names are the ones Codex CLI
+        // 0.162 sends; the WebSocket handshake takes them too.
+        if api == "chatgpt-codex" {
+            if (options?.cacheRetention ?? .short) != .none,
+               let sid = OpenAICompletionsProvider.clampOpenAIPromptCacheKey(options?.sessionId) {
+                mergeHeader(&headers, name: "session-id", value: sid, append: false)
+                mergeHeader(&headers, name: "thread-id", value: sid, append: false)
+            }
+        } else {
+            for (k, v) in SessionAffinityHeaders.headers(for: model, options: options, wire: .openAIResponses) {
                 mergeHeader(&headers, name: k, value: v, append: false)
             }
         }
@@ -1495,6 +1499,7 @@ public final class OpenAIResponsesProvider:
         // provider supports it. Skipped entirely on `.none`.
         let retention = options?.cacheRetention ?? .short
         if retention != .none,
+           model.compat?.sendsPromptCacheKey != false,
            let sid = OpenAICompletionsProvider.clampOpenAIPromptCacheKey(options?.sessionId) {
             root["prompt_cache_key"] = .string(sid)
         }

@@ -32,12 +32,18 @@ public struct ModelCompat: Codable, Sendable, Hashable {
     public var cacheControlFormat: String?
 
     // MARK: shared (cache / session affinity)
+    /// Send session-affinity headers derived from `options.sessionId` when
+    /// caching is active. Default: true for OpenRouter endpoints, false
+    /// otherwise. Supported on `openai-completions`, `openai-responses`, and
+    /// `anthropic-messages`.
     public var sendSessionAffinityHeaders: Bool?
-    /// Session-affinity header format: "openai" sends `session_id`,
-    /// `x-client-request-id`, and `x-session-affinity`; "openai-nosession"
+    /// Session-affinity header format: "openai" sends `session_id` (Completions)
+    /// or `session-id` (Responses), plus `x-client-request-id` and
+    /// `x-session-affinity`; "openai-nosession" omits the session header and
     /// sends `x-client-request-id` and `x-session-affinity`; "openrouter"
-    /// sends `x-session-id`. Does not affect the `prompt_cache_key` body
-    /// param, which is governed by cache retention. Default: auto-detected.
+    /// sends `x-session-id`. On Anthropic Messages, "openrouter" sends
+    /// `x-session-id` and any other value sends `x-session-affinity`. Does not
+    /// affect the `prompt_cache_key` body param. Default: auto-detected.
     public var sessionAffinityFormat: String?
     public var supportsLongCacheRetention: Bool?
 
@@ -145,15 +151,71 @@ public struct ModelCompat: Codable, Sendable, Hashable {
     /// API (`call|item`) is held to 40 whatever is set here. Values under 16
     /// are raised to 16 so a hashed id stays distinct.
     public var maxToolCallIdLength: Int?
-    /// Chat completions: send the session id as `prompt_cache_key` (OpenAI's
-    /// prompt-cache routing key) whenever caching is on. nil ⇒ sent when the
-    /// base URL is `api.openai.com`, or with long cache retention where
-    /// `supportsLongCacheRetention` allows; false never sends it. Never sent
-    /// alongside `cacheControlFormat: "anthropic"`. Set it for a relay that
-    /// forwards the key to OpenAI.
+    /// Send the session id as `prompt_cache_key` (OpenAI's prompt-cache routing
+    /// key) whenever caching is on.
+    /// - Chat completions: nil ⇒ sent when the base URL is `api.openai.com`, or
+    ///   with long cache retention where `supportsLongCacheRetention` allows;
+    ///   true sends it on any non-Anthropic-cache endpoint (e.g. a relay that
+    ///   forwards the key to OpenAI); false never sends it.
+    /// - Responses: nil or true sends it; false omits it for proxies that
+    ///   reject unknown fields.
     public var sendsPromptCacheKey: Bool?
 
     public init() {}
+}
+
+/// Session-affinity HTTP headers shared across Completions, Responses, and
+/// Anthropic Messages. One resolver keeps all three wires on the same
+/// `sendSessionAffinityHeaders` / `sessionAffinityFormat` / `cacheRetention`
+/// contract.
+enum SessionAffinityHeaders {
+    enum Wire {
+        case openAICompletions
+        case openAIResponses
+        case anthropicMessages
+    }
+
+    static func resolve(for model: Model) -> (enabled: Bool, format: String) {
+        let isOpenRouter = model.behaviorProvider == "openrouter"
+            || model.baseURL.lowercased().contains("openrouter.ai")
+        return (
+            enabled: model.compat?.sendSessionAffinityHeaders ?? isOpenRouter,
+            format: model.compat?.sessionAffinityFormat ?? (isOpenRouter ? "openrouter" : "openai")
+        )
+    }
+
+    static func headers(
+        for model: Model,
+        options: StreamOptions?,
+        wire: Wire
+    ) -> [String: String] {
+        guard (options?.cacheRetention ?? .short) != .none,
+              let sid = options?.sessionId, !sid.isEmpty else { return [:] }
+        let resolved = resolve(for: model)
+        guard resolved.enabled else { return [:] }
+        switch wire {
+        case .openAICompletions:
+            switch resolved.format {
+            case "openrouter":
+                return ["x-session-id": sid]
+            case "openai-nosession":
+                return ["x-client-request-id": sid, "x-session-affinity": sid]
+            default:
+                return ["session_id": sid, "x-client-request-id": sid, "x-session-affinity": sid]
+            }
+        case .openAIResponses:
+            switch resolved.format {
+            case "openrouter":
+                return ["x-session-id": sid]
+            case "openai-nosession":
+                return ["x-client-request-id": sid, "x-session-affinity": sid]
+            default:
+                return ["session-id": sid, "x-client-request-id": sid, "x-session-affinity": sid]
+            }
+        case .anthropicMessages:
+            return [resolved.format == "openrouter" ? "x-session-id" : "x-session-affinity": sid]
+        }
+    }
 }
 
 extension Model {

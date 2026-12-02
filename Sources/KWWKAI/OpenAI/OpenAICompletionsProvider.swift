@@ -120,22 +120,8 @@ public final class OpenAICompletionsProvider: APIProvider, @unchecked Sendable {
         }
         let compat = Self.resolveCompat(model)
         let retention = options?.cacheRetention ?? .short
-        if retention != .none,
-           let sid = options?.sessionId, !sid.isEmpty,
-           compat.sendSessionAffinityHeaders {
-            // pi #6496: OpenRouter uses a single `x-session-id` header;
-            // OpenAI-style providers take the session_id/affinity trio.
-            switch compat.sessionAffinityFormat {
-            case "openrouter":
-                headers["x-session-id"] = sid
-            case "openai-nosession":
-                headers["x-client-request-id"] = sid
-                headers["x-session-affinity"] = sid
-            default:
-                headers["session_id"] = sid
-                headers["x-client-request-id"] = sid
-                headers["x-session-affinity"] = sid
-            }
+        for (k, v) in SessionAffinityHeaders.headers(for: model, options: options, wire: .openAICompletions) {
+            headers[k] = v
         }
         // Grok keys a conversation's prompt cache by `x-grok-conv-id`; the
         // Grok Build CLI names every request's conversation there

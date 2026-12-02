@@ -1012,4 +1012,67 @@ struct AnthropicProviderTests {
         ).result()
         #expect(result.content == [.thinking(ThinkingContent(thinking: "initial thought", thinkingSignature: "sig-start-end"))])
     }
+
+    @Test("Anthropic Messages honors sendSessionAffinityHeaders and sessionAffinityFormat")
+    func anthropicSessionAffinityHeaders() async throws {
+        let sse = """
+        event: message_start
+        data: {"type":"message_start","message":{"id":"msg_a","role":"assistant","content":[],"model":"claude-test","usage":{"input_tokens":5,"output_tokens":0}}}
+
+        event: message_stop
+        data: {"type":"message_stop"}
+
+        """
+
+        // Default direct Anthropic sends no session affinity header.
+        let directClient = StubSSEClient(body: sse)
+        let directProvider = AnthropicProvider(client: directClient, defaultAPIKey: "k")
+        _ = await directProvider.stream(
+            model: Self.sampleModel,
+            context: Context(messages: [.user(UserMessage(text: "hi"))]),
+            options: StreamOptions(sessionId: "sess-1")
+        ).result()
+        #expect(directClient.lastRequest?.headers["x-session-affinity"] == nil)
+        #expect(directClient.lastRequest?.headers["x-session-id"] == nil)
+
+        // Explicit opt-in sends x-session-affinity; caller options.headers wins.
+        var relayCompat = ModelCompat()
+        relayCompat.sendSessionAffinityHeaders = true
+        var relayModel = Self.sampleModel
+        relayModel.provider = "magpie"
+        relayModel.baseURL = "http://127.0.0.1:3425"
+        relayModel.compat = relayCompat
+        let relayClient = StubSSEClient(body: sse)
+        let relayProvider = AnthropicProvider(client: relayClient, defaultAPIKey: "k")
+        _ = await relayProvider.stream(
+            model: relayModel,
+            context: Context(messages: [.user(UserMessage(text: "hi"))]),
+            options: StreamOptions(sessionId: "sess-magpie")
+        ).result()
+        #expect(relayClient.lastRequest?.headers["x-session-affinity"] == "sess-magpie")
+
+        // cacheRetention: .none suppresses the header.
+        let noneClient = StubSSEClient(body: sse)
+        let noneProvider = AnthropicProvider(client: noneClient, defaultAPIKey: "k")
+        _ = await noneProvider.stream(
+            model: relayModel,
+            context: Context(messages: [.user(UserMessage(text: "hi"))]),
+            options: StreamOptions(cacheRetention: CacheRetention.none, sessionId: "sess-magpie")
+        ).result()
+        #expect(noneClient.lastRequest?.headers["x-session-affinity"] == nil)
+
+        // OpenRouter auto-enables x-session-id.
+        var orModel = Self.sampleModel
+        orModel.provider = "openrouter"
+        orModel.baseURL = "https://openrouter.ai/api"
+        let orClient = StubSSEClient(body: sse)
+        let orProvider = AnthropicProvider(client: orClient, defaultAPIKey: "k")
+        _ = await orProvider.stream(
+            model: orModel,
+            context: Context(messages: [.user(UserMessage(text: "hi"))]),
+            options: StreamOptions(sessionId: "sess-or")
+        ).result()
+        #expect(orClient.lastRequest?.headers["x-session-id"] == "sess-or")
+        #expect(orClient.lastRequest?.headers["x-session-affinity"] == nil)
+    }
 }

@@ -861,16 +861,21 @@ private func registerOpenAICompatible(
         scope: "openai-compatible"
     )
 
+    var compat = compatExtra(creds, "compat") ?? ModelCompat()
+    if compat.maxImagesPerRequest == nil {
+        compat.maxImagesPerRequest = 90
+    }
     let model = Model(
         id: modelId,
         name: modelId,
         api: "openai-completions",
         provider: "openai-compatible",
         baseURL: baseURL,
-        reasoning: false,
-        input: [.text],
-        contextWindow: 131_072,
-        maxTokens: 32_000
+        reasoning: boolExtra(creds, "reasoning") ?? false,
+        input: inputExtra(creds) ?? [.text, .image],
+        contextWindow: intExtra(creds, "contextWindow") ?? 131_072,
+        maxTokens: intExtra(creds, "maxTokens") ?? 32_000,
+        compat: compat
     )
     return ResolvedAuth(
         model: model,
@@ -884,6 +889,36 @@ private func registerOpenAICompatible(
 private func stringExtra(_ creds: OAuthCredentials, _ key: String) -> String? {
     if case .string(let s) = creds.extras[key] ?? .null { return s }
     return nil
+}
+
+private func boolExtra(_ creds: OAuthCredentials, _ key: String) -> Bool? {
+    if case .bool(let b) = creds.extras[key] ?? .null { return b }
+    return nil
+}
+
+private func intExtra(_ creds: OAuthCredentials, _ key: String) -> Int? {
+    if case .int(let n) = creds.extras[key] ?? .null, n > 0 { return n }
+    return nil
+}
+
+private func inputExtra(_ creds: OAuthCredentials) -> [InputModality]? {
+    if case .array(let items) = creds.extras["input"] ?? .null {
+        let parsed = items.compactMap { item -> InputModality? in
+            guard case .string(let raw) = item else { return nil }
+            return InputModality(rawValue: raw)
+        }
+        return parsed.isEmpty ? [.text] : parsed
+    }
+    if let imageInput = boolExtra(creds, "imageInput") {
+        return imageInput ? [.text, .image] : [.text]
+    }
+    return nil
+}
+
+private func compatExtra(_ creds: OAuthCredentials, _ key: String) -> ModelCompat? {
+    guard let raw = creds.extras[key],
+          let data = try? JSONEncoder().encode(raw) else { return nil }
+    return try? JSONDecoder().decode(ModelCompat.self, from: data)
 }
 
 /// Re-read `id` after priming, so the caller sees whatever claims the token

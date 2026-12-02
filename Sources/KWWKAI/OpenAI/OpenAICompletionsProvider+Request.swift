@@ -153,6 +153,7 @@ extension OpenAICompletionsProvider {
             : "openai"
 
         let c = model.compat
+        let affinity = SessionAffinityHeaders.resolve(for: model)
         return ResolvedCompletionsCompat(
             supportsStore: c?.supportsStore ?? !isNonStandard,
             supportsDeveloperRole: c?.supportsDeveloperRole ?? isOpenAI,
@@ -171,12 +172,8 @@ extension OpenAICompletionsProvider {
             supportsStrictMode: c?.supportsStrictMode ?? (!isMoonshot && !isTogether && !isCfGateway && !isNvidia),
             cacheControlFormat: c?.cacheControlFormat
                 ?? ((provider == "openrouter" && model.id.hasPrefix("anthropic/")) ? "anthropic" : nil),
-            // OpenRouter uses the session id to keep provider/model routing
-            // sticky across an agent run. Built-in OpenRouter catalog entries
-            // do not repeat this flag per model, so enable it from provider /
-            // base-URL detection while preserving an explicit opt-out.
-            sendSessionAffinityHeaders: c?.sendSessionAffinityHeaders ?? isOpenRouter,
-            sessionAffinityFormat: c?.sessionAffinityFormat ?? (isOpenRouter ? "openrouter" : "openai"),
+            sendSessionAffinityHeaders: affinity.enabled,
+            sessionAffinityFormat: affinity.format,
             supportsLongCacheRetention: c?.supportsLongCacheRetention
                 ?? !(isTogether || isCloudflareWorkers || isCfGateway || isNvidia || isAntLing),
             requiresObjectSchemaRoot: isGrok,

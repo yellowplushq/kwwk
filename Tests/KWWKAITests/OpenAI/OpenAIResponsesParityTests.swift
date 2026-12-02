@@ -427,4 +427,59 @@ struct OpenAIResponsesParityTests {
         #expect(!OpenAIResponsesProvider.isForeignSeal(ProviderFailure(
             message: "The encrypted content could not be verified.", httpStatus: 500)))
     }
+
+    @Test("Responses honors sendSessionAffinityHeaders, sessionAffinityFormat, sendsPromptCacheKey, and model.headers")
+    func responsesSessionAffinityAndModelHeaders() async throws {
+        let client = ScriptedResponsesClient([.init(body: OpenAIResponsesTests.textSSE)])
+
+        var relayCompat = ModelCompat()
+        relayCompat.sendSessionAffinityHeaders = true
+        let relayModel = Model(
+            id: "gpt-6.1-sol",
+            api: "openai-responses",
+            provider: "magpie",
+            baseURL: "http://127.0.0.1:3425/v1",
+            headers: ["x-custom-route": "magpie"],
+            compat: relayCompat
+        )
+        _ = await Self.run(
+            client,
+            model: relayModel,
+            options: StreamOptions(
+                sessionId: "sess-1",
+                headers: ["x-session-affinity": "override-affinity"]
+            )
+        )
+        #expect(client.requests[0].headers["x-custom-route"] == "magpie")
+        #expect(client.requests[0].headers["session-id"] == "sess-1")
+        #expect(client.requests[0].headers["x-client-request-id"] == "sess-1")
+        #expect(client.requests[0].headers["x-session-affinity"] == "override-affinity")
+        let relayBody = try JSONSerialization.jsonObject(with: try #require(client.requests[0].body)) as? [String: Any]
+        #expect(relayBody?["prompt_cache_key"] as? String == "sess-1")
+
+        // OpenRouter auto-enables x-session-id; sendsPromptCacheKey = false omits the body key.
+        var noKeyCompat = ModelCompat()
+        noKeyCompat.sendsPromptCacheKey = false
+        let orModel = Model(
+            id: "openai/gpt-6.1-sol",
+            api: "openai-responses",
+            provider: "openrouter",
+            baseURL: "https://openrouter.ai/api/v1",
+            compat: noKeyCompat
+        )
+        _ = await Self.run(client, model: orModel, options: StreamOptions(sessionId: "sess-or"))
+        #expect(client.requests[1].headers["x-session-id"] == "sess-or")
+        #expect(client.requests[1].headers["session-id"] == nil)
+        let orBody = try JSONSerialization.jsonObject(with: try #require(client.requests[1].body)) as? [String: Any]
+        #expect(orBody?["prompt_cache_key"] == nil)
+
+        // cacheRetention: .none suppresses session affinity headers.
+        _ = await Self.run(
+            client,
+            model: relayModel,
+            options: StreamOptions(cacheRetention: CacheRetention.none, sessionId: "sess-1")
+        )
+        #expect(client.requests[2].headers["session-id"] == nil)
+        #expect(client.requests[2].headers["x-session-affinity"] == nil)
+    }
 }
