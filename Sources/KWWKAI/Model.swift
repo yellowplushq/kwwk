@@ -54,6 +54,18 @@ public struct ModelCost: Codable, Sendable, Hashable {
     }
 }
 
+public struct PromptCacheTTL: Codable, Sendable, Hashable {
+    /// Standard ephemeral prompt cache lifetime in seconds (e.g. 300s).
+    public var short: TimeInterval?
+    /// Extended prompt cache lifetime in seconds (e.g. 3600s).
+    public var long: TimeInterval?
+
+    public init(short: TimeInterval? = nil, long: TimeInterval? = nil) {
+        self.short = short
+        self.long = long
+    }
+}
+
 public struct Model: Codable, Sendable, Hashable {
     public var id: String
     public var name: String
@@ -74,13 +86,15 @@ public struct Model: Codable, Sendable, Hashable {
     /// provider/model-specific wire values. A `.some(nil)` entry marks a level
     /// as unsupported; a missing key uses provider defaults.
     public var thinkingLevelMap: [String: String?]?
+    /// Known provider prompt-cache TTLs (seconds) from `models.json`.
+    public var promptCache: PromptCacheTTL?
 
     /// The wire/persisted key stays "baseUrl" (models.json, pi parity);
     /// only the Swift property follows Foundation's URL casing.
     enum CodingKeys: String, CodingKey {
         case id, name, api, provider
         case baseURL = "baseUrl"
-        case reasoning, input, cost, contextWindow, maxTokens, headers, compat, thinkingLevelMap
+        case reasoning, input, cost, contextWindow, maxTokens, headers, compat, thinkingLevelMap, promptCache
     }
 
     public init(
@@ -96,7 +110,8 @@ public struct Model: Codable, Sendable, Hashable {
         maxTokens: Int = 16_384,
         headers: [String: String]? = nil,
         compat: ModelCompat? = nil,
-        thinkingLevelMap: [String: String?]? = nil
+        thinkingLevelMap: [String: String?]? = nil,
+        promptCache: PromptCacheTTL? = nil
     ) {
         self.id = id
         self.name = name ?? id
@@ -111,6 +126,7 @@ public struct Model: Codable, Sendable, Hashable {
         self.headers = headers
         self.compat = compat
         self.thinkingLevelMap = thinkingLevelMap
+        self.promptCache = promptCache
     }
 }
 

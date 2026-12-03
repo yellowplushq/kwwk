@@ -35,6 +35,10 @@ public enum AgentEvent: Sendable {
     /// produces a fresh `messageStart` + updates.
     case streamRewind
 
+    /// Emitted when multi-account routing switches to another account within
+    /// the same provider pool (after failover or a cache-safe rebalance).
+    case accountSwitched(providerId: String, fromAccountId: String?, toAccountId: String, reason: String)
+
     /// Diagnostic event emitted only when verbose mode is enabled.
     case verbose(VerboseEvent)
 
@@ -55,6 +59,7 @@ public enum AgentEvent: Sendable {
         case .compactEnd: return "compact_end"
         case .streamRetry: return "stream_retry"
         case .streamRewind: return "stream_rewind"
+        case .accountSwitched: return "account_switched"
         case .verbose: return "verbose"
         }
     }

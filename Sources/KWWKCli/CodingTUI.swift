@@ -15,6 +15,7 @@ func runCodingTUIInternal(
     authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)? = nil,
     providerSlots: [ProviderSlot] = [],
     authResolvers: SessionAuthResolvers? = nil,
+    routeCoordinator: SessionRouteCoordinator? = nil,
     autoCompactThreshold: Double? = 0.75,
     idleCompaction: IdleCompactionSettings = .init(),
     thinkingLevel: ThinkingLevel = .medium,
@@ -59,6 +60,7 @@ func runCodingTUIInternal(
         subagentTranscriptStore: sessionStore.subagentTranscripts
     ))
     let agentBox = AgentSessionBox(initialCodingAgent)
+    initialCodingAgent.agent.routeCoordinator = routeCoordinator
     // Local computed values deliberately resolve through the box on every
     // access. `/new` and `/resume` replace the entire CodingAgent so immutable
     // session-scoped tools, delivery mailboxes, and provider resources rotate

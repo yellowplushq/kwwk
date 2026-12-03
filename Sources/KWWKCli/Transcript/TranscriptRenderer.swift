@@ -399,6 +399,10 @@ final class TranscriptRenderer {
             // exhausted the final error surfaces via messageEnd's `✗` line.
             commit([Style.dimmed("  ⟳ retrying in \(delayLabel)")])
 
+        case .accountSwitched(_, let fromId, let toId, let reason):
+            let transition = fromId.map { "\($0) → \(toId)" } ?? toId
+            commit([Style.dimmed("  ⇄ switched account (\(transition)): \(reason)")])
+
         case .streamRewind:
             // A retryable error killed the stream mid-flight. Clear the
             // segment buffer so the retry's `messageStart` paints a clean

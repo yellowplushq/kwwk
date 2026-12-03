@@ -279,6 +279,15 @@ public enum ModelsCatalog {
             if !parsed.isEmpty { thinkingLevelMap = parsed }
         }
 
+        var promptCache: PromptCacheTTL?
+        if let cacheDict = dict["promptCache"] as? [String: Any] {
+            let short = doubleValue(cacheDict["short"])
+            let long = doubleValue(cacheDict["long"])
+            if short != nil || long != nil {
+                promptCache = PromptCacheTTL(short: short, long: long)
+            }
+        }
+
         return Model(
             id: id,
             name: name,
@@ -292,7 +301,8 @@ public enum ModelsCatalog {
             maxTokens: maxTokens,
             headers: headers,
             compat: compat,
-            thinkingLevelMap: thinkingLevelMap
+            thinkingLevelMap: thinkingLevelMap,
+            promptCache: promptCache
         )
     }
 

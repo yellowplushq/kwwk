@@ -61,6 +61,7 @@ public final class Agent: Sendable {
         var monotonicClock: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
         var wallClock: @Sendable () -> Date = { Date() }
         var authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?
+        var routeCoordinator: SessionRouteCoordinator?
         var retryBaseDelayMs: UInt64 = 1_000
         var streamsToIrreversibleSink = false
     }
@@ -207,6 +208,10 @@ public final class Agent: Sendable {
                 $0.breakerGeneration &+= 1
             }
         }
+    }
+    public var routeCoordinator: SessionRouteCoordinator? {
+        get { lockedState.withLockedValue { $0.routeCoordinator } }
+        set { lockedState.withLockedValue { $0.routeCoordinator = newValue } }
     }
 
     /// Base delay (ms) used for exponential backoff between stream retries.
@@ -731,6 +736,7 @@ extension Agent {
             contextCompaction: builtInContextCompactionHook()
         )
         config.currentTools = { [state] in state.effectiveTools }
+        config.routeCoordinator = routeCoordinator
         config.serviceTier = state.serviceTier
         config.finalTextOnlyOnLastTurn = finalTextOnlyOnLastTurn
         config.terminalToolName = terminalToolName
@@ -1077,6 +1083,7 @@ extension Agent {
             }
             return nil
         }
+        await routeCoordinator?.notifyCompaction(sessionId: sessionId)
         var replacement = context
         replacement.messages = state.messages
         // Compaction may have unloaded deferred tools.

@@ -6,6 +6,10 @@ import FoundationNetworking
 /// `GET https://api.anthropic.com/api/oauth/usage` under the OAuth beta
 /// header: shared windows and model-scoped weekly limits shown by Claude.
 public struct AnthropicUsageReader: OAuthUsageReader {
+    /// Claude Code CLI version advertised to Anthropic's OAuth endpoints.
+    public static let claudeCodeVersion = "2.1.332"
+    public static let userAgent = "claude-cli/\(claudeCodeVersion) (external, cli)"
+
     public let providerId = "anthropic"
     public let url: URL
 
@@ -19,6 +23,7 @@ public struct AnthropicUsageReader: OAuthUsageReader {
             headers: [
                 "Authorization": "Bearer \(credentials.access)",
                 "anthropic-beta": "oauth-2025-04-20",
+                "User-Agent": Self.userAgent,
                 "Accept": "application/json",
             ],
             provider: providerId,

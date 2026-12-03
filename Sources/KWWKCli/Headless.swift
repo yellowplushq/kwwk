@@ -61,6 +61,7 @@ func runHeadlessInternal(
         subagentTranscriptStore: store.subagentTranscripts
     ))
     agent.state.thinkingLevel = thinkingLevel
+    agent.routeCoordinator = resolved.routeCoordinator ?? cliRouteCoordinator
 
     // Seed the transcript from disk when resuming so the model continues
     // where it left off.

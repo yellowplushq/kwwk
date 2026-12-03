@@ -375,6 +375,12 @@ public final class AnthropicProvider: APIProvider, NativeCompactionProvider, @un
                     body: encoded.body,
                     cancellation: options?.cancellation
                 )
+                if let observer = options?.resolvedAuth?.onUsageObserved {
+                    let observed = AnthropicUnifiedRateLimitHeaders.windows(from: response)
+                    if !observed.isEmpty {
+                        Task { await observer.report(observed) }
+                    }
+                }
                 if response.statusCode >= 400 {
                     let failure = await ProviderFailure.http(response, body: stream)
                     if holdSignatureRefusal, Self.isInvalidThinkingSignature(failure) {

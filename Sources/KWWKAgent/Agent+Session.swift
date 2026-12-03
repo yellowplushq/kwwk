@@ -21,6 +21,7 @@ extension Agent {
     public func closeSession() async {
         await stop()
         guard let sessionId, !sessionId.isEmpty else { return }
+        await routeCoordinator?.closeSession(sessionId: sessionId)
         await KWWKAI.closeProviderSession(sessionId: sessionId)
     }
 }

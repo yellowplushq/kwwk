@@ -17,19 +17,25 @@ public struct ResolvedAuth: Sendable {
     /// `/login` can add a provider mid-session. Nil for the single-provider
     /// helper paths that don't own one.
     public let authResolvers: SessionAuthResolvers?
+    /// The multi-account route coordinator owned by the `OAuthManager` that
+    /// built this session's resolvers, so hosts (including the CLI) can attach
+    /// it to `Agent.routeCoordinator` for compaction/reset/close affinity.
+    public let routeCoordinator: SessionRouteCoordinator?
 
     public init(
         model: Model,
         modelLabel: String,
         authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)? = nil,
         providerSlots: [ProviderSlot] = [],
-        authResolvers: SessionAuthResolvers? = nil
+        authResolvers: SessionAuthResolvers? = nil,
+        routeCoordinator: SessionRouteCoordinator? = nil
     ) {
         self.model = model
         self.modelLabel = modelLabel
         self.authResolver = authResolver
         self.providerSlots = providerSlots
         self.authResolvers = authResolvers
+        self.routeCoordinator = routeCoordinator
     }
 }
 

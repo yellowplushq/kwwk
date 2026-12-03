@@ -19,7 +19,7 @@ public enum OAuthUsageWindowKind: String, Codable, Sendable, CaseIterable {
 }
 
 /// One rate window of a subscription, normalized across providers.
-public struct OAuthUsageWindow: Codable, Sendable, Equatable {
+public struct OAuthUsageWindow: Codable, Sendable, Equatable, Hashable {
     public var window: OAuthUsageWindowKind
     /// How much of the window is spent, 0–100.
     public var usedPercent: Double
@@ -46,6 +46,27 @@ public struct OAuthUsageWindow: Codable, Sendable, Equatable {
         self.limitID = limitID
         self.limitName = limitName
     }
+
+    /// Percentage remaining in `[0, 100]`.
+    public var remainingPercent: Double {
+        min(100, max(0, 100 - usedPercent))
+    }
+}
+
+/// Normalized subscription usage snapshot cached per account.
+public struct OAuthUsageSnapshot: Codable, Sendable, Equatable, Hashable {
+    public var windows: [OAuthUsageWindow]
+    /// Unix milliseconds when this snapshot was observed or fetched.
+    public var fetchedAt: Int64
+
+    public init(windows: [OAuthUsageWindow], fetchedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+        self.windows = windows
+        self.fetchedAt = fetchedAt
+    }
+
+    public func ageSeconds(now: Date = Date()) -> TimeInterval {
+        max(0, now.timeIntervalSince1970 - Double(fetchedAt) / 1000.0)
+    }
 }
 
 /// Why a usage read produced nothing. Neither case says anything about the
@@ -56,6 +77,34 @@ public enum OAuthUsageError: Error, LocalizedError, Sendable, Equatable {
     /// The endpoint could not be reached or read. `status` is the provider's
     /// HTTP status when it answered.
     case unavailable(providerId: String, status: Int?, detail: String)
+
+    /// True when the upstream usage endpoint rejected the access token with
+    /// HTTP 401 so the authority can attempt one forced token refresh & retry.
+    public var isUnauthorized: Bool {
+        if case .unavailable(_, let status, _) = self, status == 401 {
+            return true
+        }
+        return false
+    }
+
+    /// True when the upstream usage endpoint returned a permanent policy or
+    /// permission refusal (e.g. Anthropic's `oauth_not_allowed_for_organization`
+    /// or missing OAuth profile scope) where retrying the same login is futile.
+    public var isPermanentPolicyRejection: Bool {
+        guard case .unavailable(_, let status, let detail) = self, status == 403 else {
+            return false
+        }
+        let lowered = detail.lowercased()
+        let markers = [
+            "oauth_not_allowed_for_organization",
+            "oauth authentication is currently not allowed",
+            "organization_disabled",
+            "insufficient_scope",
+            "missing_scope",
+            "user:profile",
+        ]
+        return markers.contains(where: lowered.contains)
+    }
 
     public var errorDescription: String? {
         switch self {

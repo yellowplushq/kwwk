@@ -66,7 +66,8 @@ public enum KWWK {
                 modelLabel: loggedOutModelLabel,
                 authResolver: authResolvers.delegatingResolver(),
                 providerSlots: [],
-                authResolvers: authResolvers
+                authResolvers: authResolvers,
+                routeCoordinator: cliRouteCoordinator
             )
         }
         try await runCodingTUIInternal(
@@ -77,6 +78,7 @@ public enum KWWK {
             authResolver: resolved.authResolver,
             providerSlots: resolved.providerSlots,
             authResolvers: resolved.authResolvers,
+            routeCoordinator: resolved.routeCoordinator ?? cliRouteCoordinator,
             autoCompactThreshold: autoCompactThreshold,
             idleCompaction: IdleCompactionSettings(
                 enabled: idleCompact,

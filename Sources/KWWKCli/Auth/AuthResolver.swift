@@ -44,6 +44,11 @@ let cliAuthNotice: @Sendable (String) -> Void = { message in
 /// `context1m` opts the Anthropic OAuth provider into the 1M-context beta
 /// (adds `context-1m-2025-08-07` to the `anthropic-beta` header and bumps
 /// `contextWindow` to 1M). It is silently ignored by other providers.
+/// Process-wide route coordinator shared across launch-time registration,
+/// in-session `/login` registration, and `Agent.routeCoordinator` so compaction,
+/// context reset, session close, and multi-account cooldowns stay coherent.
+let cliRouteCoordinator = SessionRouteCoordinator()
+
 func resolveAgentAuth(
     modelOverride: String? = nil,
     context1m: Bool = false
@@ -56,6 +61,7 @@ func resolveAgentAuth(
             store: store,
             modelOverride: modelOverride,
             context1m: context1m,
+            routeCoordinator: cliRouteCoordinator,
             notice: cliAuthNotice
         )
     }
@@ -86,7 +92,8 @@ func resolveAgentAuth(
             modelLabel: env.modelLabel,
             authResolver: authResolvers.delegatingResolver(),
             providerSlots: [slot],
-            authResolvers: authResolvers
+            authResolvers: authResolvers,
+            routeCoordinator: cliRouteCoordinator
         )
     }
 
@@ -112,8 +119,10 @@ func registerStoredProviderLive(
     }
     guard let resolved = try? await registerStored(
         storeId: storeId, store: resolvedStore, modelOverride: nil, context1m: context1m,
+        routeCoordinator: cliRouteCoordinator,
         notice: cliAuthNotice
     ) else { return nil }
+    await cliRouteCoordinator.invalidateProvider(storeId)
     // Keep the scope's provider instance and its resolver consistent: an
     // OAuth provider installs a resolver; a static api-key provider has none
     // and must clear any stale resolver left under this scope, else the next

@@ -46,6 +46,9 @@ public struct AgentLoopConfig: Sendable {
     public var hasSteeringMessages: @Sendable () -> Bool
     public var getFollowUpMessages: @Sendable () async -> [Message]
     public var authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?
+    /// Optional multi-account route coordinator notified on context replacement
+    /// or compaction so sticky sessions can rebalance when prompt cache resets.
+    public var routeCoordinator: SessionRouteCoordinator?
     public var beforeToolCall: BeforeToolCallHook?
     public var afterToolCall: AfterToolCallHook?
     public var userPromptSubmit: UserPromptSubmitHook?

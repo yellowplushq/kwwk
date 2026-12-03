@@ -100,20 +100,27 @@ public func registerAllStored(
         modelLabel: active.modelLabel,
         authResolver: authResolvers.delegatingResolver(),
         providerSlots: slots,
-        authResolvers: authResolvers
+        authResolvers: authResolvers,
+        routeCoordinator: manager.routeCoordinator
     )
 }
 
 /// File-store convenience wrapper: register everything in `store` through a
-/// refresh-on-demand `OAuthManager`. What the CLI calls at launch.
+/// refresh-on-demand `OAuthManager` wired with a cross-process local usage
+/// cache. What the CLI calls at launch.
 public func registerAllStored(
     store: OAuthStore,
     modelOverride: String? = nil,
     context1m: Bool = false,
+    routeCoordinator: SessionRouteCoordinator = SessionRouteCoordinator(),
     notice: @escaping @Sendable (String) -> Void = { _ in }
 ) async throws -> ResolvedAuth {
     try await registerAllStored(
-        manager: OAuthManager(store: store),
+        manager: OAuthManager(
+            store: store,
+            routeCoordinator: routeCoordinator,
+            usageSource: LocalFileUsageSource()
+        ),
         modelOverride: modelOverride,
         context1m: context1m,
         notice: notice
@@ -137,7 +144,7 @@ public func registerStored(
     primeToken: Bool = true,
     notice: @escaping @Sendable (String) -> Void = { _ in }
 ) async throws -> ResolvedAuth? {
-    guard let creds = try await manager.credentials(for: storeId) else { return nil }
+    guard let creds = try await manager.initialCredentials(for: storeId) else { return nil }
     if let custom = StoredProviderRegistry.registration(forStoreId: storeId) {
         return try await custom.register(manager, creds, modelOverride, context1m, primeToken, notice)
     }
@@ -153,15 +160,15 @@ public func registerStored(
             primeToken: primeToken
         )
     case "anthropic-api-key":
-        return await registerAnthropicAPIKey(creds: creds, modelOverride: modelOverride)
+        return await registerAnthropicAPIKey(manager: manager, creds: creds, modelOverride: modelOverride)
     case "openai-api-key":
-        return await registerOpenAIAPIKey(creds: creds, modelOverride: modelOverride)
+        return await registerOpenAIAPIKey(manager: manager, creds: creds, modelOverride: modelOverride)
     case "openai-compatible":
-        return try await registerOpenAICompatible(creds: creds, modelOverride: modelOverride)
+        return try await registerOpenAICompatible(manager: manager, creds: creds, modelOverride: modelOverride)
     case "google-api-key":
-        return await registerGoogleAPIKey(creds: creds, modelOverride: modelOverride)
+        return await registerGoogleAPIKey(manager: manager, creds: creds, modelOverride: modelOverride)
     case "openrouter":
-        return await registerOpenRouter(creds: creds, modelOverride: modelOverride)
+        return await registerOpenRouter(manager: manager, creds: creds, modelOverride: modelOverride)
     case "github-copilot":
         return await registerGitHubCopilot(
             manager: manager,
@@ -219,7 +226,7 @@ public func registerStored(
             primeToken: primeToken
         )
     case "zai", "zai-coding-cn":
-        return await registerZai(storeId: storeId, creds: creds, modelOverride: modelOverride)
+        return await registerZai(storeId: storeId, manager: manager, creds: creds, modelOverride: modelOverride)
     case OpenCodePlan.go.id, OpenCodePlan.zen.id:
         return await registerOpenCode(
             plan: OpenCodePlan.plan(id: storeId)!,
@@ -240,11 +247,16 @@ public func registerStored(
     modelOverride: String? = nil,
     context1m: Bool = false,
     primeToken: Bool = true,
+    routeCoordinator: SessionRouteCoordinator = SessionRouteCoordinator(),
     notice: @escaping @Sendable (String) -> Void = { _ in }
 ) async throws -> ResolvedAuth? {
     try await registerStored(
         storeId: storeId,
-        manager: OAuthManager(store: store),
+        manager: OAuthManager(
+            store: store,
+            routeCoordinator: routeCoordinator,
+            usageSource: LocalFileUsageSource()
+        ),
         modelOverride: modelOverride,
         context1m: context1m,
         primeToken: primeToken,
@@ -262,22 +274,18 @@ private func registerCodex(
 ) async -> ResolvedAuth {
     // Grab a fresh token if expired. If the refresh fails we still register
     // the provider — the authResolver below will retry on the next request
-    // and surface the error to the user there. When not priming, read the
-    // stored `accountId` (persisted at login) and let the resolver refresh
-    // lazily on first use.
+    // and surface the error to the user there. Never bake a single account's
+    // `chatgpt-account-id` into the provider-wide header table: `OAuthManager`
+    // derives `chatgpt-account-id` exclusively from the selected account on
+    // every request so multi-account switches can never leak another account's
+    // header.
     if primeToken {
-        _ = try? await manager.apiKey(for: "openai-codex")
+        _ = try? await manager.initialCredentials(for: "openai-codex")
     }
-
-    let refreshed = primeToken ? await primed(manager, "openai-codex", fallback: creds) : creds
-    let accountId: String? = {
-        if case .string(let s) = refreshed.extras["accountId"] ?? .null { return s }
-        return nil
-    }()
 
     await APIRegistry.shared.register(ProviderVariants.chatgptCodex(
         accessToken: nil,
-        accountId: accountId,
+        accountId: nil,
         originator: "kwwk"
     ), scope: "chatgpt-codex")
 
@@ -309,7 +317,8 @@ private func registerCodex(
         // Codex answers 400 to an effort the model does not take —
         // "minimal" on every model — so the catalog's map decides what a
         // level is sent as.
-        thinkingLevelMap: catalogEntry?.thinkingLevelMap
+        thinkingLevelMap: catalogEntry?.thinkingLevelMap,
+        promptCache: catalogEntry?.promptCache
     )
 
     return ResolvedAuth(
@@ -373,7 +382,8 @@ private func registerAnthropicOAuth(
         // OAuth changes auth and token ceilings, not the model's wire format.
         // Preserve adaptive thinking and effort mappings just as pi does.
         compat: catalog?.compat,
-        thinkingLevelMap: catalog?.thinkingLevelMap
+        thinkingLevelMap: catalog?.thinkingLevelMap,
+        promptCache: catalog?.promptCache
     )
 
     let suffix = context1m ? " · Anthropic OAuth (1M ctx)" : " · Anthropic OAuth"
@@ -659,6 +669,7 @@ private func registerXaiGrok(
 
 private func registerZai(
     storeId: String,
+    manager: OAuthManager,
     creds: OAuthCredentials,
     modelOverride: String? = nil
 ) async -> ResolvedAuth {
@@ -693,18 +704,20 @@ private func registerZai(
         maxTokens: catalog?.maxTokens ?? 131_072,
         headers: catalog?.headers,
         compat: catalog?.compat ?? fallbackCompat,
-        thinkingLevelMap: catalog?.thinkingLevelMap
+        thinkingLevelMap: catalog?.thinkingLevelMap,
+        promptCache: catalog?.promptCache
     )
     return ResolvedAuth(
         model: model,
         modelLabel: "\(modelId) · \(providerDisplayName(forStoreId: storeId))",
-        authResolver: nil
+        authResolver: manager.apiKeyResolver(for: storeId, scheme: .bearer)
     )
 }
 
 // MARK: - Anthropic API key (login form)
 
 private func registerAnthropicAPIKey(
+    manager: OAuthManager,
     creds: OAuthCredentials,
     modelOverride: String? = nil
 ) async -> ResolvedAuth {
@@ -724,18 +737,20 @@ private func registerAnthropicAPIKey(
         contextWindow: catalog?.contextWindow ?? 200_000,
         maxTokens: catalog?.maxTokens ?? 128_000,
         compat: catalog?.compat,
-        thinkingLevelMap: catalog?.thinkingLevelMap
+        thinkingLevelMap: catalog?.thinkingLevelMap,
+        promptCache: catalog?.promptCache
     )
     return ResolvedAuth(
         model: model,
         modelLabel: "\(modelId) · Anthropic (API key)",
-        authResolver: nil
+        authResolver: manager.apiKeyResolver(for: "anthropic-api-key", scheme: .apiKeyHeader(name: "x-api-key"), baseURL: baseURL)
     )
 }
 
 // MARK: - OpenAI API key (login form)
 
 private func registerOpenAIAPIKey(
+    manager: OAuthManager,
     creds: OAuthCredentials,
     modelOverride: String? = nil
 ) async -> ResolvedAuth {
@@ -755,18 +770,20 @@ private func registerOpenAIAPIKey(
         contextWindow: catalog?.contextWindow ?? 200_000,
         maxTokens: catalog?.maxTokens ?? 128_000,
         compat: catalog?.compat,
-        thinkingLevelMap: catalog?.thinkingLevelMap
+        thinkingLevelMap: catalog?.thinkingLevelMap,
+        promptCache: catalog?.promptCache
     )
     return ResolvedAuth(
         model: model,
         modelLabel: "\(modelId) · OpenAI (API key)",
-        authResolver: nil
+        authResolver: manager.apiKeyResolver(for: "openai-api-key", scheme: .bearer, baseURL: baseURL)
     )
 }
 
 // MARK: - Google AI Studio (Gemini direct, login form)
 
 private func registerGoogleAPIKey(
+    manager: OAuthManager,
     creds: OAuthCredentials,
     modelOverride: String? = nil
 ) async -> ResolvedAuth {
@@ -789,18 +806,20 @@ private func registerGoogleAPIKey(
         contextWindow: catalog?.contextWindow ?? 1_048_576,
         maxTokens: catalog?.maxTokens ?? 128_000,
         compat: catalog?.compat,
-        thinkingLevelMap: catalog?.thinkingLevelMap
+        thinkingLevelMap: catalog?.thinkingLevelMap,
+        promptCache: catalog?.promptCache
     )
     return ResolvedAuth(
         model: model,
         modelLabel: "\(modelId) · Google AI Studio",
-        authResolver: nil
+        authResolver: manager.apiKeyResolver(for: "google-api-key", scheme: .apiKeyHeader(name: "x-goog-api-key"), baseURL: baseURL)
     )
 }
 
 // MARK: - OpenRouter (login form)
 
 private func registerOpenRouter(
+    manager: OAuthManager,
     creds: OAuthCredentials,
     modelOverride: String? = nil
 ) async -> ResolvedAuth {
@@ -834,18 +853,20 @@ private func registerOpenRouter(
         maxTokens: catalog?.maxTokens ?? 32_000,
         headers: catalog?.headers,
         compat: catalog?.compat ?? fallbackCompat,
-        thinkingLevelMap: catalog?.thinkingLevelMap
+        thinkingLevelMap: catalog?.thinkingLevelMap,
+        promptCache: catalog?.promptCache
     )
     return ResolvedAuth(
         model: model,
         modelLabel: "\(modelId) · OpenRouter",
-        authResolver: nil
+        authResolver: manager.apiKeyResolver(for: "openrouter", scheme: .bearer)
     )
 }
 
 // MARK: - OpenAI-compatible (login form)
 
 private func registerOpenAICompatible(
+    manager: OAuthManager,
     creds: OAuthCredentials,
     modelOverride: String? = nil
 ) async throws -> ResolvedAuth {
@@ -880,7 +901,7 @@ private func registerOpenAICompatible(
     return ResolvedAuth(
         model: model,
         modelLabel: "\(modelId) · \(baseURL)",
-        authResolver: nil
+        authResolver: manager.apiKeyResolver(for: "openai-compatible", scheme: .bearer, baseURL: baseURL)
     )
 }
 

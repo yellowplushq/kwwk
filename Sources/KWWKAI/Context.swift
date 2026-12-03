@@ -93,11 +93,22 @@ public struct ResolvedProviderAuth: Sendable, Hashable {
     public var headers: [String: String]
     public var baseURL: String?
     public var metadata: [String: JSONValue]
+    /// Stable identifier of the selected account within a multi-account pool,
+    /// nil for single-account / static API key auth.
+    public var accountId: String?
     /// Set when the token came from an OAuth credential source that can be
     /// told the provider refused it. The agent loop calls it once on an
     /// authentication failure and, when it answers true, resolves again and
     /// replays the request with the newer token.
     public var onRejected: CredentialRejection?
+    /// Optional passive hook invoked when an inference HTTP response carries
+    /// real-time subscription usage headers (e.g. Anthropic unified limits).
+    public var onUsageObserved: AccountUsageObserver?
+    /// Optional multi-account outcome hook allowing the agent loop to report
+    /// turn success (refreshing session stickiness) or account-level failure
+    /// (putting the failed account on cooldown and checking if failover is
+    /// available within the same provider pool).
+    public var onAccountOutcome: AccountOutcomeHook?
 
     public init(
         token: String? = nil,
@@ -105,14 +116,93 @@ public struct ResolvedProviderAuth: Sendable, Hashable {
         headers: [String: String] = [:],
         baseURL: String? = nil,
         metadata: [String: JSONValue] = [:],
-        onRejected: CredentialRejection? = nil
+        accountId: String? = nil,
+        onRejected: CredentialRejection? = nil,
+        onUsageObserved: AccountUsageObserver? = nil,
+        onAccountOutcome: AccountOutcomeHook? = nil
     ) {
         self.token = token
         self.scheme = scheme
         self.headers = headers
         self.baseURL = baseURL
         self.metadata = metadata
+        self.accountId = accountId
         self.onRejected = onRejected
+        self.onUsageObserved = onUsageObserved
+        self.onAccountOutcome = onAccountOutcome
+    }
+}
+
+/// Passively receives normalized usage windows extracted from an inference
+/// response's headers (zero extra usage API requests).
+public struct AccountUsageObserver: Sendable, Hashable {
+    public let providerId: String
+    public let accountId: String
+    private let action: @Sendable ([OAuthUsageWindow]) async -> Void
+
+    public init(
+        providerId: String,
+        accountId: String,
+        action: @escaping @Sendable ([OAuthUsageWindow]) async -> Void
+    ) {
+        self.providerId = providerId
+        self.accountId = accountId
+        self.action = action
+    }
+
+    public func report(_ windows: [OAuthUsageWindow]) async {
+        guard !windows.isEmpty else { return }
+        await action(windows)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.providerId == rhs.providerId && lhs.accountId == rhs.accountId
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(providerId)
+        hasher.combine(accountId)
+    }
+}
+
+/// Reports turn outcomes for a pooled account back to the route coordinator.
+public struct AccountOutcomeHook: Sendable, Hashable {
+    public let providerId: String
+    public let accountId: String
+    private let onSuccessAction: @Sendable () async -> Void
+    private let onFailureAction: @Sendable (ProviderFailure) async -> Bool
+
+    public init(
+        providerId: String,
+        accountId: String,
+        onSuccess: @escaping @Sendable () async -> Void,
+        onFailure: @escaping @Sendable (ProviderFailure) async -> Bool
+    ) {
+        self.providerId = providerId
+        self.accountId = accountId
+        self.onSuccessAction = onSuccess
+        self.onFailureAction = onFailure
+    }
+
+    /// Record a successful inference turn on this account (updates sticky pin).
+    public func recordSuccess() async {
+        await onSuccessAction()
+    }
+
+    /// Record a provider-level failure on this account. Returns `true` when
+    /// the coordinator cooled/parked the account and another healthy account
+    /// in the same provider pool is available for immediate failover.
+    public func recordFailure(_ failure: ProviderFailure) async -> Bool {
+        await onFailureAction(failure)
+    }
+
+    public static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.providerId == rhs.providerId && lhs.accountId == rhs.accountId
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(providerId)
+        hasher.combine(accountId)
     }
 }
 

@@ -85,7 +85,7 @@ extension Agent {
 
         let outcome: AgentContextCompactionOutcome?
         do {
-            outcome = try await withMaintenance { [self] cancellation in
+            outcome = try await withMaintenance { [self] cancellation -> AgentContextCompactionOutcome? in
                 // The awaits above may have let a run append or a prompt queue.
                 guard !hasQueuedMessages(), isAboveIdleThreshold(options) else {
                     return nil as AgentContextCompactionOutcome?
@@ -166,6 +166,11 @@ extension Agent {
                 // Listeners persist and render the replacement here, still
                 // under maintenance ownership, before any queued turn appends.
                 await emitIdleCompaction(.compactEnd(outcome: outcome), cancellation: cancellation)
+                if case .compacted = outcome,
+                   let coordinator = routeCoordinator,
+                   let sid = sessionId, !sid.isEmpty {
+                    await coordinator.notifyCompaction(sessionId: sid)
+                }
                 return outcome
             }
         } catch {

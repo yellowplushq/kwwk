@@ -538,6 +538,7 @@ public enum AgentLoop {
                         if messagesChanged {
                             replacementDeltaPrefix = []
                             baseCount = 0
+                            await config.routeCoordinator?.notifyContextReset(sessionId: config.sessionId)
                         }
                     }
                 }
@@ -663,6 +664,7 @@ public enum AgentLoop {
         // itself is reported (`isCredentialRejection`): Kimi's over-plan 401,
         // Cursor's region refusal and a 403 naming a plan or policy are not.
         var credentialRetried = false
+        var attemptedFailoverAccounts: Set<String> = []
         func rejectedCredential(_ failure: ProviderFailure) -> CredentialRejection? {
             guard !credentialRetried, failure.isCredentialRejection else { return nil }
             return resolvedAuth?.onRejected
@@ -674,13 +676,29 @@ public enum AgentLoop {
             applyResolvedAuth()
             return true
         }
+        func tryAccountFailover(_ failure: ProviderFailure) async throws -> (fromId: String?, toId: String, providerId: String)? {
+            guard let outcomeHook = resolvedAuth?.onAccountOutcome else { return nil }
+            let previousAccountId = resolvedAuth?.accountId
+            if let previousAccountId {
+                attemptedFailoverAccounts.insert(previousAccountId)
+            }
+            let providerId = outcomeHook.providerId
+            guard await outcomeHook.recordFailure(failure) else { return nil }
+            let nextAuth = try await config.authResolver?(config.model, config.sessionId)
+            guard let nextAuth,
+                  let nextAccountId = nextAuth.accountId,
+                  nextAccountId != previousAccountId,
+                  !attemptedFailoverAccounts.contains(nextAccountId) else { return nil }
+            attemptedFailoverAccounts.insert(nextAccountId)
+            credentialRetried = false
+            resolvedAuth = nextAuth
+            applyResolvedAuth()
+            return (fromId: previousAccountId, toId: nextAccountId, providerId: providerId)
+        }
         let credentialRetryReason = "The provider refused the stored login; retrying once with a renewed token"
 
-        for attemptSlot in 0...retryPolicy.maxAttempts {
-            // The credential replay reuses its attempt's index, so the slot
-            // past the budget only runs when that replay happened.
-            let attemptIndex = credentialRetried ? attemptSlot - 1 : attemptSlot
-            guard attemptIndex < retryPolicy.maxAttempts else { break }
+        var attemptIndex = 0
+        while attemptIndex < retryPolicy.maxAttempts {
             if cancellation?.isCancelled == true {
                 throw AgentError.aborted
             }
@@ -815,17 +833,81 @@ public enum AgentLoop {
                 if final.stopReason == .error,
                    !hadSideEffect(streamedOutput: streamedOutput || final.hasReplayUnsafeContent),
                    let failure = final.providerFailure,
-                   let rejection = rejectedCredential(failure),
-                   try await renewRejectedCredential(rejection),
+                   let rejection = rejectedCredential(failure) {
+                    // Prefer immediate failover to another healthy account in the
+                    // same provider pool without blocking the turn on a slow or
+                    // retrying refresh. Refresh/report the refused account in the
+                    // background; if no alternative exists, keep the single-account
+                    // synchronous renewal + replay behavior.
+                    if let switched = try await tryAccountFailover(failure),
+                       inlineAttempt.preventInvocationsForReplay() {
+                        Task.detached(priority: .utility) {
+                            _ = try? await rejection.report()
+                        }
+                        await inlineAttempt.invalidateAndWait(reason: "account-failover-auth")
+                        let discarded = cursorResults.drain()
+                        turnToolState.rollbackLeases(for: discarded.map(\.toolCallId))
+                        turnToolState.resetPollGateForRetry()
+                        if emittedStart {
+                            await emit(.streamRewind)
+                        }
+                        await emit(.accountSwitched(
+                            providerId: switched.providerId,
+                            fromAccountId: switched.fromId,
+                            toAccountId: switched.toId,
+                            reason: "authentication_failed"
+                        ))
+                        await emit(.streamRetry(attempt: attemptIndex, delayMs: 0, reason: failure.message))
+                        lastError = AgentError.maxRetriesExceeded
+                        continue
+                    }
+                    var renewed = false
+                    var renewalSourceError: Error?
+                    do {
+                        renewed = try await renewRejectedCredential(rejection)
+                    } catch let sourceErr as OAuthCredentialSourceError {
+                        renewalSourceError = sourceErr
+                    }
+                    if renewed, inlineAttempt.preventInvocationsForReplay() {
+                        await inlineAttempt.invalidateAndWait(reason: "credential-renewed-retry")
+                        let discarded = cursorResults.drain()
+                        turnToolState.rollbackLeases(for: discarded.map(\.toolCallId))
+                        turnToolState.resetPollGateForRetry()
+                        if emittedStart {
+                            await emit(.streamRewind)
+                        }
+                        await emit(.streamRetry(attempt: attemptIndex, delayMs: 0, reason: credentialRetryReason))
+                        lastError = AgentError.maxRetriesExceeded
+                        continue
+                    }
+                    if let renewalSourceError {
+                        throw renewalSourceError
+                    }
+                }
+
+                // Multi-account failover on quota exhaustion, rate limits, or
+                // non-renewable account auth failures before falling back to
+                // same-account backoff retries.
+                if final.stopReason == .error,
+                   !hadSideEffect(streamedOutput: streamedOutput || final.hasReplayUnsafeContent),
+                   let failure = final.providerFailure,
+                   (failure.category == .quota || failure.category == .rateLimit || failure.category == .authentication || (failure.category == .server && failure.httpStatus == 529)),
+                   let switched = try await tryAccountFailover(failure),
                    inlineAttempt.preventInvocationsForReplay() {
-                    await inlineAttempt.invalidateAndWait(reason: "credential-renewed-retry")
+                    await inlineAttempt.invalidateAndWait(reason: "account-failover")
                     let discarded = cursorResults.drain()
                     turnToolState.rollbackLeases(for: discarded.map(\.toolCallId))
                     turnToolState.resetPollGateForRetry()
                     if emittedStart {
                         await emit(.streamRewind)
                     }
-                    await emit(.streamRetry(attempt: attemptIndex, delayMs: 0, reason: credentialRetryReason))
+                    await emit(.accountSwitched(
+                        providerId: switched.providerId,
+                        fromAccountId: switched.fromId,
+                        toAccountId: switched.toId,
+                        reason: failure.category.rawValue
+                    ))
+                    await emit(.streamRetry(attempt: attemptIndex, delayMs: 0, reason: failure.message))
                     lastError = AgentError.maxRetriesExceeded
                     continue
                 }
@@ -851,7 +933,12 @@ public enum AgentLoop {
                     await emit(.streamRetry(attempt: attemptIndex, delayMs: delayMs, reason: msg))
                     try await waitForRetryDelay(delayMs, cancellation: cancellation)
                     lastError = AgentError.maxRetriesExceeded
+                    attemptIndex += 1
                     continue
+                }
+
+                if final.stopReason != .error {
+                    await resolvedAuth?.onAccountOutcome?.recordSuccess()
                 }
 
                 await inlineAttempt.sealAndWait()
@@ -900,11 +987,36 @@ public enum AgentLoop {
                         emittedStart: emittedStart
                     )
                 }
+                let capturedFailure = ProviderFailure.capture(error)
                 if !hadSideEffect(streamedOutput: streamedOutput),
-                   let rejection = rejectedCredential(.capture(error)) {
+                   let rejection = rejectedCredential(capturedFailure) {
                     let discarded = cursorResults.drain()
                     turnToolState.rollbackLeases(for: discarded.map(\.toolCallId))
-                    if try await renewRejectedCredential(rejection) {
+                    if let switched = try await tryAccountFailover(capturedFailure) {
+                        Task.detached(priority: .utility) {
+                            _ = try? await rejection.report()
+                        }
+                        turnToolState.resetPollGateForRetry()
+                        if emittedStart {
+                            await emit(.streamRewind)
+                        }
+                        await emit(.accountSwitched(
+                            providerId: switched.providerId,
+                            fromAccountId: switched.fromId,
+                            toAccountId: switched.toId,
+                            reason: "authentication_failed"
+                        ))
+                        await emit(.streamRetry(attempt: attemptIndex, delayMs: 0, reason: reason))
+                        continue
+                    }
+                    var renewed = false
+                    var renewalSourceError: Error?
+                    do {
+                        renewed = try await renewRejectedCredential(rejection)
+                    } catch let sourceErr as OAuthCredentialSourceError {
+                        renewalSourceError = sourceErr
+                    }
+                    if renewed {
                         turnToolState.resetPollGateForRetry()
                         if emittedStart {
                             await emit(.streamRewind)
@@ -912,10 +1024,31 @@ public enum AgentLoop {
                         await emit(.streamRetry(attempt: attemptIndex, delayMs: 0, reason: credentialRetryReason))
                         continue
                     }
+                    if let renewalSourceError {
+                        throw renewalSourceError
+                    }
                     throw error
                 }
                 if !hadSideEffect(streamedOutput: streamedOutput),
-                   let delayMs = retryPolicy.delay(for: .capture(error), attempt: attemptIndex, jitter: .random(in: 0.75...1)) {
+                   (capturedFailure.category == .quota || capturedFailure.category == .rateLimit || capturedFailure.category == .authentication || (capturedFailure.category == .server && capturedFailure.httpStatus == 529)),
+                   let switched = try await tryAccountFailover(capturedFailure) {
+                    let discarded = cursorResults.drain()
+                    turnToolState.rollbackLeases(for: discarded.map(\.toolCallId))
+                    turnToolState.resetPollGateForRetry()
+                    if emittedStart {
+                        await emit(.streamRewind)
+                    }
+                    await emit(.accountSwitched(
+                        providerId: switched.providerId,
+                        fromAccountId: switched.fromId,
+                        toAccountId: switched.toId,
+                        reason: capturedFailure.category.rawValue
+                    ))
+                    await emit(.streamRetry(attempt: attemptIndex, delayMs: 0, reason: reason))
+                    continue
+                }
+                if !hadSideEffect(streamedOutput: streamedOutput),
+                   let delayMs = retryPolicy.delay(for: capturedFailure, attempt: attemptIndex, jitter: .random(in: 0.75...1)) {
                     let discarded = cursorResults.drain()
                     turnToolState.rollbackLeases(for: discarded.map(\.toolCallId))
                     turnToolState.resetPollGateForRetry()
@@ -924,6 +1057,7 @@ public enum AgentLoop {
                     }
                     await emit(.streamRetry(attempt: attemptIndex, delayMs: delayMs, reason: reason))
                     try await waitForRetryDelay(delayMs, cancellation: cancellation)
+                    attemptIndex += 1
                     continue
                 }
                 let discarded = cursorResults.drain()

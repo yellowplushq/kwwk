@@ -52,6 +52,7 @@ func copyAgentRuntimePreferences(from source: Agent, to destination: Agent) {
     destination.betweenTurns = source.betweenTurns
     destination.compactionModel = source.compactionModel
     destination.idleCompact = source.idleCompact
+    destination.routeCoordinator = source.routeCoordinator
 }
 
 /// Mutable holder for the live session recorder + its agent subscription.
