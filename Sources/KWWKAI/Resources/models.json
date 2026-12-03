@@ -29845,6 +29845,50 @@
         "xhigh" : null
       }
     },
+    "glm-5.4" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/opencode.ai\/inference\/go\/openai\/v1",
+      "compat" : {
+        "maxTokensField" : "max_tokens",
+        "supportsStore" : false,
+        "supportsStrictMode" : true
+      },
+      "contextWindow" : 1000000,
+      "cost" : {
+        "cacheRead" : 0.26,
+        "cacheWrite" : 0,
+        "input" : 1.4,
+        "output" : 4.4
+      },
+      "id" : "glm-5.4",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 131072,
+      "name" : "GLM-5.4",
+      "provider" : "opencode-go",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
     "gpt-5.6-luna" : {
       "api" : "openai-responses",
       "baseUrl" : "https:\/\/opencode.ai\/inference\/go\/openai\/v1",
@@ -30988,9 +31032,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.27,
+        "cacheRead" : 0.29,
         "cacheWrite" : 0,
-        "input" : 0.2741,
+        "input" : 0.2863,
         "output" : 4.4
       },
       "id" : "~deepseek\/deepseek-pro-latest",
@@ -31031,7 +31075,7 @@
       "input" : [
         "text"
       ],
-      "maxTokens" : 384000,
+      "maxTokens" : 943718,
       "name" : "DeepSeek: DeepSeek V4 Flash Latest",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -31787,10 +31831,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.1,
+        "cacheRead" : 0.13,
         "cacheWrite" : 0,
-        "input" : 1.2,
-        "output" : 4
+        "input" : 0.7,
+        "output" : 2.2
       },
       "id" : "~z-ai\/glm-latest",
       "input" : [
@@ -31807,7 +31851,7 @@
           }
         }
       },
-      "maxTokens" : 131072,
+      "maxTokens" : 943718,
       "name" : "Z.ai: GLM Latest",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -34059,10 +34103,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.125,
+        "cacheRead" : 0.035000000000000003,
         "cacheWrite" : 0,
-        "input" : 0.13,
-        "output" : 0.23
+        "input" : 0.045600000000000002,
+        "output" : 0.27
       },
       "id" : "deepseek\/deepseek-v4-flash-0731",
       "input" : [
@@ -34206,9 +34250,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.27,
+        "cacheRead" : 0.29,
         "cacheWrite" : 0,
-        "input" : 0.2741,
+        "input" : 0.2863,
         "output" : 4.4
       },
       "id" : "deepseek\/deepseek-v4-pro-0813",
