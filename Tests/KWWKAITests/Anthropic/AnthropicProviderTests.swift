@@ -808,7 +808,7 @@ struct AnthropicProviderTests {
             options: nil
         ).result()
         let headers = client.lastRequest?.headers ?? [:]
-        #expect(headers["user-agent"] == "claude-cli/2.1.334")
+        #expect(headers["user-agent"] == "claude-cli/2.1.335")
         #expect(headers["x-app"] == "cli")
         #expect(headers["anthropic-beta"]?.contains("claude-code-20250219") == true)
         #expect(headers["anthropic-beta"]?.contains("oauth-2025-04-20") == true)
