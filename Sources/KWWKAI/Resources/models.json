@@ -10350,7 +10350,7 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.14,
+        "cacheRead" : 0.18,
         "cacheWrite" : 0,
         "input" : 1.4,
         "output" : 4.4
@@ -18891,10 +18891,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.045999999999999999,
+        "cacheRead" : 0.027,
         "cacheWrite" : 0,
-        "input" : 0.070000000000000007,
-        "output" : 0.24
+        "input" : 0.055,
+        "output" : 0.197
       },
       "id" : "google\/gemma-4-26B-A4B-it",
       "input" : [
@@ -20286,10 +20286,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.074999999999999997,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.083000000000000004,
-        "output" : 0.122
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "Qwen\/Qwen3.5-9B",
       "input" : [
@@ -20988,10 +20988,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.012500000000000001,
+        "cacheRead" : 0.0028,
         "cacheWrite" : 0,
-        "input" : 0.0625,
-        "output" : 0.2
+        "input" : 0.14,
+        "output" : 0.28
       },
       "id" : "XiaomiMiMo\/MiMo-V2.6-Flash-RL",
       "input" : [
@@ -21160,10 +21160,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0,
+        "cacheRead" : 0.105,
         "cacheWrite" : 0,
-        "input" : 0.0068999999999999999,
-        "output" : 2.61
+        "input" : 0.5625,
+        "output" : 1.8
       },
       "id" : "zai-org\/GLM-5.2",
       "input" : [
@@ -21213,10 +21213,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.029999999999999999,
+        "cacheRead" : 0.0074999999999999997,
         "cacheWrite" : 0,
-        "input" : 0.0356,
-        "output" : 0.081500000000000003
+        "input" : 0.037499999999999999,
+        "output" : 0.125
       },
       "id" : "zai-org\/GLM-5.3-Flash",
       "input" : [
@@ -31212,7 +31212,7 @@
       "cost" : {
         "cacheRead" : 0.29,
         "cacheWrite" : 0,
-        "input" : 0.294,
+        "input" : 0.2918,
         "output" : 4.4
       },
       "id" : "~deepseek\/deepseek-pro-latest",
@@ -34430,7 +34430,7 @@
       "cost" : {
         "cacheRead" : 0.29,
         "cacheWrite" : 0,
-        "input" : 0.294,
+        "input" : 0.2918,
         "output" : 4.4
       },
       "id" : "deepseek\/deepseek-v4-pro-0813",
@@ -36170,10 +36170,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.042500000000000003,
+        "cacheRead" : 0.050000000000000003,
         "cacheWrite" : 0,
-        "input" : 0.076499999999999999,
-        "output" : 0.255
+        "input" : 0.089999999999999997,
+        "output" : 0.3
       },
       "id" : "google\/gemma-4-26b-a4b-it",
       "input" : [
@@ -44004,10 +44004,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.074999999999999997,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.083000000000000004,
-        "output" : 0.122
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -45404,7 +45404,7 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 1000000,
+      "contextWindow" : 1048576,
       "cost" : {
         "cacheRead" : 0.1,
         "cacheWrite" : 0,
@@ -45426,7 +45426,7 @@
           }
         }
       },
-      "maxTokens" : 64000,
+      "maxTokens" : 943718,
       "name" : "StepFun: Step 5",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -50137,10 +50137,10 @@
       "baseUrl" : "https:\/\/radius.pi.dev\/v1",
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.074999999999999997,
+        "cacheRead" : 0.15,
         "cacheWrite" : 0,
-        "input" : 0.75,
-        "output" : 3.75
+        "input" : 1.5,
+        "output" : 7.5
       },
       "enabled" : true,
       "id" : "gemini-3.8-flash",
@@ -52205,6 +52205,49 @@
         "minimal" : null
       }
     },
+    "stepfun-ai\/Step-5" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/api.together.ai\/v1",
+      "compat" : {
+        "maxTokensField" : "max_tokens",
+        "supportsLongCacheRetention" : false,
+        "supportsReasoningEffort" : false,
+        "supportsStore" : false,
+        "supportsStrictMode" : false,
+        "thinkingFormat" : "together"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.1,
+        "cacheWrite" : 0,
+        "input" : 1,
+        "output" : 2.7
+      },
+      "id" : "stepfun-ai\/Step-5",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 65536,
+      "name" : "Step 5",
+      "provider" : "together",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "low" : null,
+        "medium" : null,
+        "minimal" : null
+      }
+    },
     "tencent\/Hy4" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/api.together.ai\/v1",
@@ -53106,7 +53149,7 @@
         "cacheRead" : 0.0030000000000000001,
         "cacheWrite" : 0.074999999999999997,
         "input" : 0.059999999999999998,
-        "output" : 0.48
+        "output" : 0.36
       },
       "id" : "alibaba\/qwen4-35b-a3b",
       "input" : [
