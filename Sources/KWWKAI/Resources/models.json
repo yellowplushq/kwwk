@@ -30677,7 +30677,10 @@
       "maxTokens" : 262144,
       "name" : "MiniMax M4",
       "provider" : "opencode-go",
-      "reasoning" : true
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "off" : null
+      }
     },
     "muse-spark-1.2-contributor" : {
       "api" : "openai-responses",
@@ -31209,7 +31212,7 @@
       "cost" : {
         "cacheRead" : 0.29,
         "cacheWrite" : 0,
-        "input" : 0.2941,
+        "input" : 0.294,
         "output" : 4.4
       },
       "id" : "~deepseek\/deepseek-pro-latest",
@@ -34427,7 +34430,7 @@
       "cost" : {
         "cacheRead" : 0.29,
         "cacheWrite" : 0,
-        "input" : 0.2941,
+        "input" : 0.294,
         "output" : 4.4
       },
       "id" : "deepseek\/deepseek-v4-pro-0813",
@@ -44001,10 +44004,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.076499999999999999,
+        "cacheRead" : 0.074999999999999997,
         "cacheWrite" : 0,
-        "input" : 0.085000000000000006,
-        "output" : 0.125
+        "input" : 0.083000000000000004,
+        "output" : 0.122
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -53092,6 +53095,39 @@
       "provider" : "vercel-ai-gateway",
       "reasoning" : true
     },
+    "alibaba\/qwen4-35b-a3b" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
+      "compat" : {
+        "allowEmptySignature" : true
+      },
+      "contextWindow" : 1000000,
+      "cost" : {
+        "cacheRead" : 0.0030000000000000001,
+        "cacheWrite" : 0.074999999999999997,
+        "input" : 0.059999999999999998,
+        "output" : 0.48
+      },
+      "id" : "alibaba\/qwen4-35b-a3b",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 262144,
+      "name" : "Qwen 4 35B A3B",
+      "provider" : "vercel-ai-gateway",
+      "reasoning" : true
+    },
     "alibaba\/qwen4-max" : {
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
@@ -56757,7 +56793,10 @@
       "maxTokens" : 262144,
       "name" : "MiniMax M4",
       "provider" : "vercel-ai-gateway",
-      "reasoning" : true
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "off" : null
+      }
     },
     "mistral\/codestral" : {
       "api" : "anthropic-messages",

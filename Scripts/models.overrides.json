@@ -658,5 +658,23 @@
         "supportsThinkingDisplayUpdates": true
       }
     }
+  },
+  "opencode-go": {
+    "$note": "MiniMax-M4 always thinks: thinking.type disabled (and effort none) is refused with 400 error 2013 on every host, per can1357/oh-my-pi ee70636 (2026-12-03, thinking-requires-effort moved to the class-level m4 rule). pi gives MiniMax's own rows and OpenRouter's an off: null map but none to these two Anthropic-wire gateways, so kwwk would send thinking disabled at off. off: null makes it leave thinking out instead; the other levels stay as pi has them.",
+    "minimax-m4": {
+      "thinkingLevelMap": {
+        "$replace": true,
+        "off": null
+      }
+    }
+  },
+  "vercel-ai-gateway": {
+    "$note": "Same as opencode-go's MiniMax-M4 (omp ee70636).",
+    "minimax/minimax-m4": {
+      "thinkingLevelMap": {
+        "$replace": true,
+        "off": null
+      }
+    }
   }
 }
