@@ -259,7 +259,7 @@ struct AutoCompactionBreakerTests {
             compaction: AgentCompactionOptions(
                 threshold: 0.5,
                 opportunisticThreshold: .ratio(0.01),
-                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3_600)),
+                idle: .afterIdle(3_600),
                 config: AgentContextCompactionConfig(
                     minMessages: 1,
                     summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),
@@ -745,7 +745,7 @@ struct AutoCompactionBreakerTests {
             compaction: AgentCompactionOptions(
                 threshold: 0.5,
                 opportunisticThreshold: .ratio(0.01),
-                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(0.01)),
+                idle: .afterIdle(0.01),
                 config: AgentContextCompactionConfig(
                     minMessages: 1,
                     summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),

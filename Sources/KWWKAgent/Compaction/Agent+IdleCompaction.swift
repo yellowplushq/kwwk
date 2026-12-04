@@ -17,25 +17,22 @@ extension Agent {
     /// use is not compacted under the user. Cheap enough to call per
     /// keystroke. No-op while neither `postRun` nor `idle` triggers are active.
     public func noteIdleActivity() {
-        // O(1) fast path: when background triggers are off, or the agent is
-        // busy / retired / holding queued work, do not snapshot or scan tokens.
+        // O(1) fast path when background triggers are off, the agent is busy /
+        // retired / holding queued work, or this revision was already attempted.
         guard isAvailableForBackgroundCompaction,
               !hasQueuedMessages(),
               let options = compaction,
               options.postRun != nil || options.idle != nil else { return }
 
-        let currentRevision = state.contextRevision
-        if backgroundCompaction.lastAttemptedRevision == currentRevision {
+        guard idleCompactionTimer.lastAttemptedRevision != state.contextRevision else {
             return
         }
 
         // Fast path for pure `.afterIdle(delay)` with no `postRun`: avoid
         // scanning transcript tokens per keystroke; threshold is checked when
         // the deadline fires.
-        if options.postRun == nil,
-           case .afterIdle(let delay)? = options.idle?.schedule {
+        if options.postRun == nil, case .afterIdle(let delay)? = options.idle {
             guard delay.isFinite else { return }
-            if backgroundCompaction.hasInFlight(for: currentRevision) { return }
             idleCompactionTimer.arm(after: max(0, delay)) { [weak self] in
                 await self?.runScheduledBackgroundCompaction(trigger: .idleAfterDelay)
             }
@@ -43,18 +40,9 @@ extension Agent {
         }
 
         let snapshot = state.snapshotModelContext()
-        backgroundCompaction.pruneIfStale(
-            currentRevision: snapshot.revision,
-            modelRevision: snapshot.modelRevision,
-            thinkingRevision: snapshot.thinkingRevision
-        )
-        if backgroundCompaction.hasInFlight(for: snapshot.revision) {
+        guard idleCompactionTimer.lastAttemptedRevision != snapshot.revision else {
             return
         }
-        guard backgroundCompaction.lastAttemptedRevision != snapshot.revision else {
-            return
-        }
-
         guard let scheduled = nextBackgroundSchedule(options: options, snapshot: snapshot) else {
             return
         }
@@ -74,16 +62,7 @@ extension Agent {
         await performBackgroundCompaction(trigger: .explicitIdle)
     }
 
-    // MARK: - Internal Background Compaction Helpers
-
-    func cancelBackgroundCompaction(reason: String, clearLastAttempted: Bool = false) {
-        idleCompactionTimer.cancel()
-        backgroundCompaction.cancelInFlight(reason: reason, clearLastAttempted: clearLastAttempted)
-    }
-
-    var hasInFlightBackgroundCompaction: Bool {
-        backgroundCompaction.hasInFlightAny
-    }
+    // MARK: - Cache Warmth & Native Policy Helpers
 
     static func lastAssistantDate(in messages: [Message]) -> Date? {
         guard case .assistant(let last)? = messages.last(where: {
@@ -164,8 +143,7 @@ extension Agent {
         )
 
         // Priority 1: post-run compaction when the transcript already crossed
-        // the hard threshold (so the next turn would be forced to compact
-        // regardless of prompt-cache warmth).
+        // the hard threshold (so the next turn would be forced to compact anyway).
         if let postRun = options.postRun,
            postRun.debounce.isFinite,
            options.isHardThresholdReached(by: usage) {
@@ -181,7 +159,7 @@ extension Agent {
             return nil
         }
 
-        switch idle.schedule {
+        switch idle {
         case .afterIdle(let delay):
             guard delay.isFinite else { return nil }
             return ScheduledBackgroundWork(
@@ -195,11 +173,7 @@ extension Agent {
                 let cacheExpiresAt = lastAssistantAt.addingTimeInterval(ttl)
                 let coldAt = cacheExpiresAt.addingTimeInterval(max(0, options.promptCache.expiryMargin))
                 if now >= coldAt {
-                    // Cache is already cold (e.g. session resumed after long absence).
-                    return ScheduledBackgroundWork(
-                        trigger: .idleColdCache,
-                        delay: 0
-                    )
+                    return ScheduledBackgroundWork(trigger: .idleColdCache, delay: 0)
                 }
                 let safeLead = leadTime.isFinite ? max(0, leadTime) : 0
                 let targetComputeAt = cacheExpiresAt.addingTimeInterval(-safeLead)
@@ -210,24 +184,17 @@ extension Agent {
                 } else {
                     delay = untilPreExpiry
                 }
-                return ScheduledBackgroundWork(
-                    trigger: .idlePreExpiry,
-                    delay: delay
-                )
+                return ScheduledBackgroundWork(trigger: .idlePreExpiry, delay: delay)
             }
             if let maxDelay, maxDelay.isFinite {
-                return ScheduledBackgroundWork(
-                    trigger: .idleAfterDelay,
-                    delay: max(0, maxDelay)
-                )
+                return ScheduledBackgroundWork(trigger: .idleAfterDelay, delay: max(0, maxDelay))
             }
             return nil
         }
     }
 
     private func runScheduledBackgroundCompaction(trigger: BackgroundCompactionTrigger) async {
-        let revision = state.snapshotModelContext().revision
-        guard backgroundCompaction.lastAttemptedRevision != revision else { return }
+        guard idleCompactionTimer.lastAttemptedRevision != state.contextRevision else { return }
         _ = await performBackgroundCompaction(trigger: trigger)
     }
 
@@ -235,73 +202,53 @@ extension Agent {
     private func performBackgroundCompaction(
         trigger: BackgroundCompactionTrigger
     ) async -> AgentContextCompactionOutcome? {
+        let isPostRun = (trigger == .postRun)
         guard isAvailableForBackgroundCompaction,
               !hasQueuedMessages(),
-              let options = compaction else { return nil }
-
-        let isPostRun = (trigger == .postRun)
-        if isPostRun {
-            guard options.postRun != nil else { return nil }
-        } else {
-            guard options.idle != nil else { return nil }
+              let options = compaction,
+              (isPostRun ? options.postRun != nil : options.idle != nil) else {
+            return nil
         }
 
         let preSnapshot = state.snapshotModelContext()
-        let minMessages = max(1, options.config.minMessages)
-        guard preSnapshot.context.messages.count >= minMessages else { return nil }
+        guard meetsBackgroundThreshold(options: options, isPostRun: isPostRun, snapshot: preSnapshot) else {
+            return nil
+        }
 
-        let preUsage = AgentContextCompactor.currentUsage(
-            context: preSnapshot.context,
-            model: preSnapshot.model
-        )
-        let thresholdReached: Bool = isPostRun
-            ? options.isHardThresholdReached(by: preUsage)
-            : options.isOpportunisticThresholdReached(by: preUsage)
-        guard thresholdReached else { return nil }
-
-        let cacheIsWarm = isPromptCacheWarm(
+        // Evaluate the shared breaker BEFORE awaiting background tasks, veto
+        // hooks, or acquiring `withMaintenance`. Entering `withMaintenance`
+        // calls `noteIdleActivity()` on exit, which would otherwise loop while
+        // the breaker is tripped.
+        let preCacheIsWarm = isPromptCacheWarm(
             in: preSnapshot.context,
             model: preSnapshot.model,
             policy: options.promptCache
         )
-        let effectiveConfig = resolvedCompactionConfig(
+        let preConfig = resolvedCompactionConfig(
             options.config,
             nativePolicy: options.nativePolicy,
-            cacheIsWarm: cacheIsWarm
+            cacheIsWarm: preCacheIsWarm
         )
-        let summaryModel = options.summaryModel ?? preSnapshot.model
-        let summaryModelKey = Self.summaryModelKey(for: summaryModel)
-        let targetTokens = sharedBreakerTargetTokens(
-            model: preSnapshot.model,
-            compaction: options
-        )
-
-        var cachedPrefixSignature: String??
-        let computePrefixSignature: () -> String? = {
-            if let cached = cachedPrefixSignature { return cached }
-            let computed = Self.compactedPrefixSignature(
-                context: preSnapshot.context,
-                reservedMessages: [],
-                model: preSnapshot.model,
-                config: effectiveConfig,
-                targetTokens: targetTokens
-            )
-            cachedPrefixSignature = computed
-            return computed
-        }
-
-        // Evaluate the shared breaker BEFORE awaiting background tasks, veto
-        // hooks, or starting any network work.
-        let evaluation = evaluateAutoCompactionBreaker(
-            summaryModelKey: summaryModelKey,
+        let preSummaryModel = options.summaryModel ?? preSnapshot.model
+        let preTargetTokens = sharedBreakerTargetTokens(model: preSnapshot.model, compaction: options)
+        let preEvaluation = evaluateAutoCompactionBreaker(
+            summaryModelKey: Self.summaryModelKey(for: preSummaryModel),
             modelRevision: preSnapshot.modelRevision,
             thinkingRevision: preSnapshot.thinkingRevision,
-            prefixSignature: computePrefixSignature,
+            prefixSignature: {
+                Self.compactedPrefixSignature(
+                    context: preSnapshot.context,
+                    reservedMessages: [],
+                    model: preSnapshot.model,
+                    config: preConfig,
+                    targetTokens: preTargetTokens
+                )
+            },
             isBlockingPreflight: false,
             forced: false,
             clearOnPrefixMismatch: false
         )
-        switch evaluation.decision {
+        switch preEvaluation.decision {
         case .allow:
             break
         case .skip, .failPreflight:
@@ -321,390 +268,149 @@ extension Agent {
             return nil
         }
 
-        // Re-check every invariant after the awaits above: a run, maintenance
-        // window, retirement, thinking/model switch, or config change may have
-        // happened while awaiting `activeTaskIds` / `canCompact`.
-        guard isAvailableForBackgroundCompaction,
-              !hasQueuedMessages(),
-              let liveOptions = compaction,
-              (isPostRun ? liveOptions.postRun != nil : liveOptions.idle != nil) else {
-            return nil
-        }
-        let postAwaitSnapshot = state.snapshotModelContext()
-        guard postAwaitSnapshot.revision == preSnapshot.revision,
-              postAwaitSnapshot.modelRevision == preSnapshot.modelRevision,
-              postAwaitSnapshot.thinkingRevision == preSnapshot.thinkingRevision else {
+        // Re-check availability after the awaits above before acquiring maintenance.
+        guard isAvailableForBackgroundCompaction, !hasQueuedMessages() else {
             return nil
         }
 
-        let cancellation = CancellationHandle()
-        guard let job = backgroundCompaction.startInFlight(
-            trigger: trigger,
-            expectedRevision: preSnapshot.revision,
-            sourceMessages: preSnapshot.context.messages,
-            sourceSystemPrompt: preSnapshot.context.systemPrompt,
-            sourceTools: preSnapshot.context.tools,
-            modelRevision: preSnapshot.modelRevision,
-            thinkingRevision: preSnapshot.thinkingRevision,
-            summaryModelKey: summaryModelKey,
-            breakerGeneration: evaluation.generation,
-            usage: preUsage,
-            messagesCount: preSnapshot.context.messages.count,
-            cancellation: cancellation,
-            canStart: { self.isAvailableForBackgroundCompaction && !self.hasQueuedMessages() },
-            work: { [self] in
-                await AgentContextCompactor.prepareAgentContextCompaction(
-                    agent: self,
-                    context: preSnapshot.context,
-                    model: preSnapshot.model,
-                    summaryModel: summaryModel,
-                    expectedContextRevision: preSnapshot.revision,
-                    backgroundManager: liveOptions.backgroundManager,
-                    sessionId: sessionId,
-                    config: effectiveConfig,
-                    targetTokens: targetTokens,
-                    respectMinimumMessages: true,
-                    cancellation: cancellation
-                )
-            }
-        ) else {
-            return nil
-        }
-
-        // Compute runs OFF-LOCK (no `withMaintenance`), so an arriving prompt
-        // can either preempt immediately (warm cache) or single-flight join it
-        // (cold cache / hard threshold).
-        let attempt = await job.task.value
-
-        let disposition = backgroundCompaction.releaseInFlight(
-            id: job.id,
-            keepForActiveForegroundRun: {
-                // If a foreground run started via `acquireRun()` while we were
-                // computing and produced a valid prepared replacement, leave
-                // the completed job in the slot so `performAutomaticCompaction`
-                // adopts it in 0ms (or discards it if warm cache).
-                if case .prepared = attempt, self.hasActiveForegroundRun, !self.isRetired {
-                    return true
-                }
-                return false
-            }
-        )
-        switch disposition {
-        case .alreadyClaimed, .deferredToForeground:
-            return nil
-        case .ownedByBackground:
-            break
-        }
-
-        if isRetired
-            || cancellation.isCancelled
-            || Task.isCancelled
-            || !state.hasContextRevision(preSnapshot.revision) {
-            return nil
-        }
-
-        switch attempt {
-        case .prepared(let ready):
-            return await commitPreparedUnderMaintenance(
-                ready,
-                usage: preUsage,
-                messagesCount: preSnapshot.context.messages.count
-            )
-
-        case .failed(let failAttempt):
-            let outcome = failAttempt.outcome
-            if case .failed(let reason) = outcome,
-               !cancellation.isCancelled,
-               !Task.isCancelled,
-               reason != AgentContextCompactionError.cancelled.localizedDescription,
-               reason != AgentContextCompactionError.contextChanged.localizedDescription,
-               failAttempt.failure?.category != .cancelled {
-                recordAutoCompactionFailure(
-                    failure: failAttempt.failure,
-                    summaryModelKey: summaryModelKey,
-                    modelRevision: preSnapshot.modelRevision,
-                    thinkingRevision: preSnapshot.thinkingRevision,
-                    prefixSignature: computePrefixSignature,
-                    outcome: outcome,
-                    expectedGeneration: evaluation.generation
-                )
-            }
-            backgroundCompaction.lastAttemptedRevision = preSnapshot.revision
-
-            // Report failure through the standard compactStart/compactEnd pair
-            // under brief maintenance ownership so listeners stay consistent.
-            _ = try? await withMaintenance { [self] maintCancellation in
-                guard !hasQueuedMessages(), state.hasContextRevision(preSnapshot.revision) else {
-                    return
-                }
-                await emitIdleCompaction(.compactStart(
-                    messagesCount: preSnapshot.context.messages.count,
-                    usage: preUsage
-                ), cancellation: maintCancellation)
-                await emitIdleCompaction(.compactEnd(outcome: outcome), cancellation: maintCancellation)
-            }
-            resumeQueuedWork()
-            return outcome
-        }
-    }
-
-    private func commitPreparedUnderMaintenance(
-        _ prepared: AgentContextCompactor.PreparedAgentCompaction,
-        usage: AgentContextUsage,
-        messagesCount: Int
-    ) async -> AgentContextCompactionOutcome? {
         let outcome: AgentContextCompactionOutcome?
         do {
             outcome = try await withMaintenance { [self] cancellation -> AgentContextCompactionOutcome? in
                 guard !hasQueuedMessages(),
-                      state.hasContextRevision(prepared.expectedContextRevision) else {
+                      let liveOptions = compaction,
+                      (isPostRun ? liveOptions.postRun != nil : liveOptions.idle != nil) else {
                     return nil as AgentContextCompactionOutcome?
                 }
+
+                let snapshot = state.snapshotModelContext()
+                guard meetsBackgroundThreshold(options: liveOptions, isPostRun: isPostRun, snapshot: snapshot) else {
+                    return nil as AgentContextCompactionOutcome?
+                }
+
+                let cacheIsWarm = isPromptCacheWarm(
+                    in: snapshot.context,
+                    model: snapshot.model,
+                    policy: liveOptions.promptCache
+                )
+                let effectiveConfig = resolvedCompactionConfig(
+                    liveOptions.config,
+                    nativePolicy: liveOptions.nativePolicy,
+                    cacheIsWarm: cacheIsWarm
+                )
+                let summaryModel = liveOptions.summaryModel ?? snapshot.model
+                let summaryModelKey = Self.summaryModelKey(for: summaryModel)
+                let breakerTargetTokens = sharedBreakerTargetTokens(
+                    model: snapshot.model,
+                    compaction: liveOptions
+                )
+                var cachedPrefixSignature: String??
+                let computePrefixSignature: () -> String? = {
+                    if let cached = cachedPrefixSignature { return cached }
+                    let computed = Self.compactedPrefixSignature(
+                        context: snapshot.context,
+                        reservedMessages: [],
+                        model: snapshot.model,
+                        config: effectiveConfig,
+                        targetTokens: breakerTargetTokens
+                    )
+                    cachedPrefixSignature = computed
+                    return computed
+                }
+                let evaluation = evaluateAutoCompactionBreaker(
+                    summaryModelKey: summaryModelKey,
+                    modelRevision: snapshot.modelRevision,
+                    thinkingRevision: snapshot.thinkingRevision,
+                    prefixSignature: computePrefixSignature,
+                    isBlockingPreflight: false,
+                    forced: false,
+                    clearOnPrefixMismatch: false
+                )
+                switch evaluation.decision {
+                case .allow:
+                    break
+                case .skip, .failPreflight:
+                    return nil as AgentContextCompactionOutcome?
+                }
+
+                let usage = AgentContextCompactor.currentUsage(
+                    context: snapshot.context,
+                    model: snapshot.model
+                )
                 await emitIdleCompaction(.compactStart(
-                    messagesCount: messagesCount,
+                    messagesCount: snapshot.context.messages.count,
                     usage: usage
                 ), cancellation: cancellation)
-                let applied = AgentContextCompactor.applyPreparedCompaction(
-                    prepared,
-                    to: self,
+
+                let attempt = await AgentContextCompactor.compactAgentContextDetailed(
+                    agent: self,
+                    context: snapshot.context,
+                    model: snapshot.model,
+                    summaryModel: summaryModel,
+                    expectedContextRevision: snapshot.revision,
+                    backgroundManager: liveOptions.backgroundManager,
+                    sessionId: sessionId,
+                    config: effectiveConfig,
+                    targetTokens: breakerTargetTokens,
+                    respectMinimumMessages: true,
                     cancellation: cancellation
                 )
-                // Record the resulting revision BEFORE releasing maintenance so
-                // `finishMaintenance() -> noteIdleActivity()` never re-triggers
-                // on the compacted transcript in a loop.
-                backgroundCompaction.lastAttemptedRevision = state.contextRevision
+                let outcome = attempt.outcome
+                if case .failed(let reason) = outcome,
+                   reason != AgentContextCompactionError.cancelled.localizedDescription,
+                   reason != AgentContextCompactionError.contextChanged.localizedDescription,
+                   attempt.failure?.category != .cancelled {
+                    recordAutoCompactionFailure(
+                        failure: attempt.failure,
+                        summaryModelKey: summaryModelKey,
+                        modelRevision: snapshot.modelRevision,
+                        thinkingRevision: snapshot.thinkingRevision,
+                        prefixSignature: computePrefixSignature,
+                        outcome: outcome,
+                        expectedGeneration: evaluation.generation
+                    )
+                }
+
+                // Record the resulting revision BEFORE leaving maintenance so
+                // `finishMaintenance() -> noteIdleActivity()` never loops on a
+                // compacted or failed revision.
+                if !cancellation.isCancelled {
+                    idleCompactionTimer.lastAttemptedRevision = state.contextRevision
+                }
+
                 // Listeners persist and render the replacement here, still
                 // under maintenance ownership, before any queued turn appends.
-                await emitIdleCompaction(.compactEnd(outcome: applied.outcome), cancellation: cancellation)
-                if case .compacted = applied.outcome,
+                await emitIdleCompaction(.compactEnd(outcome: outcome), cancellation: cancellation)
+                if case .compacted = outcome,
                    let coordinator = routeCoordinator,
                    let sid = sessionId, !sid.isEmpty {
                     await coordinator.notifyCompaction(sessionId: sid)
                 }
-                return applied.outcome
+                return outcome
             }
         } catch {
-            // A run or another maintenance owner won the race; not idle.
+            // A run, retirement, or another maintenance owner won the race.
             return nil
         }
+
         // Prompts steered in while maintenance was held have no idle waiter.
         resumeQueuedWork()
         return outcome
     }
-}
 
-/// Tracks at most one in-flight background compaction job. Lock-protected for
-/// synchronous inspection from `acquireRun`, `preflight`, `retire`, and
-/// `noteIdleActivity`.
-final class BackgroundCompactionCoordinator: Sendable {
-    struct InFlightJob: Sendable {
-        let id: UInt64
-        let trigger: BackgroundCompactionTrigger
-        let expectedRevision: UInt64
-        let sourceMessages: [Message]
-        let sourceSystemPrompt: String
-        let sourceTools: [AgentTool]
-        let modelRevision: UInt64
-        let thinkingRevision: UInt64
-        let summaryModelKey: String
-        let breakerGeneration: UInt64
-        let usage: AgentContextUsage
-        let messagesCount: Int
-        let cancellation: CancellationHandle
-        let task: Task<AgentContextCompactor.PreparedAgentCompactionAttempt, Never>
-    }
-
-    enum ReleaseDisposition {
-        case ownedByBackground
-        case deferredToForeground
-        case alreadyClaimed
-    }
-
-    private struct State {
-        var nextId: UInt64 = 0
-        var inFlight: InFlightJob?
-        var activeTasks: [UInt64: Task<AgentContextCompactor.PreparedAgentCompactionAttempt, Never>] = [:]
-        var lastAttemptedRevision: UInt64?
-    }
-
-    private let state = NIOLockedValueBox(State())
-
-    private func finishTask(id: UInt64) {
-        state.withLockedValue { state in
-            _ = state.activeTasks.removeValue(forKey: id)
-        }
-    }
-
-    var lastAttemptedRevision: UInt64? {
-        get { state.withLockedValue { $0.lastAttemptedRevision } }
-        set { state.withLockedValue { $0.lastAttemptedRevision = newValue } }
-    }
-
-    var hasInFlightAny: Bool {
-        state.withLockedValue { $0.inFlight != nil }
-    }
-
-    func hasInFlight(for revision: UInt64) -> Bool {
-        state.withLockedValue { $0.inFlight?.expectedRevision == revision }
-    }
-
-    /// Atomically checks `canStart` + single-slot availability, spawns `work`,
-    /// and registers the task in both `activeTasks` and `inFlight` before the
-    /// lock releases — eliminating any window where `retire()` or
-    /// `waitForIdle()` could miss an already-running background task.
-    func startInFlight(
-        trigger: BackgroundCompactionTrigger,
-        expectedRevision: UInt64,
-        sourceMessages: [Message],
-        sourceSystemPrompt: String,
-        sourceTools: [AgentTool],
-        modelRevision: UInt64,
-        thinkingRevision: UInt64,
-        summaryModelKey: String,
-        breakerGeneration: UInt64,
-        usage: AgentContextUsage,
-        messagesCount: Int,
-        cancellation: CancellationHandle,
-        canStart: () -> Bool,
-        work: @escaping @Sendable () async -> AgentContextCompactor.PreparedAgentCompactionAttempt
-    ) -> InFlightJob? {
-        state.withLockedValue { state in
-            guard state.inFlight == nil, canStart() else { return nil }
-            state.nextId &+= 1
-            let id = state.nextId
-            let task = Task<AgentContextCompactor.PreparedAgentCompactionAttempt, Never> { [self] in
-                defer { self.finishTask(id: id) }
-                return await work()
-            }
-            let job = InFlightJob(
-                id: id,
-                trigger: trigger,
-                expectedRevision: expectedRevision,
-                sourceMessages: sourceMessages,
-                sourceSystemPrompt: sourceSystemPrompt,
-                sourceTools: sourceTools,
-                modelRevision: modelRevision,
-                thinkingRevision: thinkingRevision,
-                summaryModelKey: summaryModelKey,
-                breakerGeneration: breakerGeneration,
-                usage: usage,
-                messagesCount: messagesCount,
-                cancellation: cancellation,
-                task: task
-            )
-            state.activeTasks[id] = task
-            state.inFlight = job
-            return job
-        }
-    }
-
-    func releaseInFlight(
-        id: UInt64,
-        keepForActiveForegroundRun: () -> Bool
-    ) -> ReleaseDisposition {
-        state.withLockedValue { state in
-            guard state.inFlight?.id == id else { return .alreadyClaimed }
-            if keepForActiveForegroundRun() {
-                return .deferredToForeground
-            }
-            state.inFlight = nil
-            return .ownedByBackground
-        }
-    }
-
-    func pruneIfStale(currentRevision: UInt64, modelRevision: UInt64, thinkingRevision: UInt64) {
-        let staleJob: InFlightJob? = state.withLockedValue { state in
-            guard let job = state.inFlight else { return nil }
-            if job.expectedRevision != currentRevision
-                || job.modelRevision != modelRevision
-                || job.thinkingRevision != thinkingRevision {
-                state.inFlight = nil
-                return job
-            }
-            return nil
-        }
-        if let staleJob {
-            staleJob.cancellation.cancel(reason: "transcript or model changed")
-            staleJob.task.cancel()
-        }
-    }
-
-    func cancelInFlight(reason: String, clearLastAttempted: Bool = false) {
-        let cancelledJob: InFlightJob? = state.withLockedValue { state in
-            if clearLastAttempted {
-                state.lastAttemptedRevision = nil
-            }
-            guard let job = state.inFlight else { return nil }
-            state.inFlight = nil
-            return job
-        }
-        if let cancelledJob {
-            cancelledJob.cancellation.cancel(reason: reason)
-            cancelledJob.task.cancel()
-        }
-    }
-
-    /// Wait for any in-flight or recently cancelled background compaction tasks
-    /// to finish unwinding (used by `Agent.waitForIdle()` after `retire()` so
-    /// callers can safely close provider resources).
-    func drainActiveTasks() async {
-        while true {
-            let tasks = state.withLockedValue { Array($0.activeTasks.values) }
-            guard !tasks.isEmpty else { return }
-            for task in tasks {
-                _ = await task.value
-            }
-        }
-    }
-
-    /// Atomically claim a matching in-flight (or freshly completed) background
-    /// compaction for a foreground preflight. Matches only when the live
-    /// context has the exact same model, thinking level, summary model, system
-    /// prompt, tool schemas, and `baseMessages` followed only by zero or more
-    /// newly appended `.user` prompt messages. Any non-matching stale job is
-    /// cancelled and discarded.
-    func claimForPreflight(
-        context: AgentContext,
-        modelRevision: UInt64,
-        thinkingRevision: UInt64,
-        summaryModelKey: String
-    ) -> (job: InFlightJob, appendingSuffix: [Message])? {
-        var staleJobToCancel: InFlightJob?
-        let claimed: (InFlightJob, [Message])? = state.withLockedValue { state in
-            guard let job = state.inFlight else { return nil }
-            state.inFlight = nil
-            if job.modelRevision == modelRevision,
-               job.thinkingRevision == thinkingRevision,
-               job.summaryModelKey == summaryModelKey,
-               job.sourceSystemPrompt == context.systemPrompt,
-               AgentContextCompactor.toolSchemasMatch(job.sourceTools, context.tools),
-               let suffix = Self.trailingUserSuffix(in: context.messages, after: job.sourceMessages) {
-                return (job, suffix)
-            }
-            staleJobToCancel = job
-            return nil
-        }
-        if let staleJobToCancel {
-            staleJobToCancel.cancellation.cancel(reason: "preflight context diverged")
-            staleJobToCancel.task.cancel()
-        }
-        return claimed
-    }
-
-    private static func trailingUserSuffix(
-        in liveMessages: [Message],
-        after baseMessages: [Message]
-    ) -> [Message]? {
-        guard liveMessages.count >= baseMessages.count else { return nil }
-        guard Array(liveMessages.prefix(baseMessages.count)) == baseMessages else { return nil }
-        let suffix = Array(liveMessages.dropFirst(baseMessages.count))
-        guard suffix.allSatisfy({
-            if case .user = $0 { return true }
-            return false
-        }) else {
-            return nil
-        }
-        return suffix
+    private func meetsBackgroundThreshold(
+        options: AgentCompactionOptions,
+        isPostRun: Bool,
+        snapshot: (revision: UInt64, modelRevision: UInt64, thinkingRevision: UInt64, context: AgentContext, model: Model)
+    ) -> Bool {
+        let minMessages = max(1, options.config.minMessages)
+        guard snapshot.context.messages.count >= minMessages else { return false }
+        let usage = AgentContextCompactor.currentUsage(
+            context: snapshot.context,
+            model: snapshot.model
+        )
+        return isPostRun
+            ? options.isHardThresholdReached(by: usage)
+            : options.isOpportunisticThresholdReached(by: usage)
     }
 }
 
@@ -724,6 +430,7 @@ final class IdleCompactionTimer: Sendable {
         var action: (@Sendable () async -> Void)?
         var task: Task<Void, Never>?
         var generation: UInt64 = 0
+        var lastAttemptedRevision: UInt64?
     }
 
     private let state = NIOLockedValueBox(State())
@@ -731,6 +438,12 @@ final class IdleCompactionTimer: Sendable {
 
     init(clock: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.clock = clock
+    }
+
+    /// Transcript revision left behind by the last background compaction attempt.
+    var lastAttemptedRevision: UInt64? {
+        get { state.withLockedValue { $0.lastAttemptedRevision } }
+        set { state.withLockedValue { $0.lastAttemptedRevision = newValue } }
     }
 
     func arm(after delay: TimeInterval, action: @escaping @Sendable () async -> Void) {

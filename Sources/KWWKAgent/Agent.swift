@@ -81,7 +81,6 @@ public final class Agent: Sendable {
     private let terminalToolName: String?
     private let terminalToolReminderLimit: Int
     let idleCompactionTimer = IdleCompactionTimer()
-    let backgroundCompaction = BackgroundCompactionCoordinator()
     /// Summary-request usage of compactions run since the last
     /// `takeCompactionUsage()`; see `CompactionUsageCollector`.
     private let compactionUsage = NIOLockedValueBox<Usage?>(nil)
@@ -139,8 +138,8 @@ public final class Agent: Sendable {
         set { lockedState.withLockedValue { $0.beforeRunEnd = newValue } }
     }
     /// Unified compaction configuration (preflight, cold-cache, post-run, and
-    /// idle compaction). Assigning resets the circuit breaker, cancels any
-    /// obsolete background compaction, and reschedules idle/post-run timers.
+    /// idle compaction). Assigning resets the circuit breaker and reschedules
+    /// idle/post-run timers.
     public var compaction: AgentCompactionOptions? {
         get { lockedState.withLockedValue { $0.compaction } }
         set {
@@ -149,10 +148,8 @@ public final class Agent: Sendable {
                 $0.autoCompactionBreaker = nil
                 $0.breakerGeneration &+= 1
             }
-            cancelBackgroundCompaction(
-                reason: "compaction configuration updated",
-                clearLastAttempted: true
-            )
+            idleCompactionTimer.cancel()
+            idleCompactionTimer.lastAttemptedRevision = nil
             noteIdleActivity()
         }
     }
@@ -163,15 +160,7 @@ public final class Agent: Sendable {
             $0.autoCompactionBreaker = nil
             $0.breakerGeneration &+= 1
         }
-        backgroundCompaction.lastAttemptedRevision = nil
-    }
-
-    var isRetired: Bool {
-        lockedState.withLockedValue { $0.retired }
-    }
-
-    var hasActiveForegroundRun: Bool {
-        lockedState.withLockedValue { $0.activeCancellation != nil }
+        idleCompactionTimer.lastAttemptedRevision = nil
     }
 
     var isAvailableForBackgroundCompaction: Bool {
@@ -205,7 +194,7 @@ public final class Agent: Sendable {
                 $0.autoCompactionBreaker = nil
                 $0.breakerGeneration &+= 1
             }
-            backgroundCompaction.lastAttemptedRevision = nil
+            idleCompactionTimer.lastAttemptedRevision = nil
             noteIdleActivity()
         }
     }
@@ -424,7 +413,7 @@ public final class Agent: Sendable {
 
     /// Clear transcript + runtime state + queues. Safe to call between runs.
     public func reset() {
-        cancelBackgroundCompaction(reason: "agent reset", clearLastAttempted: true)
+        idleCompactionTimer.cancel()
         state.messages = []
         state.setStreaming(false)
         state.setStreamingMessage(nil)
@@ -594,7 +583,7 @@ extension Agent {
         for cancellation in cancellations {
             cancellation.cancel(reason: "aborted")
         }
-        cancelBackgroundCompaction(reason: "aborted")
+        idleCompactionTimer.cancel()
     }
 
     /// Permanently reject future prompt/continue/maintenance acquisition.
@@ -608,7 +597,7 @@ extension Agent {
         for cancellation in cancellations {
             cancellation.cancel(reason: "session retired")
         }
-        cancelBackgroundCompaction(reason: "session retired")
+        idleCompactionTimer.cancel()
         clearAllQueues()
     }
 
@@ -620,9 +609,6 @@ extension Agent {
                 return false
             }
             if shouldResume { cont.resume() }
-        }
-        if isRetired {
-            await backgroundCompaction.drainActiveTasks()
         }
     }
 
@@ -792,12 +778,6 @@ extension Agent {
 
         let cancellation = lockedState.withLockedValue { $0.activeCancellation! }
         idleCompactionTimer.cancel()
-        // If no preflight hook will inspect pending background work, cancel it
-        // immediately; otherwise let preflight decide whether to adopt it
-        // (cold cache / hard threshold) or discard it (warm cache fast path).
-        if builtInContextCompactionHook() == nil {
-            backgroundCompaction.cancelInFlight(reason: "foreground run started")
-        }
         state.setStreaming(true)
         state.setStreamingMessage(nil)
         state.setErrorMessage(nil)
@@ -882,7 +862,6 @@ extension Agent {
             // swapping `compaction.summaryModel`) take effect on the next turn.
             guard let liveCompaction = self.compaction,
                   liveCompaction.preflight || liveCompaction.coldCacheOnWake else {
-                self.backgroundCompaction.cancelInFlight(reason: "compaction disabled mid-run")
                 return nil
             }
             return try await self.performAutomaticCompaction(
@@ -901,7 +880,6 @@ extension Agent {
         cancellation: CancellationHandle?
     ) async throws -> AgentContext? {
         guard compaction.preflight || compaction.coldCacheOnWake else {
-            backgroundCompaction.cancelInFlight(reason: "preflight compaction disabled")
             return nil
         }
 
@@ -954,13 +932,11 @@ extension Agent {
                 model: model
             )
             if irreducibleUsage.tokens >= inputBudget {
-                backgroundCompaction.cancelInFlight(reason: "irreducible pending prompt")
                 return nil
             }
         }
 
         guard !context.messages.isEmpty else {
-            backgroundCompaction.cancelInFlight(reason: "empty context")
             if isBlockingPreflight {
                 throw AgentContextPreflightError.irreducible(
                     tokens: usage.tokens,
@@ -990,11 +966,6 @@ extension Agent {
             && compaction.isHardThresholdReached(by: usage)
 
         guard forced || isBlockingPreflight || coldCacheTriggered || hardThresholdReached else {
-            // Foreground turn does not need compaction (e.g. prompt cache is
-            // still warm and context is below the hard threshold). Cancel any
-            // in-flight background compaction immediately so it never wastes
-            // work or races the active run.
-            backgroundCompaction.cancelInFlight(reason: "foreground run continuing on warm cache")
             return nil
         }
 
@@ -1002,7 +973,6 @@ extension Agent {
             stateSnapshot.context,
             context
         ) else {
-            backgroundCompaction.cancelInFlight(reason: "context snapshot diverged")
             if isBlockingPreflight || forced {
                 throw AgentContextCompactionError.contextChanged
             }
@@ -1045,27 +1015,9 @@ extension Agent {
         case .allow:
             break
         case .skip:
-            backgroundCompaction.cancelInFlight(reason: "auto-compaction breaker open")
             return nil
         case .failPreflight(let outcome):
-            backgroundCompaction.cancelInFlight(reason: "auto-compaction breaker open")
             throw AgentContextPreflightError.compactionFailed(outcome)
-        }
-
-        // Claim any matching in-flight (or freshly finished) background
-        // compaction before emitting compactStart so preflight can single-flight
-        // join it without starting a duplicate LLM summary.
-        let backgroundClaim: (job: BackgroundCompactionCoordinator.InFlightJob, appendingSuffix: [Message])?
-        if case .preflight = trigger, !forced, pendingMessages.isEmpty {
-            backgroundClaim = backgroundCompaction.claimForPreflight(
-                context: context,
-                modelRevision: stateSnapshot.modelRevision,
-                thinkingRevision: stateSnapshot.thinkingRevision,
-                summaryModelKey: summaryModelKey
-            )
-        } else {
-            backgroundCompaction.cancelInFlight(reason: "forced or non-preflight compaction")
-            backgroundClaim = nil
         }
 
         await emitSynthetic(
@@ -1077,10 +1029,6 @@ extension Agent {
         // mutate the transcript being summarized. Detect that before the LLM
         // round trip; the final compare-and-swap still protects the commit.
         guard state.hasContextRevision(stateSnapshot.revision) else {
-            if let claimed = backgroundClaim {
-                claimed.job.cancellation.cancel(reason: "context changed before preflight join")
-                claimed.job.task.cancel()
-            }
             let outcome = AgentContextCompactionOutcome.failed(
                 AgentContextCompactionError.contextChanged.localizedDescription
             )
@@ -1091,86 +1039,21 @@ extension Agent {
             return nil
         }
 
-        func preparedFits(
-            _ prepared: AgentContextCompactor.PreparedAgentCompaction,
-            suffix: [Message]
-        ) -> Bool {
-            var candidate = context
-            candidate.messages = prepared.replacement.messages + suffix
-            candidate.tools = candidate.tools.filter { !prepared.toolsToUnload.contains($0.name) }
-            let candidateUsage = AgentContextCompactor.currentUsage(context: candidate, model: model)
-            if isBlockingPreflight && candidateUsage.tokens >= inputBudget {
-                return false
-            }
-            // When a large newly-appended user prompt pushed us over the hard
-            // threshold, make sure the joined background compaction (which did
-            // not see that suffix) actually brought the combined prompt back
-            // below the hard threshold.
-            if !suffix.isEmpty, hardThresholdReached, compaction.isHardThresholdReached(by: candidateUsage) {
-                return false
-            }
-            return true
-        }
-
-        var attempt: AgentContextCompactionAttempt?
-        if let claimed = backgroundClaim {
-            let job = claimed.job
-            let suffix = claimed.appendingSuffix
-            let bridge = cancellation?.onCancel { reason in
-                job.cancellation.cancel(reason: reason)
-                job.task.cancel()
-            }
-            let joined = await withTaskCancellationHandler {
-                await job.task.value
-            } onCancel: {
-                job.cancellation.cancel(reason: "foreground task cancelled")
-                job.task.cancel()
-            }
-            bridge?.cancel()
-            switch joined {
-            case .prepared(let ready):
-                if preparedFits(ready, suffix: suffix) {
-                    attempt = AgentContextCompactor.applyPreparedCompaction(
-                        ready,
-                        to: self,
-                        expectedRevision: stateSnapshot.revision,
-                        appendingSuffix: suffix,
-                        cancellation: cancellation
-                    )
-                }
-            case .failed(let failAttempt):
-                // If the background job was cancelled externally while this
-                // foreground run is still live, fall through to a fresh attempt.
-                let foregroundCancelled = cancellation?.isCancelled == true || Task.isCancelled
-                let jobWasCancelled = job.cancellation.isCancelled
-                    || failAttempt.failure?.category == .cancelled
-                if foregroundCancelled || !jobWasCancelled {
-                    attempt = failAttempt
-                }
-            }
-        }
-
-        let finalAttempt: AgentContextCompactionAttempt
-        if let adopted = attempt {
-            finalAttempt = adopted
-        } else {
-            finalAttempt = await AgentContextCompactor.compactAgentContextDetailed(
-                agent: self,
-                context: context,
-                model: model,
-                summaryModel: summaryModel,
-                expectedContextRevision: stateSnapshot.revision,
-                backgroundManager: compaction.backgroundManager,
-                sessionId: sessionId,
-                config: compactionConfig,
-                targetTokens: recoveryTarget,
-                additionalMessages: pendingMessages,
-                respectMinimumMessages: false,
-                cancellation: cancellation
-            )
-        }
-
-        let outcome = finalAttempt.outcome
+        let attempt = await AgentContextCompactor.compactAgentContextDetailed(
+            agent: self,
+            context: context,
+            model: model,
+            summaryModel: summaryModel,
+            expectedContextRevision: stateSnapshot.revision,
+            backgroundManager: compaction.backgroundManager,
+            sessionId: sessionId,
+            config: compactionConfig,
+            targetTokens: recoveryTarget,
+            additionalMessages: pendingMessages,
+            respectMinimumMessages: false,
+            cancellation: cancellation
+        )
+        let outcome = attempt.outcome
         await emitSynthetic(.compactEnd(outcome: outcome), cancellation: cancellation)
 
         guard case .compacted = outcome else {
@@ -1183,9 +1066,9 @@ extension Agent {
             }
             if case .failed(let reason) = outcome,
                reason != AgentContextCompactionError.contextChanged.localizedDescription,
-               finalAttempt.failure?.category != .cancelled {
+               attempt.failure?.category != .cancelled {
                 recordAutoCompactionFailure(
-                    failure: finalAttempt.failure,
+                    failure: attempt.failure,
                     summaryModelKey: summaryModelKey,
                     modelRevision: stateSnapshot.modelRevision,
                     thinkingRevision: stateSnapshot.thinkingRevision,

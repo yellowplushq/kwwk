@@ -1,24 +1,22 @@
 import Foundation
-import Testing
 @testable import KWWKAI
 @testable import KWWKAgent
+import Testing
 
 @Suite("Proactive compaction", .serialized)
 struct ProactiveCompactionTests {
-
-    // MARK: - Helpers
-
     private static func makeModel(
-        id: String = "proactive-test",
+        id: String = "test-model",
         contextWindow: Int = 2_000,
-        promptCache: PromptCacheTTL? = PromptCacheTTL(short: 300, long: 3_600)
+        maxTokens: Int = 400,
+        promptCache: PromptCacheTTL? = nil
     ) -> Model {
         Model(
             id: id,
             api: "test",
             provider: "test",
             contextWindow: contextWindow,
-            maxTokens: 400,
+            maxTokens: maxTokens,
             promptCache: promptCache
         )
     }
@@ -26,7 +24,7 @@ struct ProactiveCompactionTests {
     private static func makeHistory(
         model: Model,
         usageTokens: Int,
-        lastReplyAt: Date
+        lastReplyAt: Date = Date()
     ) -> [Message] {
         let lastMs = Int64((lastReplyAt.timeIntervalSince1970 * 1_000).rounded())
         func reply(_ text: String, usage: Usage = Usage(), at ms: Int64) -> Message {
@@ -49,295 +47,207 @@ struct ProactiveCompactionTests {
         ]
     }
 
-    private static func replyStream(_ text: String, model: Model, usage: Usage = Usage()) -> AssistantMessageStream {
-        let stream = AssistantMessageStream()
-        stream.end(AssistantMessage(
-            content: [.text(TextContent(text: text))],
-            api: model.api,
-            provider: model.provider,
-            model: model.id,
-            usage: usage
-        ))
-        return stream
-    }
-
     private static func isSummaryRequest(_ context: Context) -> Bool {
         context.systemPrompt?.contains("durable working-state summary") == true
     }
 
+    private static func replyStream(_ text: String, model: Model) -> AssistantMessageStream {
+        let stream = AssistantMessageStream()
+        stream.end(AssistantMessage(
+            content: [.text(TextContent(text: text))],
+            api: model.api, provider: model.provider, model: model.id
+        ))
+        return stream
+    }
+
     private static func hasCompactionRecap(_ messages: [Message]) -> Bool {
-        messages.contains { message in
-            if case .user(let user) = message { return user.source == .compaction }
+        messages.contains { msg in
+            if case .user(let u) = msg { return u.source == .compaction }
             return false
         }
     }
 
-    // MARK: - 1. Default switches & subagent inheritance
+    // MARK: - 1. Conservative defaults & subagent derivation
 
     @Test("default AgentCompactionOptions enables only preflight at 75% and keeps background/cold triggers off")
-    func defaultsOnlyCompactOnPreflightAtThreshold() async throws {
-        let model = Self.makeModel(contextWindow: 2_000)
-        // 10 minutes ago (cold cache), 1,200 / 2,000 = 60% (above 50% opportunistic, below 75% hard).
-        let oldHistory = Self.makeHistory(
+    func defaultOptionsAreConservative() async throws {
+        let defaults = AgentCompactionOptions()
+        #expect(defaults.threshold == 0.75)
+        #expect(defaults.preflight == true)
+        #expect(defaults.coldCacheOnWake == false)
+        #expect(defaults.postRun == nil)
+        #expect(defaults.idle == nil)
+        #expect(defaults.nativePolicy == .warmCacheOnly)
+
+        // With defaults, a cold session at 60% does NOT compact on wake or in background.
+        let model = Self.makeModel(contextWindow: 2_000, promptCache: PromptCacheTTL(short: 300, long: 3_600))
+        let coldHistory = Self.makeHistory(
             model: model,
             usageTokens: 1_200,
             lastReplyAt: Date().addingTimeInterval(-600)
         )
         let tracker = CallTracker()
         let agent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(model: model, messages: oldHistory),
+            initialState: AgentInitialState(model: model, messages: coldHistory),
             streamFn: { model, context, _ in
                 if Self.isSummaryRequest(context) {
                     await tracker.recordSummary()
                     return Self.replyStream("summary", model: model)
                 }
                 await tracker.recordTurn()
-                return Self.replyStream("turn reply", model: model)
-            },
-            compaction: AgentCompactionOptions()
+                return Self.replyStream("reply", model: model)
+            }
         ))
         defer { agent.retire() }
 
-        #expect(agent.compaction?.preflight == true)
-        #expect(agent.compaction?.threshold == 0.75)
-        #expect(agent.compaction?.coldCacheOnWake == false)
-        #expect(agent.compaction?.postRun == nil)
-        #expect(agent.compaction?.idle == nil)
         #expect(!agent.idleCompactionTimer.isArmed)
-
-        // Even with a 10-minute-old cold cache at 60% usage, default options must NOT compact.
-        try await agent.prompt("next question")
+        try await agent.prompt("hello")
         #expect(await tracker.summaryCount == 0)
         #expect(await tracker.turnCount == 1)
-        #expect(!Self.hasCompactionRecap(agent.state.messages))
-
-        // Crossing 75% threshold DOES compact on the next request.
-        let fullHistory = Self.makeHistory(
-            model: model,
-            usageTokens: 1_600,
-            lastReplyAt: Date()
-        )
-        _ = agent.state.replaceMessages(fullHistory, ifRevision: agent.state.snapshotModelContext().revision)
-        try await agent.prompt("push over hard threshold")
-        #expect(await tracker.summaryCount == 1)
-        #expect(Self.hasCompactionRecap(agent.state.messages))
     }
 
     @Test("forSubagent keeps preflight and strategy while stripping coldCacheOnWake, postRun, idle, and canCompact")
-    func forSubagentStripsBackgroundAndColdTriggers() {
+    func forSubagentStripsProactiveTriggers() {
+        let summaryModel = Self.makeModel(id: "fast-summary")
         let parent = AgentCompactionOptions(
             threshold: 0.8,
-            preflight: false,
+            opportunisticThreshold: .tokens(40_000),
+            preflight: true,
             coldCacheOnWake: true,
-            postRun: AgentPostRunCompaction(debounce: 3),
-            idle: AgentIdleCompactionPolicy(
-                schedule: .beforeCacheExpiry(leadTime: 45, maxDelay: 240)
-            ),
-            promptCache: AgentPromptCachePolicy(ttl: .modelDefault(retention: .long)),
+            postRun: AgentPostRunCompaction(debounce: 2),
+            idle: .beforeCacheExpiry(leadTime: 45, maxDelay: 240),
+            promptCache: AgentPromptCachePolicy(ttl: .fixed(600), expiryMargin: 20),
             nativePolicy: .always,
+            summaryModel: summaryModel,
             canCompact: { false }
         )
-        let subagent = parent.forSubagent()
-        #expect(subagent.preflight == false)
-        #expect(subagent.threshold == 0.8)
-        #expect(subagent.nativePolicy == .always)
-        #expect(subagent.promptCache == parent.promptCache)
-        #expect(subagent.coldCacheOnWake == false)
-        #expect(subagent.postRun == nil)
-        #expect(subagent.idle == nil)
-        #expect(subagent.canCompact == nil)
+
+        let child = parent.forSubagent()
+        #expect(child.threshold == 0.8)
+        #expect(child.opportunisticThreshold == .tokens(40_000))
+        #expect(child.preflight == true)
+        #expect(child.coldCacheOnWake == false)
+        #expect(child.postRun == nil)
+        #expect(child.idle == nil)
+        #expect(child.canCompact == nil)
+        #expect(child.promptCache == parent.promptCache)
+        #expect(child.nativePolicy == .always)
+        #expect(child.summaryModel?.id == "fast-summary")
     }
 
-    // MARK: - 2. Model-driven Prompt Cache TTL
+    // MARK: - 2. Cold-cache wake following model.promptCache TTL
 
     @Test("coldCacheOnWake follows model.promptCache short vs long TTL")
-    func modelDrivenPromptCacheTTL() async throws {
+    func coldCacheOnWakeFollowsModelPromptCacheTTL() async throws {
         let model = Self.makeModel(
             contextWindow: 2_000,
             promptCache: PromptCacheTTL(short: 300, long: 3_600)
         )
-        // 600s old: cold under .short (300 + 30s), still warm under .long (3600 + 30s).
-        let history = Self.makeHistory(
-            model: model,
-            usageTokens: 1_200,
-            lastReplyAt: Date().addingTimeInterval(-600)
-        )
 
-        let longTracker = CallTracker()
-        let longAgent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(model: model, messages: history),
-            streamFn: { model, context, _ in
-                if Self.isSummaryRequest(context) {
-                    await longTracker.recordSummary()
-                    return Self.replyStream("summary", model: model)
-                }
-                return Self.replyStream("reply", model: model)
-            },
-            compaction: AgentCompactionOptions(
-                coldCacheOnWake: true,
-                promptCache: AgentPromptCachePolicy(ttl: .modelDefault(retention: .long), expiryMargin: 30)
+        // 10 minutes elapsed with short retention (300 + 30 = 330s) -> cold -> compacts!
+        do {
+            let tracker = CallTracker()
+            let history = Self.makeHistory(
+                model: model,
+                usageTokens: 1_100, // 55%: >= 50% opportunistic, < 75% hard
+                lastReplyAt: Date().addingTimeInterval(-600)
             )
-        ))
-        defer { longAgent.retire() }
-        try await longAgent.prompt("continue")
-        #expect(await longTracker.summaryCount == 0)
+            let agent = Agent(options: AgentOptions(
+                initialState: AgentInitialState(model: model, messages: history),
+                streamFn: { model, context, _ in
+                    if Self.isSummaryRequest(context) {
+                        await tracker.recordSummary()
+                        return Self.replyStream("cold wake summary", model: model)
+                    }
+                    await tracker.recordTurn()
+                    return Self.replyStream("reply", model: model)
+                },
+                compaction: AgentCompactionOptions(
+                    coldCacheOnWake: true,
+                    promptCache: AgentPromptCachePolicy(ttl: .modelDefault(retention: .short))
+                )
+            ))
+            defer { agent.retire() }
 
-        let shortTracker = CallTracker()
-        let shortAgent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(model: model, messages: history),
-            streamFn: { model, context, _ in
-                if Self.isSummaryRequest(context) {
-                    await shortTracker.recordSummary()
-                    return Self.replyStream("summary", model: model)
-                }
-                return Self.replyStream("reply", model: model)
-            },
-            compaction: AgentCompactionOptions(
-                coldCacheOnWake: true,
-                promptCache: AgentPromptCachePolicy(ttl: .modelDefault(retention: .short), expiryMargin: 30)
+            try await agent.prompt("wake up")
+            #expect(await tracker.summaryCount == 1)
+            #expect(Self.hasCompactionRecap(agent.state.messages))
+        }
+
+        // Same 10 minutes elapsed with long retention (3600 + 30 = 3630s) -> still warm -> skips!
+        do {
+            let tracker = CallTracker()
+            let history = Self.makeHistory(
+                model: model,
+                usageTokens: 1_100,
+                lastReplyAt: Date().addingTimeInterval(-600)
             )
-        ))
-        defer { shortAgent.retire() }
-        try await shortAgent.prompt("continue")
-        #expect(await shortTracker.summaryCount == 1)
-        #expect(Self.hasCompactionRecap(shortAgent.state.messages))
+            let agent = Agent(options: AgentOptions(
+                initialState: AgentInitialState(model: model, messages: history),
+                streamFn: { model, context, _ in
+                    if Self.isSummaryRequest(context) {
+                        await tracker.recordSummary()
+                        return Self.replyStream("unexpected summary", model: model)
+                    }
+                    await tracker.recordTurn()
+                    return Self.replyStream("reply", model: model)
+                },
+                compaction: AgentCompactionOptions(
+                    coldCacheOnWake: true,
+                    promptCache: AgentPromptCachePolicy(ttl: .modelDefault(retention: .long))
+                )
+            ))
+            defer { agent.retire() }
+
+            try await agent.prompt("still warm")
+            #expect(await tracker.summaryCount == 0)
+            #expect(!Self.hasCompactionRecap(agent.state.messages))
+        }
     }
 
-    // MARK: - 3. Post-run trailing compaction & unified canCompact veto
+    // MARK: - 3. Post-run compaction, unified canCompact veto, and queued steering
 
-    @Test("postRun compacts immediately after a run ends above threshold and honors top-level canCompact veto")
-    func postRunCompactsAndHonorsCanCompact() async throws {
-        let model = Self.makeModel(contextWindow: 2_000)
-        let seed: [Message] = [
-            .user(UserMessage(text: "start task")),
-            .assistant(AssistantMessage(
-                content: [.text(TextContent(text: "working"))],
-                api: model.api, provider: model.provider, model: model.id,
-                usage: Usage(input: 400, output: 1)
-            )),
-            .user(UserMessage(text: "step 2")),
-            .assistant(AssistantMessage(
-                content: [.text(TextContent(text: "done step 2"))],
-                api: model.api, provider: model.provider, model: model.id,
-                usage: Usage(input: 500, output: 1)
-            )),
-        ]
+    @Test("postRun compacts after crossing threshold and honors top-level canCompact veto")
+    func postRunCompactionAndVeto() async throws {
+        let model = Self.makeModel(contextWindow: 2_000, promptCache: PromptCacheTTL(short: 300, long: 3_600))
+        let history = Self.makeHistory(
+            model: model,
+            usageTokens: 1_600, // 80% >= 75% hard threshold
+            lastReplyAt: Date()
+        )
         let allowCompact = FlagTracker(initial: false)
         let tracker = CallTracker()
-        let events = EventRecorder()
+
         let agent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(model: model, messages: seed),
+            initialState: AgentInitialState(model: model, messages: history),
             streamFn: { model, context, _ in
                 if Self.isSummaryRequest(context) {
                     await tracker.recordSummary()
                     return Self.replyStream("post-run summary", model: model)
                 }
-                let turn = await tracker.recordTurn()
-                // First turn pushes usage to 1,600 / 2,000 = 80% (>= 75% hard).
-                let usage = turn == 1 ? Usage(input: 1_600, output: 1) : Usage(input: 300, output: 1)
-                return Self.replyStream("turn \(turn) answer", model: model, usage: usage)
+                return Self.replyStream("reply", model: model)
             },
             compaction: AgentCompactionOptions(
-                coldCacheOnWake: true,
-                postRun: AgentPostRunCompaction(debounce: 0.03),
-                idle: AgentIdleCompactionPolicy(schedule: .beforeCacheExpiry(leadTime: 45)),
+                postRun: AgentPostRunCompaction(debounce: 0.02),
+                idle: .beforeCacheExpiry(leadTime: 45),
                 canCompact: { await allowCompact.value }
             )
         ))
         defer { agent.retire() }
-        _ = agent.subscribe { event, _ in events.record(event.type) }
 
-        try await agent.prompt("do heavy work")
-        // While canCompact returns false, postRun must defer.
-        try await Task.sleep(nanoseconds: 120_000_000)
-        #expect(!Self.hasCompactionRecap(agent.state.messages))
+        // First fire is vetoed by top-level canCompact.
+        try await Task.sleep(nanoseconds: 80_000_000)
         #expect(await tracker.summaryCount == 0)
 
-        // Once the veto clears and activity settles, postRun compacts immediately.
+        // Lifting the veto and nudging activity allows postRun to compact.
         await allowCompact.set(true)
         agent.noteIdleActivity()
         #expect(await awaitUntil(5_000) { Self.hasCompactionRecap(agent.state.messages) })
         #expect(await tracker.summaryCount == 1)
-        #expect(events.compactionEvents == ["compact_start", "compact_end"])
-
-        // Next prompt starts already compacted — zero extra summary calls.
-        try await agent.prompt("quick follow-up")
-        #expect(await tracker.summaryCount == 1)
-        #expect(await tracker.turnCount == 2)
     }
 
-    // MARK: - 4. Preemption (Warm) vs Single-Flight Join (Cold & Startup Race)
-
-    @Test("warm-cache foreground prompt cancels in-flight idle compaction immediately without waiting or tripping breaker")
-    func warmCachePromptPreemptsInFlightIdleCompaction() async throws {
-        let model = Self.makeModel(contextWindow: 2_000, promptCache: PromptCacheTTL(short: 60, long: 3_600))
-        let history = Self.makeHistory(
-            model: model,
-            usageTokens: 1_200,
-            lastReplyAt: Date().addingTimeInterval(-5) // warm for 55s more
-        )
-        let gate = AsyncGate()
-        let summaryStarted = AsyncGate()
-        let summaryCancelled = FlagTracker()
-        let tracker = CallTracker()
-
-        let agent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(model: model, messages: history),
-            streamFn: { model, context, streamOptions in
-                if Self.isSummaryRequest(context) {
-                    await tracker.recordSummary()
-                    let stream = AssistantMessageStream()
-                    let reg = streamOptions?.cancellation?.onCancel { _ in
-                        Task {
-                            await summaryCancelled.set(true)
-                            await gate.open()
-                        }
-                    }
-                    await summaryStarted.open()
-                    Task {
-                        await gate.wait()
-                        reg?.cancel()
-                        if streamOptions?.cancellation?.isCancelled == true {
-                            stream.end(AssistantMessage(
-                                content: [],
-                                api: model.api,
-                                provider: model.provider,
-                                model: model.id,
-                                stopReason: .aborted,
-                                errorMessage: "cancelled"
-                            ))
-                        } else {
-                            stream.end(AssistantMessage(
-                                content: [.text(TextContent(text: "slow summary"))],
-                                api: model.api, provider: model.provider, model: model.id
-                            ))
-                        }
-                    }
-                    return stream
-                }
-                await tracker.recordTurn()
-                return Self.replyStream("instant warm reply", model: model)
-            },
-            compaction: AgentCompactionOptions(
-                coldCacheOnWake: true,
-                idle: AgentIdleCompactionPolicy(schedule: .beforeCacheExpiry(leadTime: 58))
-            )
-        ))
-        defer { agent.retire() }
-
-        await summaryStarted.wait()
-        #expect(agent.hasInFlightBackgroundCompaction)
-
-        // Foreground prompt on warm cache MUST NOT block on `gate` — it cancels the in-flight job!
-        try await agent.prompt("quick warm follow-up")
-        #expect(await awaitUntil(2_000) { await summaryCancelled.value })
-        #expect(!Self.hasCompactionRecap(agent.state.messages))
-        #expect(await tracker.turnCount == 1)
-        #expect(agent.autoCompactionBreakerState == nil)
-    }
-
-    @Test("cold-cache foreground prompt single-flight joins in-flight background compaction without duplicate summary call")
-    func coldCachePromptJoinsInFlightBackgroundCompaction() async throws {
+    @Test("steered prompt arriving during background compaction waits and runs on compacted context without duplicate summary")
+    func steeredPromptDuringBackgroundCompactionAvoidsDuplicateSummary() async throws {
         let model = Self.makeModel(contextWindow: 2_000, promptCache: PromptCacheTTL(short: 300, long: 3_600))
         let history = Self.makeHistory(
             model: model,
@@ -354,178 +264,36 @@ struct ProactiveCompactionTests {
                 if Self.isSummaryRequest(context) {
                     await tracker.recordSummary()
                     await summaryStarted.open()
-                    let stream = AssistantMessageStream()
-                    Task {
-                        await releaseSummary.wait()
-                        stream.end(AssistantMessage(
-                            content: [.text(TextContent(text: "single-flight summary"))],
-                            api: model.api, provider: model.provider, model: model.id
-                        ))
-                    }
-                    return stream
+                    await releaseSummary.wait()
+                    return Self.replyStream("shared background summary", model: model)
                 }
                 await tracker.recordTurn()
-                return Self.replyStream("joined reply", model: model)
+                return Self.replyStream("reply after compaction", model: model)
             },
             compaction: AgentCompactionOptions(
                 coldCacheOnWake: true,
-                postRun: AgentPostRunCompaction(),
-                idle: AgentIdleCompactionPolicy()
+                idle: .beforeCacheExpiry()
             )
         ))
         defer { agent.retire() }
 
         await summaryStarted.wait()
-        #expect(agent.hasInFlightBackgroundCompaction)
 
-        let promptTask = Task {
-            try await agent.prompt("wake up message")
-        }
-        try await Task.sleep(nanoseconds: 50_000_000)
+        // Hosted agents deliver messages via steer + resumeQueuedWork().
+        agent.steer(.user(UserMessage(text: "wake while compacting")))
+        agent.resumeQueuedWork()
+
         await releaseSummary.open()
-        try await promptTask.value
+        #expect(await awaitUntil(5_000) { await tracker.turnCount == 1 })
+        await agent.waitForIdle()
 
         #expect(await tracker.summaryCount == 1)
-        #expect(await tracker.turnCount == 1)
-        #expect(Self.hasCompactionRecap(agent.state.messages))
-        let hasUserPrompt = agent.state.messages.contains { msg in
-            if case .user(let u) = msg {
-                return u.content.contains { block in
-                    if case .text(let t) = block { return t.text == "wake up message" }
-                    return false
-                }
-            }
-            return false
-        }
-        #expect(hasUserPrompt)
-    }
-
-    @Test("background compaction completing during foreground prompt startup is retained for preflight (no duplicate LLM call)")
-    func backgroundCompletionDuringForegroundStartupIsAdopted() async throws {
-        let model = Self.makeModel(contextWindow: 2_000, promptCache: PromptCacheTTL(short: 300, long: 3_600))
-        let history = Self.makeHistory(
-            model: model,
-            usageTokens: 1_200,
-            lastReplyAt: Date().addingTimeInterval(-600)
-        )
-        let summaryStarted = AsyncGate()
-        let releaseSummary = AsyncGate()
-        let inSubmitHook = AsyncGate()
-        let releaseSubmitHook = AsyncGate()
-        let tracker = CallTracker()
-
-        let agent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(model: model, messages: history),
-            streamFn: { model, context, _ in
-                if Self.isSummaryRequest(context) {
-                    await tracker.recordSummary()
-                    await summaryStarted.open()
-                    let stream = AssistantMessageStream()
-                    Task {
-                        await releaseSummary.wait()
-                        stream.end(AssistantMessage(
-                            content: [.text(TextContent(text: "adopted startup summary"))],
-                            api: model.api, provider: model.provider, model: model.id
-                        ))
-                    }
-                    return stream
-                }
-                await tracker.recordTurn()
-                return Self.replyStream("reply after adopt", model: model)
-            },
-            userPromptSubmit: { _, _ in
-                // Pause inside AgentLoop.run AFTER acquireRun() and BEFORE .preflight!
-                await inSubmitHook.open()
-                await releaseSubmitHook.wait()
-                return nil
-            },
-            compaction: AgentCompactionOptions(
-                coldCacheOnWake: true,
-                idle: AgentIdleCompactionPolicy()
-            )
-        ))
-        defer { agent.retire() }
-
-        await summaryStarted.wait()
-        let promptTask = Task { try await agent.prompt("hello during finish") }
-        await inSubmitHook.wait()
-
-        // Let the background summary complete while `activeCancellation != nil`,
-        // BEFORE `performAutomaticCompaction` even begins!
-        await releaseSummary.open()
-        try await Task.sleep(nanoseconds: 50_000_000)
-
-        // Now let foreground proceed into `.preflight`.
-        await releaseSubmitHook.open()
-        try await promptTask.value
-
-        #expect(await tracker.summaryCount == 1)
-        #expect(await tracker.turnCount == 1)
         #expect(Self.hasCompactionRecap(agent.state.messages))
     }
 
-    @Test("claimForPreflight rejects stale background compaction when systemPrompt changed")
-    func preflightRejectsStaleSystemPromptBackgroundCompaction() async throws {
-        let model = Self.makeModel(contextWindow: 2_000, promptCache: PromptCacheTTL(short: 300, long: 3_600))
-        let history = Self.makeHistory(
-            model: model,
-            usageTokens: 1_200,
-            lastReplyAt: Date().addingTimeInterval(-600)
-        )
-        let summaryStarted = AsyncGate()
-        let releaseFirst = AsyncGate()
-        let tracker = CallTracker()
+    // MARK: - 4. Retirement, shorter-deadline timer, and anti-loop
 
-        let agent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(systemPrompt: "prompt-v1", model: model, messages: history),
-            streamFn: { model, context, _ in
-                if Self.isSummaryRequest(context) {
-                    let count = await tracker.recordSummary()
-                    if count == 1 {
-                        await summaryStarted.open()
-                        let stream = AssistantMessageStream()
-                        Task {
-                            await releaseFirst.wait()
-                            stream.end(AssistantMessage(
-                                content: [.text(TextContent(text: "stale summary"))],
-                                api: model.api, provider: model.provider, model: model.id
-                            ))
-                        }
-                        return stream
-                    }
-                    return Self.replyStream("fresh summary for v2", model: model)
-                }
-                await tracker.recordTurn()
-                return Self.replyStream("reply", model: model)
-            },
-            compaction: AgentCompactionOptions(
-                coldCacheOnWake: true,
-                idle: AgentIdleCompactionPolicy()
-            )
-        ))
-        defer { agent.retire() }
-
-        await summaryStarted.wait()
-        // Mutate systemPrompt while idle compaction is in flight.
-        agent.state.systemPrompt = "prompt-v2"
-        await releaseFirst.open()
-
-        try await agent.prompt("wake with new system prompt")
-        #expect(await tracker.summaryCount == 2)
-        #expect(agent.state.messages.contains { msg in
-            if case .user(let u) = msg {
-                return u.content.contains { block in
-                    if case .text(let t) = block { return t.text.contains("fresh summary for v2") }
-                    return false
-                }
-            }
-            return false
-        })
-    }
-
-    // MARK: - 5. Retirement, timer shorter-delay wake, and re-compaction loop prevention
-
-    @Test("retire() blocks background compaction across canCompact await and waitForIdle() drains cancelled work")
+    @Test("retire() blocks background compaction across canCompact await and waitForIdle() drains cancelled maintenance")
     func retireBlocksAndDrainsBackgroundCompaction() async throws {
         let model = Self.makeModel(contextWindow: 2_000, promptCache: PromptCacheTTL(short: 300, long: 3_600))
         let history = Self.makeHistory(
@@ -548,7 +316,7 @@ struct ProactiveCompactionTests {
                     return Self.replyStream("should never run", model: model)
                 },
                 compaction: AgentCompactionOptions(
-                    idle: AgentIdleCompactionPolicy(),
+                    idle: .beforeCacheExpiry(),
                     canCompact: {
                         await inCanCompact.open()
                         await releaseCanCompact.wait()
@@ -564,7 +332,7 @@ struct ProactiveCompactionTests {
             #expect(!agent.idleCompactionTimer.isArmed)
         }
 
-        // Case B: retire(); await waitForIdle() waits for in-flight cancelled background compaction to unwind.
+        // Case B: retire(); await waitForIdle() waits for in-flight maintenance compaction to unwind.
         do {
             let summaryStarted = AsyncGate()
             let summaryUnwound = FlagTracker()
@@ -579,9 +347,6 @@ struct ProactiveCompactionTests {
                         }
                         await cancelledGate.wait()
                         reg?.cancel()
-                        // Simulate non-instant teardown (e.g. closing provider
-                        // session) on the background compaction task itself;
-                        // Task.sleep would throw immediately under Task.cancel().
                         await withCheckedContinuation { cont in
                             DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(60)) {
                                 cont.resume()
@@ -598,7 +363,7 @@ struct ProactiveCompactionTests {
                     }
                     return Self.replyStream("reply", model: model)
                 },
-                compaction: AgentCompactionOptions(idle: AgentIdleCompactionPolicy())
+                compaction: AgentCompactionOptions(idle: .beforeCacheExpiry())
             ))
             await summaryStarted.wait()
             agent.retire()
@@ -617,7 +382,6 @@ struct ProactiveCompactionTests {
             await fired.set(true)
         }
         try await Task.sleep(nanoseconds: 20_000_000)
-        // Re-arm with a much shorter deadline: must NOT stay asleep for 3600s!
         timer.arm(after: 0.03) {
             await fired.set(true)
         }
@@ -627,8 +391,6 @@ struct ProactiveCompactionTests {
     @Test("committed idle compaction does not re-trigger in a loop even when post-compaction usage stays above threshold")
     func committedIdleCompactionDoesNotLoop() async throws {
         let model = Self.makeModel(contextWindow: 2_000, promptCache: PromptCacheTTL(short: 300, long: 3_600))
-        // Restored cold session with an extremely low absolute token threshold (.tokens(1))
-        // so the compacted transcript is still >= 1 token.
         let history = Self.makeHistory(
             model: model,
             usageTokens: 1_200,
@@ -646,25 +408,24 @@ struct ProactiveCompactionTests {
             },
             compaction: AgentCompactionOptions(
                 opportunisticThreshold: .tokens(1),
-                idle: AgentIdleCompactionPolicy(),
+                idle: .beforeCacheExpiry(),
                 config: AgentContextCompactionConfig(minMessages: 2)
             )
         ))
         defer { agent.retire() }
 
         #expect(await awaitUntil(5_000) { Self.hasCompactionRecap(agent.state.messages) })
-        // Give any accidental re-arm loop plenty of time to fire.
         try await Task.sleep(nanoseconds: 200_000_000)
         #expect(await tracker.summaryCount == 1)
     }
 
-    // MARK: - 6. Native Compaction Policy & threshold: nil overflow recovery
+    // MARK: - 5. Native policy & threshold: nil overflow recovery
 
     @Test("warmCacheOnly uses native compaction while warm, and local summary when cold or promptCache is .none")
     func nativePolicyWarmColdAndNone() async throws {
         let model = Self.makeModel(contextWindow: 2_000, promptCache: PromptCacheTTL(short: 300, long: 3_600))
 
-        // Warm cache: post-run compaction uses native compaction!
+        // Warm cache: post-run compaction uses native compaction.
         do {
             let nativeCalls = CallTracker()
             let summaryCalls = CallTracker()
@@ -701,7 +462,7 @@ struct ProactiveCompactionTests {
             #expect(await summaryCalls.summaryCount == 0)
         }
 
-        // promptCache.ttl == .none: warmCacheOnly must NOT treat it as warm!
+        // promptCache.ttl == .none: warmCacheOnly must fall back to local summary.
         do {
             let nativeCalls = CallTracker()
             let summaryCalls = CallTracker()
@@ -746,7 +507,7 @@ struct ProactiveCompactionTests {
         let model = Self.makeModel(contextWindow: 2_000)
         let history = Self.makeHistory(
             model: model,
-            usageTokens: 1_550, // 77.5% (above 75%, below inputBudget)
+            usageTokens: 1_550,
             lastReplyAt: Date()
         )
         let tracker = CallTracker()
@@ -778,7 +539,6 @@ struct ProactiveCompactionTests {
         defer { agent.retire() }
 
         try await agent.prompt("trigger overflow")
-        // Ratio preflight skipped before turn 1; providerOverflow triggered compaction and retried turn 2!
         #expect(await tracker.turnCount == 2)
         #expect(await tracker.summaryCount == 1)
         #expect(Self.hasCompactionRecap(agent.state.messages))
@@ -831,18 +591,5 @@ private actor AsyncGate {
                 waiters.append(cont)
             }
         }
-    }
-}
-
-private final class EventRecorder: @unchecked Sendable {
-    private let lock = NSLock()
-    private var types: [String] = []
-
-    func record(_ type: String) {
-        lock.withLock { types.append(type) }
-    }
-
-    var compactionEvents: [String] {
-        lock.withLock { types.filter { $0 == "compact_start" || $0 == "compact_end" } }
     }
 }

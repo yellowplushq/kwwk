@@ -45,7 +45,7 @@ struct AgentIdleCompactionTests {
             initialState: AgentInitialState(model: faux.getModel(), messages: idleSeedMessages),
             compaction: AgentCompactionOptions(
                 opportunisticThreshold: alwaysAbove,
-                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(0.05))
+                idle: .afterIdle(0.05)
             )
         ))
         defer { agent.retire() }
@@ -72,7 +72,7 @@ struct AgentIdleCompactionTests {
             initialState: AgentInitialState(model: faux.getModel(), messages: idleSeedMessages),
             compaction: AgentCompactionOptions(
                 opportunisticThreshold: .ratio(0.5),
-                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3600))
+                idle: .afterIdle(3600)
             )
         ))
         defer { small.retire() }
@@ -90,7 +90,7 @@ struct AgentIdleCompactionTests {
             initialState: AgentInitialState(model: faux.getModel(), messages: idleSeedMessages),
             compaction: AgentCompactionOptions(
                 opportunisticThreshold: .tokens(1_000_000),
-                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3600))
+                idle: .afterIdle(3600)
             )
         ))
         defer { agent.retire() }
@@ -105,14 +105,14 @@ struct AgentIdleCompactionTests {
         #expect(tokens > 1)
         agent.compaction = AgentCompactionOptions(
             opportunisticThreshold: .tokens(tokens + 1),
-            idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3600))
+            idle: .afterIdle(3600)
         )
         #expect(await agent.compactIfIdle() == nil)
         #expect(!AgentCompactionThreshold.tokens(0).isReached(by: .init(tokens: 10, window: 100)))
 
         agent.compaction = AgentCompactionOptions(
             opportunisticThreshold: .tokens(tokens),
-            idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3600))
+            idle: .afterIdle(3600)
         )
         guard case .compacted = await agent.compactIfIdle() else {
             Issue.record("expected compaction at the exact token threshold")
@@ -129,7 +129,7 @@ struct AgentIdleCompactionTests {
             initialState: AgentInitialState(model: faux.getModel(), messages: idleSeedMessages),
             compaction: AgentCompactionOptions(
                 opportunisticThreshold: alwaysAbove,
-                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(0.4))
+                idle: .afterIdle(0.4)
             )
         ))
         // Keep poking for well over one delay: nothing may fire meanwhile.
@@ -145,7 +145,7 @@ struct AgentIdleCompactionTests {
 
         agent.compaction = AgentCompactionOptions(
             opportunisticThreshold: alwaysAbove,
-            idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3600))
+            idle: .afterIdle(3600)
         )
         #expect(agent.idleCompactionTimer.isArmed)
         agent.retire()
@@ -161,7 +161,7 @@ struct AgentIdleCompactionTests {
             initialState: AgentInitialState(model: faux.getModel(), messages: idleSeedMessages),
             compaction: AgentCompactionOptions(
                 opportunisticThreshold: alwaysAbove,
-                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3600)),
+                idle: .afterIdle(3600),
                 canCompact: { false }
             )
         ))
@@ -170,7 +170,7 @@ struct AgentIdleCompactionTests {
 
         agent.compaction = AgentCompactionOptions(
             opportunisticThreshold: alwaysAbove,
-            idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3600))
+            idle: .afterIdle(3600)
         )
         agent.steer(.user(UserMessage(content: [.text(TextContent(text: "queued"))])))
         #expect(await agent.compactIfIdle() == nil)
@@ -192,7 +192,7 @@ struct AgentIdleCompactionTests {
             sessionId: "idle-session",
             compaction: AgentCompactionOptions(
                 opportunisticThreshold: alwaysAbove,
-                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3600)),
+                idle: .afterIdle(3600),
                 backgroundManager: manager
             )
         ))
@@ -227,7 +227,7 @@ struct AgentIdleCompactionTests {
             initialState: AgentInitialState(model: faux.getModel(), messages: idleSeedMessages),
             compaction: AgentCompactionOptions(
                 opportunisticThreshold: alwaysAbove,
-                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(0.05)),
+                idle: .afterIdle(0.05),
                 config: config
             )
         ))

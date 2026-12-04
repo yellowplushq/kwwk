@@ -75,13 +75,13 @@ struct IdleCompactCommandTests {
 
         await command?.handler(ctx, "on 40% 10m")
         #expect(agent.compaction?.opportunisticThreshold == .ratio(0.4))
-        #expect(agent.compaction?.idle?.schedule == .afterIdle(600))
+        #expect(agent.compaction?.idle == .afterIdle(600))
         #expect(await agent.compaction?.canCompact?() == false)
         #expect(notifier.joined.contains("on · at 40% ctx · after 10m idle"))
 
         await command?.handler(ctx, "200k")
         #expect(agent.compaction?.opportunisticThreshold == .tokens(200_000))
-        #expect(agent.compaction?.idle?.schedule == .afterIdle(600))
+        #expect(agent.compaction?.idle == .afterIdle(600))
         #expect(notifier.joined.contains("on · at 200k tokens · after 10m idle"))
 
         await command?.handler(ctx, "bogus")

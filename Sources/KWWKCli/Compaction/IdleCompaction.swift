@@ -37,7 +37,7 @@ struct IdleCompactionSettings: Equatable, Sendable {
             return
         }
         let delay: TimeInterval
-        switch idle.schedule {
+        switch idle {
         case .afterIdle(let seconds):
             delay = seconds
         case .beforeCacheExpiry(let leadTime, let maxDelay):
@@ -62,7 +62,7 @@ struct IdleCompactionSettings: Equatable, Sendable {
         if enabled {
             var updated = agent.compaction ?? AgentCompactionOptions(threshold: nil, preflight: false)
             updated.opportunisticThreshold = threshold
-            updated.idle = AgentIdleCompactionPolicy(schedule: .afterIdle(TimeInterval(delaySeconds)))
+            updated.idle = .afterIdle(TimeInterval(delaySeconds))
             updated.canCompact = canCompact
             agent.compaction = updated
         } else if var existing = agent.compaction {

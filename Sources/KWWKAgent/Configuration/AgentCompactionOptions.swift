@@ -6,13 +6,10 @@ import KWWKAI
 public enum AgentCompactionThreshold: Sendable, Equatable {
     /// Fraction of the current model's context window, e.g. `0.5`.
     case ratio(Double)
-    /// Absolute estimated prompt tokens, independent of the model's window —
-    /// the natural unit when the concern is the cost of re-sending an uncached
-    /// prompt.
+    /// Absolute estimated prompt tokens, independent of the model's window.
     case tokens(Int)
-    /// Fraction of the configured hard compaction threshold (for example
-    /// `2.0 / 3.0` of `0.75` = `0.50`). Scales automatically when `threshold`
-    /// is tuned.
+    /// Fraction of `AgentCompactionOptions.threshold` (for example `2.0 / 3.0`
+    /// of `0.75` = `0.50`). Scales automatically when `threshold` is tuned.
     case fractionOfHard(Double)
 
     func isReached(by usage: AgentContextUsage, hardThreshold: Double? = nil) -> Bool {
@@ -35,19 +32,17 @@ public enum AgentCompactionThreshold: Sendable, Equatable {
 /// OpenAI/Codex `/responses/compact`) is attempted before falling back to the
 /// local pruned summary path.
 public enum AgentNativeCompactionPolicy: Sendable, Equatable {
-    /// Use native compaction while the prompt cache is still warm (hitting the
-    /// cached prefix cheaply), and switch to the local pruned uncached summary
-    /// once the cache is cold or no prompt cache is assumed.
+    /// Use native compaction while the prompt cache is still warm, and switch
+    /// to the local pruned summary once the cache is cold or no cache is assumed.
     case warmCacheOnly
-    /// Attempt native compaction whenever `config.useNativeCompaction` is true,
-    /// regardless of cache warmth.
+    /// Attempt native compaction whenever `config.useNativeCompaction` is true.
     case always
     /// Always use the local summary path.
     case never
 }
 
-/// Describes the prompt-cache lifetime that cold-cache wake and pre-expiry idle
-/// compaction align with.
+/// Prompt-cache lifetime used by cold-cache wake, pre-expiry idle compaction,
+/// and `.warmCacheOnly`.
 public struct AgentPromptCachePolicy: Sendable, Equatable {
     public enum TTLSource: Sendable, Equatable {
         /// Derive the TTL from `model.promptCache` via
@@ -55,14 +50,14 @@ public struct AgentPromptCachePolicy: Sendable, Equatable {
         case modelDefault(retention: CacheRetention? = nil)
         /// Use an explicit TTL in seconds regardless of catalog metadata.
         case fixed(TimeInterval)
-        /// No prompt cache is assumed; cache-based triggers do not arm and
+        /// No prompt cache is assumed; cache-based triggers stay inactive and
         /// `.warmCacheOnly` falls back to the local summary path.
         case none
     }
 
     public var ttl: TTLSource
-    /// Margin added after `ttl` before the prompt cache is treated as expired
-    /// on wake (default `30s`, e.g. `300s + 30s = 330s`).
+    /// Margin added after `ttl` before the prompt cache is treated as cold
+    /// (default `30s`, e.g. `300s + 30s = 330s`).
     public var expiryMargin: TimeInterval
 
     public init(
@@ -95,9 +90,8 @@ public struct AgentPromptCachePolicy: Sendable, Equatable {
     }
 }
 
-/// Proactive compaction right after a run finishes if the transcript is already
-/// at or above `AgentCompactionOptions.threshold` (so the next turn would be
-/// forced to compact anyway).
+/// Proactive compaction right after a run settles if usage already reached
+/// `AgentCompactionOptions.threshold`.
 public struct AgentPostRunCompaction: Sendable, Equatable {
     /// Short debounce before starting post-run compaction so an immediate
     /// follow-up message from the user isn't raced unnecessarily.
@@ -109,41 +103,27 @@ public struct AgentPostRunCompaction: Sendable, Equatable {
 }
 
 /// Idle-time background compaction schedule.
-public struct AgentIdleCompactionPolicy: Sendable, Equatable {
-    public enum Schedule: Sendable, Equatable {
-        /// Start computing in the background `leadTime` seconds before the
-        /// model's prompt cache is due to expire (e.g. `300s - 45s = 255s`).
-        /// Set `maxDelay` when the host has an earlier sleep/shutdown deadline
-        /// (for example a cloud sandbox that parks after `300s` of inactivity
-        /// can pass `maxDelay: 240` so compaction finishes before shutdown).
-        case beforeCacheExpiry(leadTime: TimeInterval = 45, maxDelay: TimeInterval? = nil)
-        /// Compact after `delay` seconds of inactivity since the last run or
-        /// `noteIdleActivity()` call.
-        case afterIdle(TimeInterval)
-    }
-
-    public var schedule: Schedule
-
-    public init(schedule: Schedule = .beforeCacheExpiry()) {
-        self.schedule = schedule
-    }
+public enum AgentIdleCompactionSchedule: Sendable, Equatable {
+    /// Start compacting `leadTime` seconds before the model's prompt cache is
+    /// due to expire (e.g. `300s - 45s = 255s`). Set `maxDelay` when the host
+    /// has an earlier sleep/shutdown deadline (e.g. `240` for a 300s pod TTL).
+    case beforeCacheExpiry(leadTime: TimeInterval = 45, maxDelay: TimeInterval? = nil)
+    /// Compact after `delay` seconds of inactivity since the last run or
+    /// `noteIdleActivity()` call.
+    case afterIdle(TimeInterval)
 }
 
-/// Unified compaction configuration for `Agent`, composed from independent
+/// Unified compaction configuration for `Agent`, composed from orthogonal
 /// switches with conservative defaults:
 ///
 /// - By default, only `preflight` (at `threshold = 0.75`, input-budget guard,
 ///   and one-shot `ProviderContextOverflow` recovery) is enabled;
-///   `coldCacheOnWake`, `postRun`, and `idle` are off so an agent never
-///   compacts in the background unless explicitly enabled.
-/// - Background compaction (`postRun` and `idle`) computes off-lock and commits
-///   atomically via revision CAS. If a foreground prompt arrives while a
-///   background compaction is in flight, a warm-cache turn cancels it
-///   immediately, while a cold-cache or over-threshold turn single-flight joins
-///   it without issuing a second LLM summary.
+///   `coldCacheOnWake`, `postRun`, and `idle` are off unless opted in.
+/// - Background compaction (`postRun` and `idle`) executes under
+///   `Agent.withMaintenance`, sharing the agent's single exclusive ownership
+///   model with `retire()`, `waitForIdle()`, `SessionRecorder`, and
+///   `resumeQueuedWork()`.
 public struct AgentCompactionOptions: Sendable {
-    // MARK: Thresholds
-
     /// High-water mark as a fraction of the model's context window (default
     /// `0.75`). Used by ratio-based `preflight` and `postRun`. `nil` disables
     /// ratio-based triggers while leaving input-budget blocking preflight and
@@ -154,25 +134,21 @@ public struct AgentCompactionOptions: Sendable {
     /// (default `2/3` of `threshold`, i.e. `50%` when `threshold` is `0.75`).
     public var opportunisticThreshold: AgentCompactionThreshold
 
-    // MARK: Trigger switches
-
     /// Synchronous preflight compaction at `threshold`, plus input-budget
     /// protection and one-shot `ProviderContextOverflow` recovery. Default: `true`.
     public var preflight: Bool
 
-    /// Synchronous compaction before a wake request when the prompt cache has
-    /// expired (`promptCache.coldThresholdSeconds`) and usage reached
+    /// Synchronous compaction on wake when the prompt cache has expired
+    /// (`promptCache.coldThresholdSeconds`) and usage reached
     /// `opportunisticThreshold`. Default: `false`.
     public var coldCacheOnWake: Bool
 
-    /// Asynchronous compaction right after a run settles if usage already
+    /// Background compaction right after a run settles if usage already
     /// reached `threshold`. Default: `nil` (off).
     public var postRun: AgentPostRunCompaction?
 
-    /// Asynchronous compaction while idle. Default: `nil` (off).
-    public var idle: AgentIdleCompactionPolicy?
-
-    // MARK: Strategy, cache awareness, and host hooks
+    /// Background compaction while idle. Default: `nil` (off).
+    public var idle: AgentIdleCompactionSchedule?
 
     /// Prompt-cache lifetime used by `coldCacheOnWake`, `.beforeCacheExpiry`,
     /// and `.warmCacheOnly`.
@@ -194,8 +170,7 @@ public struct AgentCompactionOptions: Sendable {
     public var backgroundManager: BackgroundTaskManager?
 
     /// Host veto consulted before starting any background compaction (`idle`
-    /// and `postRun`). Return `false` to defer (for example while a user has an
-    /// unsent draft or an open dialog).
+    /// and `postRun`). Return `false` to defer (e.g. unsent draft or dialog).
     public var canCompact: (@Sendable () async -> Bool)?
 
     public init(
@@ -204,7 +179,7 @@ public struct AgentCompactionOptions: Sendable {
         preflight: Bool = true,
         coldCacheOnWake: Bool = false,
         postRun: AgentPostRunCompaction? = nil,
-        idle: AgentIdleCompactionPolicy? = nil,
+        idle: AgentIdleCompactionSchedule? = nil,
         promptCache: AgentPromptCachePolicy = .init(),
         nativePolicy: AgentNativeCompactionPolicy = .warmCacheOnly,
         summaryModel: Model? = nil,
@@ -226,10 +201,9 @@ public struct AgentCompactionOptions: Sendable {
         self.canCompact = canCompact
     }
 
-    /// Derive a subagent compaction policy from a parent agent's configuration.
-    /// Subagents are short-lived and inherit only the compaction strategy and
-    /// mandatory preflight/overflow safety net — never cold-cache, post-run,
-    /// idle triggers, or host UI vetoes.
+    /// Derive a subagent compaction policy from a parent agent's configuration:
+    /// keeps preflight/overflow safety net and summary strategy while stripping
+    /// cold-cache, post-run, idle triggers, and host UI vetoes.
     public func forSubagent(
         backgroundManager: BackgroundTaskManager? = nil
     ) -> AgentCompactionOptions {
