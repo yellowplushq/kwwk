@@ -602,5 +602,61 @@
     "deepseek-v4-1-flash-1017": {
       "input": ["text", "image"]
     }
+  },
+  "anthropic": {
+    "$note": "Claude models that write progress updates between tool calls, readable under thinking.display \"updates\" (beta thinking-display-updates-2026-08-18): Fable 5.x, Mythos 5.1/5.2, Opus 5.5 and Sonnet 5.5, per can1357/oh-my-pi 40201ec (2026-12-04, KDL supports-thinking-display-updates on anthropic and cloudflare-ai-gateway). pi has no such flag yet and kwwk has no Mythos rows. Data only: kwwk does not send the beta or read the flag yet.",
+    "claude-fable-5": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    },
+    "claude-fable-5-1": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    },
+    "claude-fable-5-2": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    },
+    "claude-opus-5-5": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    },
+    "claude-sonnet-5-5": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    }
+  },
+  "cloudflare-ai-gateway": {
+    "$note": "Same as anthropic: Cloudflare AI Gateway passes Anthropic's wire through (omp 40201ec sets the flag on both).",
+    "claude-fable-5": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    },
+    "claude-fable-5-1": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    },
+    "claude-fable-5-2": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    },
+    "claude-opus-5-5": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    },
+    "claude-sonnet-5-5": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    }
   }
 }
