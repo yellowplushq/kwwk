@@ -212,7 +212,7 @@ struct CompactionRecoveryTests {
             ),
             streamFn: recoveryStream(router: router)
         ))
-        #expect(agent.autoCompact?.threshold == 0.75)
+        #expect(agent.compaction?.threshold == 0.75)
         let unsubscribe = agent.subscribe { event, _ in await events.record(event) }
         defer { unsubscribe() }
 
@@ -276,7 +276,7 @@ struct CompactionRecoveryTests {
                 messages: shortHistory(model: model)
             ),
             streamFn: recoveryStream(router: router),
-            autoCompact: nil
+            compaction: nil
         ))
 
         try await agent.prompt("surface this overflow")
@@ -318,7 +318,7 @@ struct CompactionRecoveryTests {
         #expect(snapshot.summaryModels == [summaryModel.id])
         #expect(snapshot.mainModels == [mainModel.id, mainModel.id])
         #expect(agent.state.model.id == mainModel.id)
-        #expect(agent.compactionModel?.id == summaryModel.id)
+        #expect(agent.compaction?.summaryModel?.id == summaryModel.id)
     }
 
     @Test("a directly thrown provider overflow compacts and retries once")
@@ -594,11 +594,11 @@ struct CompactionRecoveryTests {
                 messages: initial
             ),
             streamFn: recoveryStream(router: router),
-            autoCompact: AgentAutoCompactOptions(
+            compaction: AgentCompactionOptions(
                 threshold: threshold,
+                summaryModel: compactionModel,
                 config: compactionConfig
-            ),
-            compactionModel: compactionModel
+            )
         ))
     }
 

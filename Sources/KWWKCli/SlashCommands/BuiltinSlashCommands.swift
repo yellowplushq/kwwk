@@ -172,7 +172,7 @@ private func handleCompactionModelCommand(_ ctx: SlashContext, _ args: String) a
     let action = args.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     switch action {
     case "status":
-        if let configured = ctx.agent.compactionModel {
+        if let configured = ctx.agent.compaction?.summaryModel {
             ctx.notify(Style.dimmed(
                 "  /compact-model: \(modelDisplay(configured)) (override)"
             ))
@@ -184,13 +184,13 @@ private func handleCompactionModelCommand(_ ctx: SlashContext, _ args: String) a
         return
 
     case "clear", "reset", "default", "off", "current":
-        guard ctx.agent.compactionModel != nil else {
+        guard ctx.agent.compaction?.summaryModel != nil else {
             ctx.notify(Style.dimmed(
                 "  /compact-model: already following /model (\(modelDisplay(ctx.agent.state.model)))"
             ))
             return
         }
-        ctx.agent.compactionModel = nil
+        ctx.agent.compaction?.summaryModel = nil
         ctx.notify(Style.dimmed(
             "  /compact-model: now following /model (\(modelDisplay(ctx.agent.state.model)))"
         ))
@@ -206,7 +206,7 @@ private func handleCompactionModelCommand(_ ctx: SlashContext, _ args: String) a
         return
     }
 
-    let selected = ctx.agent.compactionModel ?? ctx.agent.state.model
+    let selected = ctx.agent.compaction?.summaryModel ?? ctx.agent.state.model
     if ctx.sessionProviders.isLoggedOut && selected.provider.isEmpty {
         ctx.notify(Style.dimmed(
             "  /compact-model: no provider configured — /login to sign in"
@@ -231,8 +231,10 @@ private func handleCompactionModelCommand(_ ctx: SlashContext, _ args: String) a
         groupLabels: multi ? choices.groups : nil,
         currentIndex: choices.currentIndex,
         onSelect: { [agent = ctx.agent, notifyBlock = ctx.notifyBlock, modal = ctx.modal] picked in
-            let previous = agent.compactionModel
-            agent.compactionModel = picked
+            let previous = agent.compaction?.summaryModel
+            var updated = agent.compaction ?? AgentCompactionOptions(threshold: nil, preflight: false)
+            updated.summaryModel = picked
+            agent.compaction = updated
             modal.close()
             if let previous,
                previous.provider == picked.provider,
@@ -673,7 +675,7 @@ private func handleCompactCommand(_ ctx: SlashContext, _ args: String) async {
 /// retune without changing whether it is on.
 @MainActor
 private func handleIdleCompactCommand(_ ctx: SlashContext, _ args: String) async {
-    let current = IdleCompactionSettings(ctx.agent.idleCompact)
+    let current = IdleCompactionSettings(ctx.agent.compaction, model: ctx.agent.state.model)
     var settings = current
     for word in args.split(whereSeparator: \.isWhitespace).map(String.init) {
         switch word.lowercased() {
@@ -696,7 +698,7 @@ private func handleIdleCompactCommand(_ ctx: SlashContext, _ args: String) async
         }
     }
     if settings != current {
-        ctx.agent.idleCompact = settings.agentOptions(canCompact: ctx.idleCompactVeto)
+        settings.apply(to: ctx.agent, canCompact: ctx.idleCompactVeto)
     }
     ctx.notify(Style.dimmed("  /idle-compact: \(settings.summary)"))
 }
@@ -723,7 +725,10 @@ private func handleContextCommand(_ ctx: SlashContext, _ args: String) async {
         Style.dimmed("    " + renderContextBar(fraction: usage.ratio)),
         Style.dimmed("    \(usage.tokens) tokens used · \(pct)%"),
     ]
-    if let threshold = ctx.agent.autoCompact?.threshold, threshold > 0 {
+    if let compaction = ctx.agent.compaction,
+       compaction.preflight,
+       let threshold = compaction.threshold,
+       threshold > 0 {
         let thresholdPct = Int((threshold * 100).rounded(.down))
         let headroom = max(0, Int(Double(usage.window) * threshold) - usage.tokens)
         lines.append(Style.dimmed("    auto-compact at \(thresholdPct)% · ~\(headroom) tokens of headroom"))

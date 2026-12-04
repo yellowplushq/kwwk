@@ -58,7 +58,7 @@ struct AgentInitTests {
         #expect(agent.state.streamingMessage == nil)
         #expect(agent.state.pendingToolCalls.isEmpty)
         #expect(agent.state.errorMessage == nil)
-        #expect(agent.autoCompact?.threshold == 0.75)
+        #expect(agent.compaction?.threshold == 0.75)
     }
 
     @Test("honours custom initial state")
@@ -82,10 +82,10 @@ struct AgentInitTests {
 
         let agent = Agent(options: AgentOptions(
             initialState: AgentInitialState(model: registration.getModel()),
-            autoCompact: AgentAutoCompactOptions(threshold: 0.5)
+            compaction: AgentCompactionOptions(threshold: 0.5)
         ))
 
-        #expect(agent.autoCompact?.threshold == 0.5)
+        #expect(agent.compaction?.threshold == 0.5)
     }
 
     @Test("auto compact can be explicitly disabled")
@@ -95,10 +95,10 @@ struct AgentInitTests {
 
         let agent = Agent(options: AgentOptions(
             initialState: AgentInitialState(model: registration.getModel()),
-            autoCompact: nil
+            compaction: nil
         ))
 
-        #expect(agent.autoCompact == nil)
+        #expect(agent.compaction == nil)
     }
 
     @Test("state setters do not emit events")
@@ -146,14 +146,14 @@ struct AgentInitTests {
             cwd: FileManager.default.temporaryDirectory.path,
             tools: [],
             sessionId: "stable-session",
-            compactionModel: compactionModel,
+            compaction: AgentCompactionOptions(summaryModel: compactionModel),
             bashEnvironment: [:]
         )).agent
 
         #expect(agent.sessionId == "stable-session")
-        #expect(agent.autoCompact?.threshold == 0.75)
-        #expect(agent.compactionModel?.id == compactionModel.id)
-        #expect(agent.compactionModel?.provider == compactionModel.provider)
+        #expect(agent.compaction?.threshold == 0.75)
+        #expect(agent.compaction?.summaryModel?.id == compactionModel.id)
+        #expect(agent.compaction?.summaryModel?.provider == compactionModel.provider)
     }
 
     @Test("coding agent config enables independent background managers by default")
@@ -205,11 +205,11 @@ struct AgentInitTests {
             model: registration.getModel(),
             cwd: FileManager.default.temporaryDirectory.path,
             tools: [],
-            autoCompactThreshold: nil,
+            compaction: nil,
             bashEnvironment: [:]
         )).agent
 
-        #expect(agent.autoCompact == nil)
+        #expect(agent.compaction == nil)
     }
 
     @Test("coding agent does not scan skill directories unless configured")

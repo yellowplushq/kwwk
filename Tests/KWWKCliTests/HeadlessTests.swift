@@ -19,7 +19,7 @@ struct HeadlessTests {
             cwd: cwd.path,
             tools: .readOnly,
             sessionId: "headless-sink",
-            autoCompactThreshold: nil,
+            compaction: nil,
             bashEnvironment: [:]
         )
         let headless = await makeHeadlessCodingAgent(config)
@@ -65,7 +65,7 @@ struct HeadlessTests {
             backgroundManager: manager,
             subagents: [definition],
             sessionId: "headless-default",
-            autoCompactThreshold: nil,
+            compaction: nil,
             bashEnvironment: [:]
         ))
 
@@ -114,7 +114,7 @@ struct HeadlessTests {
             backgroundManager: manager,
             subagents: [.general()],
             sessionId: "headless-policy",
-            autoCompactThreshold: nil,
+            compaction: nil,
             bashEnvironment: [:]
         )
 

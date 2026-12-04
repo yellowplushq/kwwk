@@ -207,7 +207,7 @@ struct CompactCommandTests {
                 model: faux.getModel(),
                 messages: messages
             ),
-            autoCompact: AgentAutoCompactOptions(
+            compaction: AgentCompactionOptions(
                 config: AgentContextCompactionConfig(minMessages: 10)
             )
         ))

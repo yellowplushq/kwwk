@@ -54,7 +54,7 @@ func runCodingTUIInternal(
         ),
         sessionId: initialSessionId,
         authResolver: authResolver,
-        autoCompactThreshold: autoCompactThreshold,
+        compaction: autoCompactThreshold.map { AgentCompactionOptions(threshold: $0) },
         bashEnvironment: environment,
         bashShellPath: cliShellPath(environment: environment),
         subagentTranscriptStore: sessionStore.subagentTranscripts
@@ -770,9 +770,7 @@ func runCodingTUIInternal(
             ),
             sessionId: newSessionId,
             authResolver: outgoing.authResolver ?? authResolver,
-            autoCompactThreshold: outgoing.autoCompact?.threshold ?? autoCompactThreshold,
-            autoCompactConfig: outgoing.autoCompact?.config ?? .init(),
-            compactionModel: outgoing.compactionModel,
+            compaction: outgoing.compaction ?? autoCompactThreshold.map { AgentCompactionOptions(threshold: $0) },
             bashEnvironment: environment,
             bashShellPath: cliShellPath(environment: environment),
             subagentTranscriptStore: sessionStore.subagentTranscripts
@@ -1010,7 +1008,7 @@ func runCodingTUIInternal(
     }
     slashContext.idleCompactVeto = idleCompactVeto
     slashContext.flashNotice = { text in flashNotice(text, transientNoticeSeconds) }
-    agent.idleCompact = idleCompaction.agentOptions(canCompact: idleCompactVeto)
+    idleCompaction.apply(to: agent, canCompact: idleCompactVeto)
     runner.onInputActivity = { agentBox.agent.noteIdleActivity() }
 
     // --- keybindings ----------------------------------------------------

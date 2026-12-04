@@ -86,14 +86,10 @@ public struct CodingAgentConfig: Sendable {
     public var subagentTranscriptStore: SessionStore?
     public var sessionId: String
     public var authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?
-    public var autoCompactThreshold: Double?
-    public var autoCompactConfig: AgentContextCompactionConfig
-    /// Idle-time compaction for the main agent; `nil` (default) disables it.
-    /// Subagents never idle-compact.
-    public var idleCompact: AgentIdleCompactOptions?
-    /// Optional model dedicated to compaction summaries. `nil` follows
-    /// `model`, including later runtime model switches.
-    public var compactionModel: Model?
+    /// Unified compaction policy for the main agent (`nil` disables automatic
+    /// and background compaction). Subagents derive their policy via
+    /// `forSubagent(backgroundManager:)` (preflight/overflow only).
+    public var compaction: AgentCompactionOptions?
     /// Soft foreground timeout for bash commands. The command auto-moves to
     /// the background on this deadline when a `backgroundManager` is attached.
     public var bashDefaultTimeoutSeconds: Int
@@ -126,10 +122,7 @@ public struct CodingAgentConfig: Sendable {
         allowedSubagentModels: [Model] = [],
         sessionId: String = UUID().uuidString,
         authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)? = nil,
-        autoCompactThreshold: Double? = 0.75,
-        autoCompactConfig: AgentContextCompactionConfig = .init(),
-        idleCompact: AgentIdleCompactOptions? = nil,
-        compactionModel: Model? = nil,
+        compaction: AgentCompactionOptions? = AgentCompactionOptions(),
         bashEnvironment: [String: String],
         bashDefaultTimeoutSeconds: Int = 120,
         bashMaxTimeoutSeconds: Int = 600,
@@ -153,10 +146,7 @@ public struct CodingAgentConfig: Sendable {
         self.subagentTranscriptStore = subagentTranscriptStore
         self.sessionId = sessionId
         self.authResolver = authResolver
-        self.autoCompactThreshold = autoCompactThreshold
-        self.autoCompactConfig = autoCompactConfig
-        self.idleCompact = idleCompact
-        self.compactionModel = compactionModel
+        self.compaction = compaction
         self.bashDefaultTimeoutSeconds = bashDefaultTimeoutSeconds
         self.bashMaxTimeoutSeconds = bashMaxTimeoutSeconds
         self.maxTaskTimeoutSeconds = maxTaskTimeoutSeconds
@@ -228,12 +218,12 @@ public func makeCodingAgent(_ config: CodingAgentConfig) async -> CodingAgent {
     }
     let availableSkills = Skills.load(directories: config.skillDirectories).skills
 
-    let autoCompact = config.autoCompactThreshold.map {
-        AgentAutoCompactOptions(
-            threshold: $0,
-            config: config.autoCompactConfig,
-            backgroundManager: bgManager
-        )
+    let resolvedCompaction: AgentCompactionOptions? = config.compaction.map { options in
+        var copy = options
+        if copy.backgroundManager == nil {
+            copy.backgroundManager = bgManager
+        }
+        return copy
     }
 
     var tools = buildCodingToolList(
@@ -259,8 +249,7 @@ public func makeCodingAgent(_ config: CodingAgentConfig) async -> CodingAgent {
         fallbackMaxTurns: nil,
         fallbackBeforeToolCall: nil,
         fallbackAfterToolCall: nil,
-        fallbackAutoCompact: autoCompact,
-        fallbackCompactionModel: config.compactionModel,
+        fallbackCompaction: resolvedCompaction,
         fallbackAuthResolver: config.authResolver,
         projectContextFiles: config.contextFiles,
         availableSkills: availableSkills,
@@ -307,9 +296,7 @@ public func makeCodingAgent(_ config: CodingAgentConfig) async -> CodingAgent {
         ),
         sessionId: sessionId,
         cwd: cwd,
-        autoCompact: autoCompact,
-        idleCompact: config.idleCompact,
-        compactionModel: config.compactionModel,
+        compaction: resolvedCompaction,
         authResolver: config.authResolver
     ))
     subagentParent.attach(agent)

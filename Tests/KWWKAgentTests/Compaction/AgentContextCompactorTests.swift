@@ -467,7 +467,7 @@ struct AgentContextCompactorTests {
                 ))
                 return pair.stream
             },
-            compactionModel: summaryModel,
+            compaction: AgentCompactionOptions(summaryModel: summaryModel),
             authResolver: { model, sessionId in
                 await capture.recordAuth(model: model, sessionId: sessionId)
                 return ResolvedProviderAuth(token: "summary-token", scheme: .bearer)
@@ -488,7 +488,7 @@ struct AgentContextCompactorTests {
         #expect(snapshot.maxTokens[0] == nil)
         #expect(agent.state.model.id == mainModel.id)
         #expect(agent.state.model.provider == mainModel.provider)
-        #expect(agent.compactionModel?.id == summaryModel.id)
+        #expect(agent.compaction?.summaryModel?.id == summaryModel.id)
         #expect(text(from: agent.state.messages.first).contains("summary from dedicated model"))
     }
 
@@ -535,7 +535,7 @@ struct AgentContextCompactorTests {
         let snapshot = await capture.snapshot()
 
         #expect(outcome == .compacted(messagesCompacted: 2, hasRunningTasksLedger: false))
-        #expect(agent.compactionModel == nil)
+        #expect(agent.compaction?.summaryModel == nil)
         #expect(snapshot.streamModelIds == [switchedModel.id])
         #expect(snapshot.maxTokens.count == 1)
         #expect(snapshot.maxTokens[0] == nil)
@@ -575,7 +575,7 @@ struct AgentContextCompactorTests {
                 ))
                 return pair.stream
             },
-            compactionModel: codexModel
+            compaction: AgentCompactionOptions(summaryModel: codexModel)
         ))
 
         let outcome = await AgentContextCompactor.compactAgent(
@@ -1055,7 +1055,7 @@ struct AgentContextCompactorTests {
                 return pair.stream
             }
         ))
-        #expect(agent.autoCompact?.threshold == 0.75)
+        #expect(agent.compaction?.threshold == 0.75)
         let events = CompactEventLog()
         let unsubscribe = agent.subscribe { event, _ in
             await events.record(event)

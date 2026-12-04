@@ -50,8 +50,7 @@ func copyAgentRuntimePreferences(from source: Agent, to destination: Agent) {
     destination.convertToLlm = source.convertToLlm
     destination.transformContext = source.transformContext
     destination.betweenTurns = source.betweenTurns
-    destination.compactionModel = source.compactionModel
-    destination.idleCompact = source.idleCompact
+    destination.compaction = source.compaction
     destination.routeCoordinator = source.routeCoordinator
 }
 

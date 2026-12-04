@@ -1,20 +1,21 @@
 import Foundation
+import KWWKAI
 import KWWKAgent
 
-/// CLI-side knobs for the agent's idle compaction (`Agent.idleCompact`). Off
-/// by default; enabled with `--idle-compact` or `/idle-compact on`.
+/// CLI-side knobs for the agent's idle compaction (`AgentCompactionOptions.idle`).
+/// Off by default; enabled with `--idle-compact` or `/idle-compact on`.
 struct IdleCompactionSettings: Equatable, Sendable {
     static let delayRange = 60...3600
-    static let defaultThreshold = AgentIdleCompactThreshold.ratio(0.5)
+    static let defaultThreshold = AgentCompactionThreshold.ratio(0.5)
     static let defaultDelaySeconds = 300
 
     var enabled: Bool
-    var threshold: AgentIdleCompactThreshold
+    var threshold: AgentCompactionThreshold
     private(set) var delaySeconds: Int
 
     init(
         enabled: Bool = false,
-        threshold: AgentIdleCompactThreshold = IdleCompactionSettings.defaultThreshold,
+        threshold: AgentCompactionThreshold = IdleCompactionSettings.defaultThreshold,
         delaySeconds: Int = IdleCompactionSettings.defaultDelaySeconds
     ) {
         self.enabled = enabled
@@ -30,22 +31,48 @@ struct IdleCompactionSettings: Equatable, Sendable {
         min(max(seconds, delayRange.lowerBound), delayRange.upperBound)
     }
 
-    init(_ options: AgentIdleCompactOptions?) {
+    init(_ compaction: AgentCompactionOptions?, model: Model? = nil) {
+        guard let compaction, let idle = compaction.idle else {
+            self.init(enabled: false)
+            return
+        }
+        let delay: TimeInterval
+        switch idle.schedule {
+        case .afterIdle(let seconds):
+            delay = seconds
+        case .beforeCacheExpiry(let leadTime, let maxDelay):
+            let ttl = model.flatMap { compaction.promptCache.resolvedTTLSeconds(for: $0) }
+                ?? SessionRouteCoordinator.defaultCacheTTLSeconds
+            let preExpiry = max(0, ttl - max(0, leadTime))
+            delay = maxDelay.map { min(preExpiry, max(0, $0)) } ?? preExpiry
+        }
         self.init(
-            enabled: options != nil,
-            threshold: options?.threshold ?? Self.defaultThreshold,
-            delaySeconds: Int(options?.delay ?? TimeInterval(Self.defaultDelaySeconds))
+            enabled: true,
+            threshold: compaction.opportunisticThreshold,
+            delaySeconds: Int(delay)
         )
     }
 
-    /// `canCompact` is the host's veto; it survives retuning unchanged.
-    func agentOptions(canCompact: (@Sendable () async -> Bool)?) -> AgentIdleCompactOptions? {
-        guard enabled else { return nil }
-        return AgentIdleCompactOptions(
-            threshold: threshold,
-            delay: TimeInterval(delaySeconds),
-            canCompact: canCompact
-        )
+    /// Apply these CLI idle-compaction settings onto `agent.compaction`,
+    /// preserving preflight threshold, summary model, and other knobs.
+    func apply(
+        to agent: Agent,
+        canCompact: (@Sendable () async -> Bool)?
+    ) {
+        if enabled {
+            var updated = agent.compaction ?? AgentCompactionOptions(threshold: nil, preflight: false)
+            updated.opportunisticThreshold = threshold
+            updated.idle = AgentIdleCompactionPolicy(schedule: .afterIdle(TimeInterval(delaySeconds)))
+            updated.canCompact = canCompact
+            agent.compaction = updated
+        } else if var existing = agent.compaction {
+            existing.idle = nil
+            if !existing.preflight && !existing.coldCacheOnWake && existing.postRun == nil && existing.summaryModel == nil {
+                agent.compaction = nil
+            } else {
+                agent.compaction = existing
+            }
+        }
     }
 
     var summary: String {
@@ -54,6 +81,7 @@ struct IdleCompactionSettings: Equatable, Sendable {
         switch threshold {
         case .ratio(let ratio): level = "\(Int((ratio * 100).rounded()))% ctx"
         case .tokens(let tokens): level = "\(formatIdleTokens(tokens)) tokens"
+        case .fractionOfHard(let fraction): level = "\(Int((fraction * 100).rounded()))% of hard"
         }
         return "on · at \(level) · after \(formatIdleDelay(delaySeconds)) idle"
     }
@@ -89,7 +117,7 @@ func formatIdleTokens(_ tokens: Int) -> String {
 /// Parse a threshold: `50%`, `50`, or `0.5` is a window ratio; a `k` suffix
 /// (`150k`, `1.5k`) is an absolute token count. Bare numbers of 100 or more
 /// are left for the delay parser.
-func parseIdleThreshold(_ raw: String) -> AgentIdleCompactThreshold? {
+func parseIdleThreshold(_ raw: String) -> AgentCompactionThreshold? {
     let text = raw.lowercased()
     if text.hasSuffix("k") {
         guard let value = Double(text.dropLast()), value.isFinite, value > 0,

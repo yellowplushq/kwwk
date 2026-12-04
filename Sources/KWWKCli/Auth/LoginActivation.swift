@@ -130,9 +130,9 @@ func performLogout(_ ctx: SlashContext, _ args: String, store: OAuthStore) async
     await APIRegistry.shared.unregisterScope(scope)
     if let ar = ctx.authResolvers { await ar.remove(scope: scope) }
     ctx.sessionProviders.remove(storeId: target)
-    let resetCompactionModel = ctx.agent.compactionModel?.provider == scope
+    let resetCompactionModel = ctx.agent.compaction?.summaryModel?.provider == scope
     if resetCompactionModel {
-        ctx.agent.compactionModel = nil
+        ctx.agent.compaction?.summaryModel = nil
     }
     let compactionSuffix = resetCompactionModel
         ? "; compaction model now follows /model"

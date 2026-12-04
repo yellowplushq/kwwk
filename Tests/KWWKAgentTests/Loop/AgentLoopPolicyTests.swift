@@ -32,7 +32,7 @@ struct AgentLoopPolicyTests {
                 _ = await calls.next()
                 return nil
             },
-            autoCompact: AgentAutoCompactOptions(threshold: 0.99)
+            compaction: AgentCompactionOptions(threshold: 0.99)
         ))
 
         try await agent.prompt("exercise custom between-turn hook")

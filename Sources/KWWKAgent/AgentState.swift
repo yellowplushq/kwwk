@@ -198,6 +198,10 @@ public final class AgentState: Sendable {
         }
     }
 
+    var contextRevision: UInt64 {
+        state.withLockedValue { $0.contextRevision }
+    }
+
     var modelRevision: UInt64 {
         state.withLockedValue { $0.modelRevision }
     }

@@ -19,14 +19,14 @@ struct NewSessionResetTests {
         )
         let source = Agent(options: AgentOptions(
             initialState: AgentInitialState(model: faux.getModel()),
-            compactionModel: summaryModel
+            compaction: AgentCompactionOptions(summaryModel: summaryModel)
         ))
         let destination = Agent(initialState: AgentInitialState(model: faux.getModel()))
 
         copyAgentRuntimePreferences(from: source, to: destination)
 
-        #expect(destination.compactionModel?.id == summaryModel.id)
-        #expect(destination.compactionModel?.provider == summaryModel.provider)
+        #expect(destination.compaction?.summaryModel?.id == summaryModel.id)
+        #expect(destination.compaction?.summaryModel?.provider == summaryModel.provider)
         #expect(destination.state.model.id == source.state.model.id)
     }
 

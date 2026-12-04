@@ -16,8 +16,7 @@ public func createAgentTool(
     parentMaxTurns: Int? = nil,
     parentBeforeToolCall: BeforeToolCallHook? = nil,
     parentAfterToolCall: AfterToolCallHook? = nil,
-    parentAutoCompact: AgentAutoCompactOptions? = AgentAutoCompactOptions(),
-    parentCompactionModel: Model? = nil,
+    parentCompaction: AgentCompactionOptions? = AgentCompactionOptions(),
     projectContextFiles: [(path: String, content: String)] = [],
     availableSkills: [Skill] = [],
     parentFileAccessPolicy: FileAccessPolicy = .unrestricted,
@@ -43,8 +42,7 @@ public func createAgentTool(
         maxTurns: parentMaxTurns,
         beforeToolCall: parentBeforeToolCall,
         afterToolCall: parentAfterToolCall,
-        autoCompact: parentAutoCompact,
-        compactionModel: parentCompactionModel,
+        compaction: parentCompaction,
         authResolver: authResolver,
         projectContextFiles: projectContextFiles,
         availableSkills: availableSkills,
@@ -98,8 +96,7 @@ public func createAgentTool(
         fallbackMaxTurns: parentAgent.maxTurns,
         fallbackBeforeToolCall: parentAgent.beforeToolCall,
         fallbackAfterToolCall: parentAgent.afterToolCall,
-        fallbackAutoCompact: parentAgent.autoCompact,
-        fallbackCompactionModel: parentAgent.compactionModel,
+        fallbackCompaction: parentAgent.compaction,
         fallbackAuthResolver: parentAgent.authResolver ?? fallbackAuthResolver,
         projectContextFiles: projectContextFiles,
         availableSkills: availableSkills,
@@ -132,8 +129,7 @@ internal struct SubagentParentSnapshot: Sendable {
     var maxTurns: Int?
     var beforeToolCall: BeforeToolCallHook?
     var afterToolCall: AfterToolCallHook?
-    var autoCompact: AgentAutoCompactOptions?
-    var compactionModel: Model?
+    var compaction: AgentCompactionOptions?
     var authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?
     var projectContextFiles: [(path: String, content: String)]
     var availableSkills: [Skill]
@@ -160,8 +156,7 @@ internal final class SubagentParentBox: @unchecked Sendable {
     private let fallbackMaxTurns: Int?
     private let fallbackBeforeToolCall: BeforeToolCallHook?
     private let fallbackAfterToolCall: AfterToolCallHook?
-    private let fallbackAutoCompact: AgentAutoCompactOptions?
-    private let fallbackCompactionModel: Model?
+    private let fallbackCompaction: AgentCompactionOptions?
     private let fallbackAuthResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?
     private let projectContextFiles: [(path: String, content: String)]
     private let availableSkills: [Skill]
@@ -179,8 +174,7 @@ internal final class SubagentParentBox: @unchecked Sendable {
         fallbackMaxTurns: Int?,
         fallbackBeforeToolCall: BeforeToolCallHook?,
         fallbackAfterToolCall: AfterToolCallHook?,
-        fallbackAutoCompact: AgentAutoCompactOptions?,
-        fallbackCompactionModel: Model?,
+        fallbackCompaction: AgentCompactionOptions?,
         fallbackAuthResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?,
         projectContextFiles: [(path: String, content: String)],
         availableSkills: [Skill],
@@ -197,8 +191,7 @@ internal final class SubagentParentBox: @unchecked Sendable {
         self.fallbackMaxTurns = fallbackMaxTurns
         self.fallbackBeforeToolCall = fallbackBeforeToolCall
         self.fallbackAfterToolCall = fallbackAfterToolCall
-        self.fallbackAutoCompact = fallbackAutoCompact
-        self.fallbackCompactionModel = fallbackCompactionModel
+        self.fallbackCompaction = fallbackCompaction
         self.fallbackAuthResolver = fallbackAuthResolver
         self.projectContextFiles = projectContextFiles
         self.availableSkills = availableSkills
@@ -223,8 +216,7 @@ internal final class SubagentParentBox: @unchecked Sendable {
                     maxTurns: fallbackMaxTurns,
                     beforeToolCall: fallbackBeforeToolCall,
                     afterToolCall: fallbackAfterToolCall,
-                    autoCompact: fallbackAutoCompact,
-                    compactionModel: fallbackCompactionModel,
+                    compaction: fallbackCompaction,
                     authResolver: fallbackAuthResolver,
                     projectContextFiles: projectContextFiles,
                     availableSkills: availableSkills,
@@ -247,8 +239,7 @@ internal final class SubagentParentBox: @unchecked Sendable {
                 maxTurns: agent.maxTurns,
                 beforeToolCall: agent.beforeToolCall ?? fallbackBeforeToolCall,
                 afterToolCall: agent.afterToolCall ?? fallbackAfterToolCall,
-                autoCompact: agent.autoCompact,
-                compactionModel: agent.compactionModel,
+                compaction: agent.compaction,
                 authResolver: agent.authResolver ?? fallbackAuthResolver,
                 projectContextFiles: projectContextFiles,
                 availableSkills: availableSkills,
@@ -1597,8 +1588,7 @@ public struct SubagentRunner: Sendable {
         parentMaxTurns: Int? = nil,
         parentBeforeToolCall: BeforeToolCallHook? = nil,
         parentAfterToolCall: AfterToolCallHook? = nil,
-        parentAutoCompact: AgentAutoCompactOptions? = AgentAutoCompactOptions(),
-        parentCompactionModel: Model? = nil,
+        parentCompaction: AgentCompactionOptions? = AgentCompactionOptions(),
         projectContextFiles: [(path: String, content: String)] = [],
         availableSkills: [Skill] = [],
         parentFileAccessPolicy: FileAccessPolicy = .unrestricted,
@@ -1623,8 +1613,7 @@ public struct SubagentRunner: Sendable {
             maxTurns: parentMaxTurns,
             beforeToolCall: parentBeforeToolCall,
             afterToolCall: parentAfterToolCall,
-            autoCompact: parentAutoCompact,
-            compactionModel: parentCompactionModel,
+            compaction: parentCompaction,
             authResolver: authResolver,
             projectContextFiles: projectContextFiles,
             availableSkills: availableSkills,
@@ -1676,8 +1665,7 @@ public struct SubagentRunner: Sendable {
             fallbackMaxTurns: parentAgent.maxTurns,
             fallbackBeforeToolCall: parentAgent.beforeToolCall,
             fallbackAfterToolCall: parentAgent.afterToolCall,
-            fallbackAutoCompact: parentAgent.autoCompact,
-            fallbackCompactionModel: parentAgent.compactionModel,
+            fallbackCompaction: parentAgent.compaction,
             fallbackAuthResolver: parentAgent.authResolver ?? fallbackAuthResolver,
             projectContextFiles: projectContextFiles,
             availableSkills: availableSkills,
@@ -2253,11 +2241,7 @@ internal struct SubagentInvocationRunner: Sendable {
             ),
             beforeToolCall: parent.beforeToolCall,
             afterToolCall: parent.afterToolCall,
-            autoCompact: inheritedAutoCompact(
-                parent.autoCompact,
-                backgroundManager: backgroundManager
-            ),
-            compactionModel: parent.compactionModel,
+            compaction: parent.compaction?.forSubagent(backgroundManager: backgroundManager),
             authResolver: parent.authResolver
         )
         // Keep the configured cap, but spend its last turn synthesizing a
@@ -2972,15 +2956,6 @@ private func resolveModelString(
     throw CodingToolError.invalidArgument(
         "agent: model override '\(value)' is not an allowed catalog model for provider '\(parent.provider)'"
     )
-}
-
-private func inheritedAutoCompact(
-    _ parent: AgentAutoCompactOptions?,
-    backgroundManager: BackgroundTaskManager?
-) -> AgentAutoCompactOptions? {
-    guard var inherited = parent else { return nil }
-    inherited.backgroundManager = backgroundManager
-    return inherited
 }
 
 private func adoptRuntimeFields(from current: Model, into picked: Model) -> Model {

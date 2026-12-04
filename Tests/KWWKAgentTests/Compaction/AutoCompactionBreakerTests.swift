@@ -113,7 +113,7 @@ struct AutoCompactionBreakerTests {
             try await agent.prompt("turn 1")
             #expect(await router.snapshot().summaryCalls == 1)
 
-            agent.compactionModel = summaryModelB
+            agent.compaction?.summaryModel = summaryModelB
             #expect(agent.autoCompactionBreakerState == nil)
             await router.setSummaryAction(.succeed)
             try await agent.prompt("turn 2")
@@ -256,15 +256,16 @@ struct AutoCompactionBreakerTests {
                 pair.continuation.end(message)
                 return pair.stream
             },
-            autoCompact: AgentAutoCompactOptions(
+            compaction: AgentCompactionOptions(
                 threshold: 0.5,
+                opportunisticThreshold: .ratio(0.01),
+                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(3_600)),
                 config: AgentContextCompactionConfig(
                     minMessages: 1,
                     summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),
                     useNativeCompaction: false
                 )
-            ),
-            idleCompact: AgentIdleCompactOptions(threshold: .ratio(0.01), delay: 3_600)
+            )
         ))
         defer { agent.retire() }
         let unsubscribe = agent.subscribe { event, _ in await events.record(event) }
@@ -437,7 +438,7 @@ struct AutoCompactionBreakerTests {
                 ))
                 return pair.stream
             },
-            autoCompact: AgentAutoCompactOptions(
+            compaction: AgentCompactionOptions(
                 threshold: 0.5,
                 config: AgentContextCompactionConfig(
                     minMessages: 1,
@@ -511,8 +512,8 @@ struct AutoCompactionBreakerTests {
         #expect(await router.snapshot().summaryCalls == 2)
         #expect(agent.autoCompactionBreakerState?.category == .refusal)
 
-        // Reassigning `autoCompact` clears breaker immediately.
-        agent.autoCompact = agent.autoCompact
+        // Reassigning `compaction` clears breaker immediately.
+        agent.compaction = agent.compaction
         #expect(agent.autoCompactionBreakerState == nil)
     }
 
@@ -548,7 +549,7 @@ struct AutoCompactionBreakerTests {
                 ))
                 return pair.stream
             },
-            autoCompact: AgentAutoCompactOptions(
+            compaction: AgentCompactionOptions(
                 threshold: 0.5,
                 config: AgentContextCompactionConfig(
                     minMessages: 1,
@@ -741,31 +742,27 @@ struct AutoCompactionBreakerTests {
                 pair.continuation.end(message)
                 return pair.stream
             },
-            autoCompact: AgentAutoCompactOptions(
+            compaction: AgentCompactionOptions(
                 threshold: 0.5,
+                opportunisticThreshold: .ratio(0.01),
+                idle: AgentIdleCompactionPolicy(schedule: .afterIdle(0.01)),
                 config: AgentContextCompactionConfig(
                     minMessages: 1,
                     summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),
                     useNativeCompaction: false
-                )
+                ),
+                canCompact: {
+                    canCompactCalls.increment()
+                    return true
+                }
             )
         ))
         defer { agent.retire() }
 
-        // Preflight trips the `.refusal` breaker first.
+        // Preflight trips the `.refusal` breaker first; finishRun() then arms the 10ms idle timer.
         try await agent.prompt("turn 1")
         #expect(await router.snapshot().summaryCalls == 1)
         #expect(agent.autoCompactionBreakerState?.category == .refusal)
-
-        // Now arm a fast 10ms idle timer while the breaker is tripped.
-        agent.idleCompact = AgentIdleCompactOptions(
-            threshold: .ratio(0.01),
-            delay: 0.01,
-            canCompact: {
-                canCompactCalls.increment()
-                return true
-            }
-        )
 
         // Wait well beyond the 10ms idle delay: the scheduled timer fires once, skips BEFORE
         // `canCompact`/`withMaintenance`, does NOT re-arm, and preserves the preflight breaker.
@@ -967,7 +964,7 @@ struct AutoCompactionBreakerTests {
                 pair.continuation.end(message)
                 return pair.stream
             },
-            autoCompact: AgentAutoCompactOptions(
+            compaction: AgentCompactionOptions(
                 threshold: threshold,
                 config: AgentContextCompactionConfig(
                     minMessages: 1,

@@ -27,7 +27,7 @@ func performCompact(
             agent: agent,
             backgroundManager: backgroundManager,
             sessionId: sessionId,
-            config: agent.autoCompact?.config ?? AgentContextCompactionConfig(),
+            config: agent.compaction?.config ?? AgentContextCompactionConfig(),
             // `withMaintenance` is the authoritative ownership guard. Skip
             // the secondary streaming check while that ownership is held.
             ignoreStreaming: true,

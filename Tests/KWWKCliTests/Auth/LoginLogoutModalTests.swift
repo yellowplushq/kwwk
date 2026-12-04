@@ -430,7 +430,7 @@ struct LoginLogoutModalTests {
                 template: template
             ))
             ctx.agent.state.model = template
-            ctx.agent.compactionModel = template
+            ctx.agent.compaction?.summaryModel = template
 
             await performLogout(ctx, "openrouter", store: store)
 
@@ -439,7 +439,7 @@ struct LoginLogoutModalTests {
             // Back on the sentinel: empty id/provider, gated until the next /login.
             #expect(ctx.agent.state.model.provider.isEmpty)
             #expect(ctx.agent.state.model.id.isEmpty)
-            #expect(ctx.agent.compactionModel == nil)
+            #expect(ctx.agent.compaction?.summaryModel == nil)
             #expect(harness.notified.contains("no providers left; /login to sign in"))
             #expect(harness.notified.contains("compaction model now follows /model"))
 

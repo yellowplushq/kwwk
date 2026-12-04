@@ -192,7 +192,7 @@ for line in sys.stdin:
                 sessionId: sessionId,
                 cwd: sandbox.cwd,
                 maxTurns: 8,
-                autoCompact: nil,
+                compaction: nil,
                 authResolver: resolved.authResolver
             ))
             runtime.attach(to: agent, messages: [])
@@ -238,7 +238,7 @@ for line in sys.stdin:
                     sessionId: sessionId,
                     cwd: sandbox.cwd,
                     maxTurns: 8,
-                    autoCompact: nil,
+                    compaction: nil,
                     authResolver: resolved.authResolver
                 ))
                 // No waiting: the restored tool is declared before its server connects.
@@ -299,7 +299,7 @@ struct LiveCacheBaselineTests {
                 ),
                 sessionId: sessionId,
                 maxTurns: 6,
-                autoCompact: nil,
+                compaction: nil,
                 authResolver: resolved.authResolver
             ))
             let recorder = LiveMCPToolSearchTests.Recorder()

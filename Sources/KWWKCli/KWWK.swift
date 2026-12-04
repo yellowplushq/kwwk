@@ -41,7 +41,7 @@ public enum KWWK {
         builtinSubagents: BuiltinSubagentSelection = .all,
         autoCompactThreshold: Double? = 0.75,
         idleCompact: Bool = false,
-        idleCompactThreshold: AgentIdleCompactThreshold = .ratio(0.5),
+        idleCompactThreshold: AgentCompactionThreshold = .ratio(0.5),
         idleCompactDelaySeconds: Int = 300,
         thinkingLevel: ThinkingLevel = .medium,
         modelOverride: String? = nil,

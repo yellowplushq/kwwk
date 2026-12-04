@@ -22,7 +22,7 @@ struct CompactionModelCommandTests {
         #expect(harness.notified.contains("main"))
         #expect(harness.notified.contains("follows /model"))
 
-        ctx.agent.compactionModel = summary
+        ctx.agent.compaction?.summaryModel = summary
         harness.notifiedLines.removeAll()
         await registry.find("compact-model")?.handler(ctx, "status")
         #expect(harness.notified.contains("summary"))
@@ -30,7 +30,7 @@ struct CompactionModelCommandTests {
 
         harness.notifiedLines.removeAll()
         await registry.find("compact-model")?.handler(ctx, "clear")
-        #expect(ctx.agent.compactionModel == nil)
+        #expect(ctx.agent.compaction?.summaryModel == nil)
         #expect(ctx.agent.state.model.id == main.id)
         #expect(harness.notified.contains("now following /model"))
     }
@@ -76,9 +76,9 @@ struct CompactionModelCommandTests {
         #expect(!ctx.modal.isOpen)
         #expect(ctx.agent.state.model.id == main.id)
         #expect(ctx.agent.state.model.provider == main.provider)
-        #expect(ctx.agent.compactionModel?.id == summary.id)
-        #expect(ctx.agent.compactionModel?.provider == summary.provider)
-        #expect(ctx.agent.compactionModel?.baseURL == summary.baseURL)
+        #expect(ctx.agent.compaction?.summaryModel?.id == summary.id)
+        #expect(ctx.agent.compaction?.summaryModel?.provider == summary.provider)
+        #expect(ctx.agent.compaction?.summaryModel?.baseURL == summary.baseURL)
         #expect(harness.notified.contains("summaries now use summary"))
         #expect(harness.notified.contains("summary-provider"))
     }

@@ -1029,7 +1029,7 @@ struct SessionStoreTests {
                 pair.continuation.end(message)
                 return pair.stream
             },
-            autoCompact: AgentAutoCompactOptions(
+            compaction: AgentCompactionOptions(
                 threshold: 0.5,
                 config: AgentContextCompactionConfig(minMessages: 1)
             )
@@ -1101,7 +1101,7 @@ struct SessionStoreTests {
                     pair.continuation.end(message)
                     return pair.stream
                 },
-                autoCompact: AgentAutoCompactOptions(
+                compaction: AgentCompactionOptions(
                     threshold: 0.5,
                     config: AgentContextCompactionConfig(minMessages: 1)
                 )
@@ -1191,7 +1191,7 @@ struct SessionStoreTests {
                     pair.continuation.end(message)
                     return pair.stream
                 },
-                autoCompact: AgentAutoCompactOptions(
+                compaction: AgentCompactionOptions(
                     threshold: 0.5,
                     config: AgentContextCompactionConfig(minMessages: 1)
                 )

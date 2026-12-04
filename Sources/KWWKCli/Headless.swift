@@ -55,7 +55,7 @@ func runHeadlessInternal(
         subagents: defaultCLISubagents(for: tools, selection: builtinSubagents),
         sessionId: sessionId,
         authResolver: resolved.authResolver,
-        autoCompactThreshold: 0.75,
+        compaction: AgentCompactionOptions(threshold: 0.75),
         bashEnvironment: environment,
         bashShellPath: cliShellPath(environment: environment),
         subagentTranscriptStore: store.subagentTranscripts

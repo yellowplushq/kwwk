@@ -115,10 +115,14 @@ struct CompactionSavingsTests {
                 }
                 return Self.reply("done", model: model)
             },
-            autoCompact: AgentAutoCompactOptions(config: .init(nativeCompaction: { _, _, _, _ in
-                Issue.record("native compaction must not run on a cold cache")
-                return nil
-            }), coldCacheIdle: 330)
+            compaction: AgentCompactionOptions(
+                coldCacheOnWake: true,
+                promptCache: AgentPromptCachePolicy(ttl: .fixed(330), expiryMargin: 0),
+                config: .init(nativeCompaction: { _, _, _, _ in
+                    Issue.record("native compaction must not run on a cold cache")
+                    return nil
+                })
+            )
         ))
         try await agent.prompt("continue")
         #expect(await summaries.options.isEmpty == !compacts)

@@ -29,85 +29,6 @@ public struct AgentInitialState: Sendable {
     }
 }
 
-public struct AgentAutoCompactOptions: Sendable {
-    public var threshold: Double?
-    public var config: AgentContextCompactionConfig
-    public var backgroundManager: BackgroundTaskManager?
-    /// Seconds since the last assistant message after which the prompt cache
-    /// counts as expired (its TTL plus a margin). A request then compacts
-    /// first, by summary, once the context reaches 2/3 of `threshold`: it
-    /// would re-write the whole context to the cache anyway. `nil` is off.
-    public var coldCacheIdle: TimeInterval?
-
-    public init(
-        threshold: Double? = 0.75,
-        config: AgentContextCompactionConfig = .init(),
-        backgroundManager: BackgroundTaskManager? = nil,
-        coldCacheIdle: TimeInterval? = nil
-    ) {
-        self.threshold = threshold
-        self.config = config
-        self.backgroundManager = backgroundManager
-        self.coldCacheIdle = coldCacheIdle
-    }
-}
-
-/// Compact the transcript after the agent has sat idle for a while, so the
-/// next prompt starts from a small context instead of re-sending (and, once
-/// the provider's prompt cache has expired, re-billing) a large one.
-///
-/// The countdown starts whenever the agent becomes idle — a run or a
-/// maintenance window ends — and is cancelled by the next run. Hosts with
-/// their own notion of activity (keystrokes, an open dialog) push it back with
-/// `Agent.noteIdleActivity()` and veto a due compaction with `canCompact`.
-///
-/// An agent waiting on background tasks is not idle: if
-/// `autoCompact.backgroundManager` reports active tasks for the session, the
-/// compaction is skipped so their completion notifications continue from the
-/// full context. Idle compaction reuses `autoCompact`'s compaction config and
-/// reports through the same `compactStart` / `compactEnd` events.
-/// How full the context must be before an idle agent is compacted.
-public enum AgentIdleCompactThreshold: Sendable, Equatable {
-    /// Fraction of the current model's context window, e.g. `0.5`.
-    case ratio(Double)
-    /// Absolute estimated prompt tokens, independent of the model's window —
-    /// the natural unit when the concern is the cost of re-sending an uncached
-    /// prompt. A value above the window never triggers.
-    case tokens(Int)
-
-    func isReached(by usage: AgentContextUsage) -> Bool {
-        switch self {
-        case .ratio(let ratio):
-            guard ratio.isFinite, ratio > 0, usage.window > 0 else { return false }
-            return usage.ratio >= ratio
-        case .tokens(let tokens):
-            return tokens > 0 && usage.tokens >= tokens
-        }
-    }
-}
-
-public struct AgentIdleCompactOptions: Sendable {
-    /// Typically lower than `AgentAutoCompactOptions.threshold`: idle time is
-    /// free, a turn blocked on compaction is not.
-    public var threshold: AgentIdleCompactThreshold
-    /// Seconds of inactivity before compacting.
-    public var delay: TimeInterval
-    /// Host veto, consulted once the delay has elapsed and the built-in checks
-    /// passed. Return `false` to skip this idle period (for example while the
-    /// user has an unsent draft). The next activity re-arms the countdown.
-    public var canCompact: (@Sendable () async -> Bool)?
-
-    public init(
-        threshold: AgentIdleCompactThreshold = .ratio(0.5),
-        delay: TimeInterval = 300,
-        canCompact: (@Sendable () async -> Bool)? = nil
-    ) {
-        self.threshold = threshold
-        self.delay = delay
-        self.canCompact = canCompact
-    }
-}
-
 public struct AgentOptions: Sendable {
     public var initialState: AgentInitialState
     public var streamFn: StreamFn?
@@ -139,17 +60,11 @@ public struct AgentOptions: Sendable {
     public var transformContext: TransformContextHook?
     public var betweenTurns: BetweenTurnsHook?
     public var beforeRunEnd: BeforeRunEndHook?
-    /// Automatic context compaction. Enabled by default at 75% of the model's
-    /// context window; pass `nil` to opt out of proactive compaction and
-    /// provider-overflow recovery.
-    public var autoCompact: AgentAutoCompactOptions?
-    /// Idle-time context compaction. Off (`nil`) by default.
-    public var idleCompact: AgentIdleCompactOptions?
-    /// Optional model used only to generate context-compaction summaries.
-    /// `nil` follows the agent's current `state.model` dynamically. Trigger
-    /// thresholds and recovery targets always use the current model, even
-    /// when summary generation is delegated to this model.
-    public var compactionModel: Model?
+    /// Automatic and background context compaction. Defaults to
+    /// `AgentCompactionOptions()` (preflight at 75% + overflow recovery;
+    /// `coldCacheOnWake`, `postRun`, and `idle` off). Pass `nil` to disable
+    /// all automatic compaction.
+    public var compaction: AgentCompactionOptions?
     public var authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?
 
     public init(
@@ -172,9 +87,7 @@ public struct AgentOptions: Sendable {
         transformContext: TransformContextHook? = nil,
         betweenTurns: BetweenTurnsHook? = nil,
         beforeRunEnd: BeforeRunEndHook? = nil,
-        autoCompact: AgentAutoCompactOptions? = AgentAutoCompactOptions(),
-        idleCompact: AgentIdleCompactOptions? = nil,
-        compactionModel: Model? = nil,
+        compaction: AgentCompactionOptions? = AgentCompactionOptions(),
         authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)? = nil
     ) {
         self.initialState = initialState
@@ -196,9 +109,7 @@ public struct AgentOptions: Sendable {
         self.transformContext = transformContext
         self.betweenTurns = betweenTurns
         self.beforeRunEnd = beforeRunEnd
-        self.autoCompact = autoCompact
-        self.idleCompact = idleCompact
-        self.compactionModel = compactionModel
+        self.compaction = compaction
         self.authResolver = authResolver
     }
 }

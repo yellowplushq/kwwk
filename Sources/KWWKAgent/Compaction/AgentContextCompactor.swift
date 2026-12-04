@@ -133,6 +133,7 @@ public enum AgentContextCompactor {
         if !ignoreStreaming && agent.state.isStreaming {
             return .refusedAgentBusy
         }
+        agent.cancelBackgroundCompaction(reason: "manual compaction started", clearLastAttempted: true)
         agent.resetAutoCompactionBreaker()
 
         let snapshot = agent.state.snapshotModelContext()
@@ -140,7 +141,7 @@ public enum AgentContextCompactor {
             agent: agent,
             context: snapshot.context,
             model: snapshot.model,
-            summaryModel: agent.compactionModel ?? snapshot.model,
+            summaryModel: agent.compaction?.summaryModel ?? snapshot.model,
             expectedContextRevision: snapshot.revision,
             backgroundManager: backgroundManager,
             sessionId: sessionId,
@@ -182,7 +183,23 @@ public enum AgentContextCompactor {
         ).outcome
     }
 
-    static func compactAgentContextDetailed(
+    struct PreparedAgentCompaction: Sendable {
+        let replacement: AgentContextCompactionResult
+        let expectedContextRevision: UInt64
+        let sourceMessages: [Message]
+        let toolsToUnload: Set<String>
+    }
+
+    enum PreparedAgentCompactionAttempt: Sendable {
+        case prepared(PreparedAgentCompaction)
+        case failed(AgentContextCompactionAttempt)
+    }
+
+    /// Compute a compacted replacement against an immutable snapshot of `agent`
+    /// without mutating `agent.state` or unloading deferred tools. Call
+    /// `applyPreparedCompaction(_:to:...)` under maintenance or preflight
+    /// ownership to commit atomically via revision CAS.
+    static func prepareAgentContextCompaction(
         agent: Agent,
         context: AgentContext,
         model: Model,
@@ -195,22 +212,23 @@ public enum AgentContextCompactor {
         additionalMessages: [Message] = [],
         respectMinimumMessages: Bool = true,
         cancellation: CancellationHandle? = nil
-    ) async -> AgentContextCompactionAttempt {
+    ) async -> PreparedAgentCompactionAttempt {
         // Deferred tools loaded but not called since the previous compaction
         // leave with the history that loaded them; `tool_search` finds them
         // again. Recording the removal in the compacted context makes the
         // recap re-declare the slimmer tool set; the catalog unloads them
         // only once the compaction is applied.
-        var context = context
+        let sourceMessages = context.messages
+        var workingContext = context
         let catalog = agent.state.toolCatalog
-        let unload = catalog?.unusedLoadedTools(in: context.messages) ?? []
+        let unload = catalog?.unusedLoadedTools(in: workingContext.messages) ?? []
         if !unload.isEmpty {
-            let declared = Set(TranscriptTools.currentTools(in: context.messages).map(\.name))
+            let declared = Set(TranscriptTools.currentTools(in: workingContext.messages).map(\.name))
             let removed = unload.intersection(declared).sorted()
             if !removed.isEmpty {
-                context.messages.append(.system(SystemMessage(toolsRemoved: removed)))
+                workingContext.messages.append(.system(SystemMessage(toolsRemoved: removed)))
             }
-            context.tools = context.tools.filter { !unload.contains($0.name) }
+            workingContext.tools = workingContext.tools.filter { !unload.contains($0.name) }
         }
         var onVerbose: (@Sendable (VerboseEvent) async -> Void)?
         if agent.state.verboseEnabled { onVerbose = { @Sendable event in await agent.emitVerbose(event) } }
@@ -218,7 +236,7 @@ public enum AgentContextCompactor {
         defer { agent.noteCompactionUsage(usageCollector.usage) }
         let result = await CompactionUsageCollector.$current.withValue(usageCollector) {
             await compactContextDetailed(
-                context: context,
+                context: workingContext,
                 model: model,
                 compactionModel: summaryModel,
                 backgroundManager: backgroundManager,
@@ -244,35 +262,101 @@ public enum AgentContextCompactor {
 
         switch result {
         case .success(let replacement):
-            // Teardown may cancel after the provider produced a final message
-            // but before this task resumes. Never let that narrow race replace
-            // the live transcript during exit/session retirement.
             if cancellation?.isCancelled == true {
-                return AgentContextCompactionAttempt(
+                return .failed(AgentContextCompactionAttempt(
                     outcome: .failed(AgentContextCompactionError.cancelled.localizedDescription)
-                )
+                ))
             }
-            guard agent.state.replaceMessages(
-                replacement.messages,
-                ifRevision: expectedContextRevision
-            ) else {
-                return AgentContextCompactionAttempt(
-                    outcome: .failed(AgentContextCompactionError.contextChanged.localizedDescription)
-                )
-            }
-            catalog?.unload(unload)
-            agent.resetAutoCompactionBreaker()
-            return AgentContextCompactionAttempt(
-                outcome: .compacted(
-                    messagesCompacted: replacement.messagesCompacted,
-                    hasRunningTasksLedger: replacement.hasRunningTasksLedger
-                )
-            )
+            return .prepared(PreparedAgentCompaction(
+                replacement: replacement,
+                expectedContextRevision: expectedContextRevision,
+                sourceMessages: sourceMessages,
+                toolsToUnload: unload
+            ))
         case .failure(let detailed):
-            return AgentContextCompactionAttempt(
+            return .failed(AgentContextCompactionAttempt(
                 outcome: detailed.failure.outcome,
                 failure: detailed.providerFailure
+            ))
+        }
+    }
+
+    /// Atomically commit a previously prepared compaction onto `agent.state`
+    /// using `expectedRevision`. When preflight adopts a background compaction
+    /// computed just before new user prompt messages were appended, pass those
+    /// trailing user messages in `appendingSuffix` and the current live
+    /// revision in `expectedRevision`.
+    static func applyPreparedCompaction(
+        _ prepared: PreparedAgentCompaction,
+        to agent: Agent,
+        expectedRevision: UInt64? = nil,
+        appendingSuffix: [Message] = [],
+        cancellation: CancellationHandle? = nil
+    ) -> AgentContextCompactionAttempt {
+        // Teardown may cancel after the provider produced a final message
+        // but before this task resumes. Never let that narrow race replace
+        // the live transcript during exit/session retirement.
+        if cancellation?.isCancelled == true {
+            return AgentContextCompactionAttempt(
+                outcome: .failed(AgentContextCompactionError.cancelled.localizedDescription)
             )
+        }
+        var finalMessages = prepared.replacement.messages
+        if !appendingSuffix.isEmpty {
+            finalMessages.append(contentsOf: appendingSuffix)
+        }
+        let targetRevision = expectedRevision ?? prepared.expectedContextRevision
+        guard agent.state.replaceMessages(
+            finalMessages,
+            ifRevision: targetRevision
+        ) else {
+            return AgentContextCompactionAttempt(
+                outcome: .failed(AgentContextCompactionError.contextChanged.localizedDescription)
+            )
+        }
+        agent.state.toolCatalog?.unload(prepared.toolsToUnload)
+        agent.resetAutoCompactionBreaker()
+        return AgentContextCompactionAttempt(
+            outcome: .compacted(
+                messagesCompacted: prepared.replacement.messagesCompacted,
+                hasRunningTasksLedger: prepared.replacement.hasRunningTasksLedger
+            )
+        )
+    }
+
+    static func compactAgentContextDetailed(
+        agent: Agent,
+        context: AgentContext,
+        model: Model,
+        summaryModel: Model,
+        expectedContextRevision: UInt64,
+        backgroundManager: BackgroundTaskManager? = nil,
+        sessionId: String?,
+        config: AgentContextCompactionConfig = .init(),
+        targetTokens: Int? = nil,
+        additionalMessages: [Message] = [],
+        respectMinimumMessages: Bool = true,
+        cancellation: CancellationHandle? = nil
+    ) async -> AgentContextCompactionAttempt {
+        let prepared = await prepareAgentContextCompaction(
+            agent: agent,
+            context: context,
+            model: model,
+            summaryModel: summaryModel,
+            expectedContextRevision: expectedContextRevision,
+            backgroundManager: backgroundManager,
+            sessionId: sessionId,
+            config: config,
+            targetTokens: targetTokens,
+            additionalMessages: additionalMessages,
+            respectMinimumMessages: respectMinimumMessages,
+            cancellation: cancellation
+        )
+        switch prepared {
+        case .prepared(let ready):
+            return applyPreparedCompaction(ready, to: agent, cancellation: cancellation)
+        case .failed(let attempt):
+            return attempt
         }
     }
 
@@ -295,7 +379,7 @@ public enum AgentContextCompactor {
             agent: agent,
             context: context,
             model: snapshot.model,
-            summaryModel: agent.compactionModel ?? snapshot.model,
+            summaryModel: agent.compaction?.summaryModel ?? snapshot.model,
             expectedContextRevision: snapshot.revision,
             backgroundManager: backgroundManager,
             sessionId: sessionId,
@@ -321,7 +405,7 @@ public enum AgentContextCompactor {
             && toolSchemasMatch(lhs.tools, rhs.tools)
     }
 
-    private static func toolSchemasMatch(_ lhs: [AgentTool], _ rhs: [AgentTool]) -> Bool {
+    static func toolSchemasMatch(_ lhs: [AgentTool], _ rhs: [AgentTool]) -> Bool {
         guard lhs.count == rhs.count else { return false }
         return zip(lhs, rhs).allSatisfy { left, right in
             left.name == right.name
