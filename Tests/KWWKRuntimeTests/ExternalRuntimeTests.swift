@@ -68,6 +68,22 @@ struct ExternalRuntimeTests {
         return url
     }
 
+    private func isProcessAliveAndNotZombie(_ pid: Int32) -> Bool {
+        guard kill(pid, 0) == 0 else { return false }
+        #if os(Linux)
+        // Inside Linux containers where PID 1 does not reap orphaned zombies,
+        // `kill(pid, 0)` still succeeds for dead processes in `Z` (zombie) state.
+        if let stat = try? String(contentsOfFile: "/proc/\(pid)/stat", encoding: .utf8),
+           let closeParen = stat.lastIndex(of: ")") {
+            let afterParen = stat[stat.index(after: closeParen)...].trimmingCharacters(in: .whitespaces)
+            if afterParen.first == "Z" || afterParen.first == "X" {
+                return false
+            }
+        }
+        #endif
+        return true
+    }
+
     // MARK: - StdioProcessSupervisor process-group cleanup
 
     @Test("StdioProcessSupervisor terminates process group including grandchildren with no orphans")
@@ -102,15 +118,17 @@ struct ExternalRuntimeTests {
         }
         #expect(sawReady)
         let grandchildPid = try #require(Int32(try String(contentsOf: grandchildPidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)))
-        #expect(kill(grandchildPid, 0) == 0)
+        #expect(isProcessAliveAndNotZombie(grandchildPid))
 
         await supervisor.terminate(graceMs: 300)
         #expect(!supervisor.isRunning)
 
-        // Allow kernel a brief moment to clean up signaled grandchild.
-        try? await Task.sleep(nanoseconds: 100_000_000)
-        let grandchildAlive = (kill(grandchildPid, 0) == 0)
-        #expect(!grandchildAlive)
+        // Poll briefly for kernel signal teardown under heavy CI CPU load.
+        let deadline = DispatchTime.now().uptimeNanoseconds + 2_000_000_000
+        while isProcessAliveAndNotZombie(grandchildPid) && DispatchTime.now().uptimeNanoseconds < deadline {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        #expect(!isProcessAliveAndNotZombie(grandchildPid))
     }
 
     // MARK: - AgyDriver + ACPClient full lifecycle
@@ -291,8 +309,8 @@ struct ExternalRuntimeTests {
 
         let driver = AgyDriver(config: AgyDriverConfig(
             binary: fakeAgy.path,
-            defaultStallTimeoutMs: 400,
-            maxStallRecoveries: 1,
+            defaultStallTimeoutMs: 1_500,
+            maxStallRecoveries: 2,
             wireStopHook: true,
             materializeSkills: false
         ))
@@ -306,18 +324,25 @@ struct ExternalRuntimeTests {
         ))
 
         let eventsBox = NIOLockedValueBox<[RuntimeEvent]>([])
+        let sawSlowStart = NIOLockedValueBox(false)
         let consumer = Task {
             do {
                 for try await ev in session.events {
                     eventsBox.withLockedValue { $0.append(ev) }
+                    if case .textDelta(let d) = ev, d.contains("Starting slow task") {
+                        sawSlowStart.withLockedValue { $0 = true }
+                    }
                 }
             } catch {}
         }
 
         // 1. Verify MCP host tool bridge + built-in tool exclusion + _meta.antigravity.systemPrompt.append + Stop hook idle
         try await session.sendPrompt("CHECK_MCP")
-        // Give Stop hook HTTP callback a brief tick to land
-        try? await Task.sleep(nanoseconds: 100_000_000)
+        // Poll briefly for Stop hook HTTP callback to land under CI load
+        let hookDeadline = DispatchTime.now().uptimeNanoseconds + 2_000_000_000
+        while !(await session.idleCheck().isIdle) && DispatchTime.now().uptimeNanoseconds < hookDeadline {
+            try? await Task.sleep(nanoseconds: 25_000_000)
+        }
         let idleAfterCheck = await session.idleCheck()
         #expect(idleAfterCheck.isIdle)
         #expect(idleAfterCheck.stopHookIdle == true)
@@ -335,11 +360,14 @@ struct ExternalRuntimeTests {
         try await session.setModel("claude-sonnet-5")
         #expect(await session.currentModel == "claude-sonnet-5")
 
-        // 3. Mid-turn steer (promptTakeover)
+        // 3. Mid-turn steer (promptTakeover) — wait deterministically for slow task start
         let slowTurn = Task {
             try await session.sendPrompt("SLOW_STEERABLE")
         }
-        try await Task.sleep(nanoseconds: 120_000_000)
+        let steerDeadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while !sawSlowStart.withLockedValue({ $0 }) && DispatchTime.now().uptimeNanoseconds < steerDeadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
         try await session.steer("STEERED_NOW")
         try await slowTurn.value
 
