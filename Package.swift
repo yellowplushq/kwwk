@@ -22,6 +22,7 @@ let package = Package(
         .library(name: "KWWKAgent", targets: ["KWWKAgent"]),
         .library(name: "KWWKCli", targets: ["KWWKCli"]),
         .library(name: "KWWKMCP", targets: ["KWWKMCP"]),
+        .library(name: "KWWKRuntime", targets: ["KWWKRuntime"]),
         .executable(name: "kwwk", targets: ["kwwk"]),
         .executable(name: "kwwk-generate-models", targets: ["kwwk-generate-models"]),
         .executable(name: "kwwk-generate-cursor-models", targets: ["kwwk-generate-cursor-models"]),
@@ -107,9 +108,25 @@ let package = Package(
                 "KWWKAI",
                 "KWWKAgent",
                 .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "NIO", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
             ],
             path: "Sources/KWWKMCP"
+        ),
+        .target(
+            name: "KWWKRuntime",
+            dependencies: [
+                "KWWKAI",
+                "KWWKAuth",
+                "KWWKAgent",
+                "KWWKMCP",
+                .product(name: "Crypto", package: "swift-crypto"),
+                .product(name: "NIO", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+                .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
+            ],
+            path: "Sources/KWWKRuntime"
         ),
         .target(
             name: "KWWKCli",
@@ -117,6 +134,7 @@ let package = Package(
                 "KWWKAI",
                 "KWWKAgent",
                 "KWWKMCP",
+                "KWWKRuntime",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
                 .product(name: "NIOConcurrencyHelpers", package: "swift-nio"),
                 .product(name: "DequeModule", package: "swift-collections"),
@@ -131,6 +149,7 @@ let package = Package(
             name: "kwwk",
             dependencies: [
                 "KWWKCli",
+                "KWWKRuntime",
                 .product(name: "ArgumentParser", package: "swift-argument-parser"),
             ],
             path: "Sources/kwwk"
@@ -184,6 +203,19 @@ let package = Package(
             name: "KWWKMCPTests",
             dependencies: ["KWWKMCP", "KWWKAgent", "KWWKAI", .product(name: "Crypto", package: "swift-crypto")],
             path: "Tests/KWWKMCPTests"
+        ),
+        .testTarget(
+            name: "KWWKRuntimeTests",
+            dependencies: [
+                "KWWKRuntime",
+                "KWWKMCP",
+                "KWWKAgent",
+                "KWWKAI",
+                "KWWKAuth",
+                .product(name: "NIO", package: "swift-nio"),
+                .product(name: "NIOHTTP1", package: "swift-nio"),
+            ],
+            path: "Tests/KWWKRuntimeTests"
         ),
         .testTarget(
             name: "KWWKCliTests",

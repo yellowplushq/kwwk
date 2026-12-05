@@ -41,7 +41,7 @@ public struct MCPTool: Sendable, Hashable {
         self.annotations = annotations
     }
 
-    init?(json: JSONValue) {
+    public init?(json: JSONValue) {
         guard case .string(let name)? = json["name"] else { return nil }
         self.name = name
         self.title = json["title"]?.mcpString ?? json["annotations"]?["title"]?.mcpString
@@ -60,6 +60,19 @@ public struct MCPTool: Sendable, Hashable {
         if case .bool(let value)? = annotations?[name] { return value }
         return nil
     }
+
+    /// Encode this tool descriptor as an MCP `tools/list` JSON object.
+    public var json: JSONValue {
+        var object: [String: JSONValue] = [
+            "name": .string(name),
+            "inputSchema": inputSchema,
+        ]
+        if let title, !title.isEmpty { object["title"] = .string(title) }
+        if let description, !description.isEmpty { object["description"] = .string(description) }
+        if let outputSchema { object["outputSchema"] = outputSchema }
+        if let annotations { object["annotations"] = annotations }
+        return .object(object)
+    }
 }
 
 /// One content block of a `tools/call` result.
@@ -75,7 +88,7 @@ public enum MCPContentBlock: Sendable, Hashable {
     /// A block type this client does not know.
     case unknown(JSONValue)
 
-    init(json: JSONValue) {
+    public init(json: JSONValue) {
         let type = json["type"]?.mcpString
         switch type {
         case "text":
@@ -104,6 +117,33 @@ public enum MCPContentBlock: Sendable, Hashable {
             self = .unknown(json)
         }
     }
+
+    /// Encode this content block for an MCP `tools/call` response.
+    public var json: JSONValue {
+        switch self {
+        case .text(let text):
+            return .object(["type": "text", "text": .string(text)])
+        case .image(let data, let mimeType):
+            return .object(["type": "image", "data": .string(data), "mimeType": .string(mimeType)])
+        case .audio(let data, let mimeType):
+            return .object(["type": "audio", "data": .string(data), "mimeType": .string(mimeType)])
+        case .resource(let uri, let mimeType, let text, let blob):
+            var resource: [String: JSONValue] = ["uri": .string(uri)]
+            if let mimeType { resource["mimeType"] = .string(mimeType) }
+            if let text { resource["text"] = .string(text) }
+            if let blob { resource["blob"] = .string(blob) }
+            return .object(["type": "resource", "resource": .object(resource)])
+        case .resourceLink(let uri, let name, let title, let description, let mimeType):
+            var object: [String: JSONValue] = ["type": "resource_link", "uri": .string(uri)]
+            if let name { object["name"] = .string(name) }
+            if let title { object["title"] = .string(title) }
+            if let description { object["description"] = .string(description) }
+            if let mimeType { object["mimeType"] = .string(mimeType) }
+            return .object(object)
+        case .unknown(let raw):
+            return raw
+        }
+    }
 }
 
 /// Result of `tools/call`.
@@ -118,7 +158,7 @@ public struct MCPCallToolResult: Sendable, Hashable {
         self.isError = isError
     }
 
-    init(json: JSONValue) {
+    public init(json: JSONValue) {
         if case .array(let blocks)? = json["content"] {
             content = blocks.map(MCPContentBlock.init(json:))
         } else {
@@ -126,6 +166,16 @@ public struct MCPCallToolResult: Sendable, Hashable {
         }
         structuredContent = json["structuredContent"]
         if case .bool(let flag)? = json["isError"] { isError = flag } else { isError = false }
+    }
+
+    /// Encode this `tools/call` result for a JSON-RPC response.
+    public var json: JSONValue {
+        var object: [String: JSONValue] = [
+            "content": .array(content.map(\.json)),
+        ]
+        if let structuredContent { object["structuredContent"] = structuredContent }
+        if isError { object["isError"] = .bool(true) }
+        return .object(object)
     }
 }
 

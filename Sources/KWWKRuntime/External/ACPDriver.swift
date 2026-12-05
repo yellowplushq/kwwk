@@ -1,0 +1,574 @@
+import Foundation
+import KWWKAgent
+import KWWKAI
+import KWWKMCP
+import NIOConcurrencyHelpers
+
+/// Configuration for `ACPDriver`.
+public struct ACPDriverConfig: Sendable {
+    public var runtimeId: RuntimeIdentifier
+    public var command: String
+    public var args: [String]
+    public var capabilities: RuntimeCapabilities
+    public var requestTimeoutMs: Int
+    /// Default stream inactivity watchdog (`ACP_STALL_MS`), in milliseconds.
+    public var defaultStallTimeoutMs: Int
+    /// Maximum bounded automatic process reopen attempts after a stall.
+    public var maxStallRecoveries: Int
+    /// Whether to filter out built-in coding/task/subagent tools before exposing
+    /// host tools on the loopback MCP server.
+    public var filterBuiltinCodingTools: Bool
+    /// Name of the host MCP server entry passed to ACP `session/new` / `session/load`.
+    public var mcpServerName: String
+    public var permissionHandler: (@Sendable (ACPRequestPermissionParams) async -> ACPPermissionOutcome)?
+    /// Optional builder producing ACP `_meta` for `session/new` / `session/load`.
+    public var sessionMetaBuilder: (@Sendable (RuntimeSessionConfig) -> JSONValue?)?
+
+    public init(
+        runtimeId: RuntimeIdentifier,
+        command: String,
+        args: [String] = [],
+        capabilities: RuntimeCapabilities = RuntimeCapabilities(
+            supportsInTurnSteer: true,
+            supportsNativeModelSwitch: true,
+            supportsLoadSession: true,
+            supportsImages: true,
+            supportsUsageQuery: false,
+            supportsAuth: false
+        ),
+        requestTimeoutMs: Int = 30_000,
+        defaultStallTimeoutMs: Int = ACPDriverConfig.resolveDefaultStallMs(),
+        maxStallRecoveries: Int = 1,
+        filterBuiltinCodingTools: Bool = true,
+        mcpServerName: String = "host",
+        permissionHandler: (@Sendable (ACPRequestPermissionParams) async -> ACPPermissionOutcome)? = nil,
+        sessionMetaBuilder: (@Sendable (RuntimeSessionConfig) -> JSONValue?)? = nil
+    ) {
+        self.runtimeId = runtimeId
+        self.command = command
+        self.args = args
+        self.capabilities = capabilities
+        self.requestTimeoutMs = requestTimeoutMs
+        self.defaultStallTimeoutMs = max(100, defaultStallTimeoutMs)
+        self.maxStallRecoveries = max(0, maxStallRecoveries)
+        self.filterBuiltinCodingTools = filterBuiltinCodingTools
+        self.mcpServerName = mcpServerName
+        self.permissionHandler = permissionHandler
+        self.sessionMetaBuilder = sessionMetaBuilder
+    }
+
+    public static func resolveDefaultStallMs(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Int {
+        if let raw = environment["ACP_STALL_MS"], let parsed = Int(raw), parsed > 0 {
+            return parsed
+        }
+        return 120_000
+    }
+}
+
+/// Generic Agent Client Protocol (ACP) `RuntimeDriver` supporting:
+/// - Loopback MCP host tool bridging (`MCPLoopbackServer`)
+/// - Mid-turn `steer(_:)` via `promptTakeover` (`session/cancel` + queued takeover)
+/// - `ACP_STALL_MS` inactivity watchdog with bounded auto-reopen recovery
+/// - Plain-text `end_turn` failure classification via `RuntimeNoticeFailureClassifier`
+public final class ACPDriver: RuntimeDriver {
+    public let driverConfig: ACPDriverConfig
+
+    public var id: RuntimeIdentifier { driverConfig.runtimeId }
+    public var capabilities: RuntimeCapabilities { driverConfig.capabilities }
+
+    public init(config: ACPDriverConfig) {
+        self.driverConfig = config
+    }
+
+    public func isAvailable() async -> Bool {
+        #if os(macOS) || os(Linux)
+        StdioProcessSupervisor.findExecutable(driverConfig.command) != nil
+        #else
+        false
+        #endif
+    }
+
+    public func openSession(_ config: RuntimeSessionConfig) async throws -> any RuntimeSession {
+        #if os(macOS) || os(Linux)
+        let session = ACPRuntimeSession(
+            driverConfig: driverConfig,
+            sessionConfig: config,
+            resumeSessionId: nil
+        )
+        try await session.connect()
+        return session
+        #else
+        throw RuntimeError.unsupportedPlatform(runtime: id.rawValue)
+        #endif
+    }
+
+    public func resumeSession(_ resume: RuntimeResumeConfig) async throws -> any RuntimeSession {
+        #if os(macOS) || os(Linux)
+        let session = ACPRuntimeSession(
+            driverConfig: driverConfig,
+            sessionConfig: resume.config,
+            resumeSessionId: resume.runtimeSessionId
+        )
+        try await session.connect(resumeExisting: true)
+        return session
+        #else
+        throw RuntimeError.unsupportedPlatform(runtime: id.rawValue)
+        #endif
+    }
+}
+
+#if os(macOS) || os(Linux)
+
+/// Active ACP `RuntimeSession` managing the child `ACPClient`, loopback MCP
+/// server, `promptTakeover` steering, `ACP_STALL_MS` watchdog, and optional
+/// external idle hooks (such as Antigravity's Stop hook).
+public final class ACPRuntimeSession: RuntimeSession {
+    public let runtimeId: RuntimeIdentifier
+    public let events: AsyncThrowingStream<RuntimeEvent, Error>
+    public let loopbackServer: MCPLoopbackServer
+
+    private let driverConfig: ACPDriverConfig
+    private let sessionConfig: RuntimeSessionConfig
+    private let continuation: AsyncThrowingStream<RuntimeEvent, Error>.Continuation
+    private let state: NIOLockedValueBox<State>
+    private let onBeforeConnect: (@Sendable (MCPLoopbackServer) async throws -> [String: String])?
+    private let onCleanup: (@Sendable () async -> Void)?
+
+    private struct State {
+        var client: ACPClient?
+        var updatesTask: Task<Void, Never>?
+        var acpSessionId: String
+        var currentModel: String
+        var closed = false
+        var promptInFlight = false
+        var pendingToolCalls = 0
+        var stopHookEnabled = false
+        var stopHookIdle: Bool?
+        var takeoverQueue: [String] = []
+        var accumulatedAssistantText = ""
+        var extraEnv: [String: String] = [:]
+    }
+
+    public init(
+        driverConfig: ACPDriverConfig,
+        sessionConfig: RuntimeSessionConfig,
+        resumeSessionId: String?,
+        extraRegisteredTools: [MCPRegisteredTool] = [],
+        stopHookEnabled: Bool = false,
+        onBeforeConnect: (@Sendable (MCPLoopbackServer) async throws -> [String: String])? = nil,
+        onCleanup: (@Sendable () async -> Void)? = nil
+    ) {
+        self.runtimeId = driverConfig.runtimeId
+        self.driverConfig = driverConfig
+        self.sessionConfig = sessionConfig
+        self.onBeforeConnect = onBeforeConnect
+        self.onCleanup = onCleanup
+
+        let server = MCPLoopbackServer(
+            serverInfo: MCPServerInfo(name: "kwwk-runtime-\(driverConfig.runtimeId.rawValue)", version: "1.0.0"),
+            budgetConfig: sessionConfig.mcpBudget
+        )
+        let bridgedTools = driverConfig.filterBuiltinCodingTools
+            ? RuntimeToolBridge.filterForExternalRuntime(sessionConfig.tools)
+            : sessionConfig.tools
+        RuntimeToolBridge.registerTools(
+            bridgedTools,
+            policies: sessionConfig.toolPolicies,
+            extraRegisteredTools: extraRegisteredTools,
+            on: server
+        )
+        self.loopbackServer = server
+
+        let (stream, continuation) = AsyncThrowingStream<RuntimeEvent, Error>.makeStream()
+        self.events = stream
+        self.continuation = continuation
+        self.state = NIOLockedValueBox(State(
+            acpSessionId: resumeSessionId ?? sessionConfig.sessionId,
+            currentModel: sessionConfig.model,
+            stopHookEnabled: stopHookEnabled,
+            stopHookIdle: stopHookEnabled ? true : nil
+        ))
+    }
+
+    public var runtimeSessionId: String {
+        get async { state.withLockedValue { $0.acpSessionId } }
+    }
+
+    public var currentModel: String {
+        get async { state.withLockedValue { $0.currentModel } }
+    }
+
+    /// Record an external Stop-hook notification (used by `AgyDriver`).
+    public func markStopHookIdle(_ isIdle: Bool) {
+        state.withLockedValue { state in
+            state.stopHookEnabled = true
+            state.stopHookIdle = isIdle
+        }
+    }
+
+    /// Start the loopback MCP server and launch + initialize the ACP subprocess.
+    public func connect(resumeExisting: Bool = false) async throws {
+        _ = try await loopbackServer.start()
+        if let onBeforeConnect {
+            let env = try await onBeforeConnect(loopbackServer)
+            state.withLockedValue { $0.extraEnv = env }
+        }
+        try await spawnAndOpenACP(preferResume: resumeExisting)
+    }
+
+    private func spawnAndOpenACP(preferResume: Bool) async throws {
+        let extraEnv = state.withLockedValue { $0.extraEnv }
+        var combinedEnv = sessionConfig.environment
+        for (k, v) in extraEnv { combinedEnv[k] = v }
+
+        let clientConfig = ACPClientConfig(
+            process: StdioProcessConfig(
+                command: driverConfig.command,
+                args: driverConfig.args + sessionConfig.extraArgs,
+                cwd: sessionConfig.cwd,
+                environment: combinedEnv
+            ),
+            requestTimeoutMs: driverConfig.requestTimeoutMs,
+            permissionHandler: driverConfig.permissionHandler
+        )
+        let client = ACPClient(config: clientConfig)
+        try client.start()
+
+        do {
+            _ = try await client.initialize()
+            let mcpServers: [ACPMCPServerConfig]
+            if let mcpURL = loopbackServer.url {
+                mcpServers = [
+                    ACPMCPServerConfig(
+                        name: driverConfig.mcpServerName,
+                        url: mcpURL.absoluteString,
+                        headers: loopbackServer.mcpConfigHeaders
+                    ),
+                ]
+            } else {
+                mcpServers = []
+            }
+
+            let meta = driverConfig.sessionMetaBuilder?(sessionConfig)
+            let existingId = state.withLockedValue { $0.acpSessionId }
+            let sessionInfo: ACPSessionInfo
+            if preferResume {
+                if let loaded = try? await client.loadSession(
+                    sessionId: existingId,
+                    cwd: sessionConfig.cwd,
+                    mcpServers: mcpServers,
+                    meta: meta
+                ) {
+                    sessionInfo = loaded
+                } else if let resumed = try? await client.resumeSession(
+                    sessionId: existingId,
+                    cwd: sessionConfig.cwd,
+                    mcpServers: mcpServers,
+                    meta: meta
+                ) {
+                    sessionInfo = resumed
+                } else {
+                    sessionInfo = try await client.newSession(
+                        cwd: sessionConfig.cwd,
+                        mcpServers: mcpServers,
+                        meta: meta
+                    )
+                }
+            } else {
+                sessionInfo = try await client.newSession(
+                    cwd: sessionConfig.cwd,
+                    mcpServers: mcpServers,
+                    meta: meta
+                )
+            }
+
+            let desiredModel = state.withLockedValue { $0.currentModel }
+            if !desiredModel.isEmpty, sessionInfo.model != desiredModel {
+                _ = try? await client.setModel(sessionId: sessionInfo.sessionId, modelId: desiredModel)
+            }
+
+            client.setUpdateHandler { [weak self] update in
+                self?.handleACPUpdate(update)
+            }
+
+            state.withLockedValue { state in
+                state.client = client
+                state.updatesTask = nil
+                state.acpSessionId = sessionInfo.sessionId
+                if let reportedModel = sessionInfo.model, desiredModel.isEmpty {
+                    state.currentModel = reportedModel
+                }
+            }
+        } catch {
+            await client.close()
+            throw error
+        }
+    }
+
+    public func sendPrompt(_ text: String, options: RuntimePromptOptions = RuntimePromptOptions()) async throws {
+        guard !state.withLockedValue({ $0.closed }) else {
+            throw RuntimeError.sessionClosed
+        }
+        await loopbackServer.resetHold()
+        try await executePromptLoop(initialText: text, options: options)
+    }
+
+    public func steer(_ text: String) async throws {
+        guard !state.withLockedValue({ $0.closed }) else {
+            throw RuntimeError.sessionClosed
+        }
+        let action: (shouldStartNew: Bool, client: ACPClient?, sessionId: String) = state.withLockedValue { state in
+            if state.promptInFlight {
+                state.takeoverQueue.append(text)
+                return (false, state.client, state.acpSessionId)
+            }
+            return (true, state.client, state.acpSessionId)
+        }
+        if action.shouldStartNew {
+            try await sendPrompt(text)
+        } else if let client = action.client {
+            // Interrupt the in-flight ACP turn; `executePromptLoop` immediately
+            // drains `takeoverQueue` once the cancelled prompt unwinds.
+            try? await client.cancel(sessionId: action.sessionId)
+        }
+    }
+
+    public func setModel(_ model: String) async throws {
+        let (closed, client, sessionId) = state.withLockedValue { ($0.closed, $0.client, $0.acpSessionId) }
+        guard !closed else { throw RuntimeError.sessionClosed }
+        guard let client else { throw RuntimeError.notConnected }
+        _ = try await client.setModel(sessionId: sessionId, modelId: model)
+        state.withLockedValue { $0.currentModel = model }
+    }
+
+    public func abort() async {
+        let (client, sessionId) = state.withLockedValue { ($0.client, $0.acpSessionId) }
+        if let client {
+            try? await client.cancel(sessionId: sessionId)
+        }
+    }
+
+    public func close() async {
+        let (client, updatesTask) = state.withLockedValue { state -> (ACPClient?, Task<Void, Never>?) in
+            state.closed = true
+            state.promptInFlight = false
+            state.takeoverQueue.removeAll()
+            let c = state.client
+            let u = state.updatesTask
+            state.client = nil
+            state.updatesTask = nil
+            return (c, u)
+        }
+        updatesTask?.cancel()
+        await client?.close()
+        await loopbackServer.stop()
+        if let onCleanup {
+            await onCleanup()
+        }
+        continuation.finish()
+    }
+
+    public func idleCheck() async -> RuntimeIdleState {
+        state.withLockedValue { state in
+            let hookAllowsIdle = !state.stopHookEnabled || (state.stopHookIdle == true)
+            let isIdle = !state.promptInFlight
+                && state.pendingToolCalls == 0
+                && state.takeoverQueue.isEmpty
+                && hookAllowsIdle
+            return RuntimeIdleState(
+                isIdle: isIdle,
+                isStreaming: state.promptInFlight,
+                pendingToolCalls: state.pendingToolCalls,
+                stopHookIdle: state.stopHookEnabled ? state.stopHookIdle : nil,
+                detail: (!hookAllowsIdle ? "awaiting_stop_hook" : nil)
+            )
+        }
+    }
+
+    // MARK: - Prompt loop, takeover & stall recovery
+
+    private func executePromptLoop(initialText: String, options: RuntimePromptOptions) async throws {
+        var nextText: String? = initialText
+        var nextOptions = options
+
+        while let promptText = nextText {
+            nextText = nil
+            try await runSingleTurnWithStallRecovery(text: promptText, options: nextOptions)
+            nextOptions = RuntimePromptOptions()
+
+            // Drain any queued `steer(_:)` takeover messages immediately.
+            let queued = state.withLockedValue { state -> [String] in
+                let items = state.takeoverQueue
+                state.takeoverQueue.removeAll()
+                return items
+            }
+            if !queued.isEmpty {
+                nextText = queued.joined(separator: "\n\n")
+            }
+        }
+    }
+
+    private func runSingleTurnWithStallRecovery(text: String, options: RuntimePromptOptions) async throws {
+        let stallTimeoutMs = sessionConfig.stallTimeoutMs ?? driverConfig.defaultStallTimeoutMs
+        var recoveriesRemaining = driverConfig.maxStallRecoveries
+
+        while true {
+            guard let client = state.withLockedValue({ $0.client }) else {
+                throw RuntimeError.notConnected
+            }
+            let sessionId = state.withLockedValue { $0.acpSessionId }
+
+            state.withLockedValue { state in
+                state.promptInFlight = true
+                state.accumulatedAssistantText = ""
+                if state.stopHookEnabled {
+                    state.stopHookIdle = false
+                }
+            }
+            continuation.yield(.turnStart)
+            client.touchActivity()
+
+            let stalledFlag = NIOLockedValueBox(false)
+            let watchdog = Task { [weak self] in
+                let pollNs: UInt64 = min(50_000_000, UInt64(max(10, stallTimeoutMs / 4)) * 1_000_000)
+                let thresholdSeconds = Double(stallTimeoutMs) / 1000.0
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: pollNs)
+                    if Task.isCancelled { break }
+                    guard let self else { break }
+                    let activeTools = self.state.withLockedValue { $0.pendingToolCalls }
+                    if activeTools > 0 {
+                        client.touchActivity()
+                        continue
+                    }
+                    if Date().timeIntervalSince(client.lastActivityDate) >= thresholdSeconds {
+                        stalledFlag.withLockedValue { $0 = true }
+                        await client.close(graceMs: 300)
+                        break
+                    }
+                }
+            }
+
+            defer {
+                watchdog.cancel()
+                state.withLockedValue { $0.promptInFlight = false }
+            }
+
+            do {
+                let result = try await client.prompt(
+                    sessionId: sessionId,
+                    text: text,
+                    images: options.images,
+                    meta: options.metadata.isEmpty ? nil : .object(options.metadata),
+                    timeoutMs: options.timeoutMs
+                )
+                watchdog.cancel()
+
+                // Allow any final queued `session/update` notifications to flush
+                // before classifying `end_turn` text.
+                await Task.yield()
+
+                let finalText = state.withLockedValue { $0.accumulatedAssistantText }
+                let noticeFailure = RuntimeNoticeFailureClassifier.classify(finalText)
+                if let noticeFailure {
+                    continuation.yield(.noticeFailure(noticeFailure))
+                }
+                let stopReason = Self.mapStopReason(result.stopReason, hasFailure: noticeFailure != nil)
+                let model = state.withLockedValue { $0.currentModel }
+                continuation.yield(.turnEnd(RuntimeTurnEndInfo(
+                    stopReason: stopReason,
+                    usage: result.usage,
+                    model: model,
+                    finalText: finalText.isEmpty ? nil : finalText,
+                    failure: noticeFailure
+                )))
+                return
+            } catch {
+                watchdog.cancel()
+                let wasStalled = stalledFlag.withLockedValue { $0 }
+                if wasStalled {
+                    if recoveriesRemaining > 0 && !state.withLockedValue({ $0.closed }) {
+                        recoveriesRemaining -= 1
+                        continuation.yield(.error("ACP stream stalled after \(stallTimeoutMs)ms; reopening session"))
+                        let oldUpdates = state.withLockedValue { state -> Task<Void, Never>? in
+                            let t = state.updatesTask
+                            state.updatesTask = nil
+                            state.client = nil
+                            return t
+                        }
+                        oldUpdates?.cancel()
+                        try await spawnAndOpenACP(preferResume: true)
+                        continue
+                    }
+                    continuation.yield(.error("ACP stream stalled after \(stallTimeoutMs)ms"))
+                    throw RuntimeError.stalled(timeoutMs: stallTimeoutMs)
+                }
+
+                // If steering triggered `session/cancel` and the agent returned a cancel error,
+                // treat it as a clean abort so `executePromptLoop` proceeds to the takeover prompt.
+                let hasTakeover = state.withLockedValue { !$0.takeoverQueue.isEmpty }
+                if hasTakeover {
+                    let finalText = state.withLockedValue { $0.accumulatedAssistantText }
+                    let model = state.withLockedValue { $0.currentModel }
+                    continuation.yield(.turnEnd(RuntimeTurnEndInfo(
+                        stopReason: .aborted,
+                        model: model,
+                        finalText: finalText.isEmpty ? nil : finalText
+                    )))
+                    return
+                }
+
+                continuation.yield(.error(error.localizedDescription))
+                throw error
+            }
+        }
+    }
+
+    private func handleACPUpdate(_ update: ACPSessionUpdate) {
+        switch update {
+        case .textDelta(let delta):
+            state.withLockedValue { $0.accumulatedAssistantText += delta }
+            continuation.yield(.textDelta(delta))
+
+        case .thinkingDelta(let delta):
+            continuation.yield(.thinkingDelta(delta))
+
+        case .toolCallStart(let id, let name, let args):
+            state.withLockedValue { $0.pendingToolCalls += 1 }
+            continuation.yield(.toolCallStart(id: id, name: name, arguments: args))
+
+        case .toolCallEnd(let id, let name, let output, let images, let isError):
+            state.withLockedValue { $0.pendingToolCalls = max(0, $0.pendingToolCalls - 1) }
+            var blocks: [ToolResultBlock] = []
+            if !output.isEmpty {
+                blocks.append(.text(TextContent(text: output)))
+            }
+            for image in images {
+                blocks.append(.image(image))
+                continuation.yield(.imageOutput(image))
+            }
+            continuation.yield(.toolCallEnd(id: id, name: name, result: blocks, isError: isError))
+
+        case .imageOutput(let image):
+            continuation.yield(.imageOutput(image))
+
+        case .raw:
+            break
+        }
+    }
+
+    private static func mapStopReason(_ raw: String, hasFailure: Bool) -> StopReason {
+        if hasFailure { return .error }
+        switch raw.lowercased() {
+        case "end_turn", "stop": return .stop
+        case "max_tokens", "length": return .length
+        case "cancelled", "canceled", "aborted": return .aborted
+        case "refusal", "error": return .error
+        default: return .stop
+        }
+    }
+}
+
+#endif
