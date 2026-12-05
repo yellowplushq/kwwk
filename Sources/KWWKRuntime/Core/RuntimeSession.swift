@@ -1,4 +1,5 @@
 import Foundation
+import KWWKAgent
 
 /// Active conversation session running on a specific `RuntimeDriver`.
 public protocol RuntimeSession: Sendable {
@@ -26,10 +27,35 @@ public protocol RuntimeSession: Sendable {
 
     /// Inspect whether the session is fully idle.
     func idleCheck() async -> RuntimeIdleState
+
+    /// Register a synchronous-await event listener invoked in strict event
+    /// order before turn completion returns.
+    @discardableResult
+    func subscribe(_ handler: @escaping RuntimeEventListener) -> Unsubscribe
+
+    /// Deterministic fence that waits until every `RuntimeEvent` emitted so far
+    /// has been processed by all registered `subscribe` listeners and all
+    /// actively iterating `events` stream consumers.
+    func drainEvents() async
 }
 
 public extension RuntimeSession {
     func sendPrompt(_ text: String) async throws {
         try await sendPrompt(text, options: RuntimePromptOptions())
     }
+
+    @discardableResult
+    func subscribe(_ handler: @escaping RuntimeEventListener) -> Unsubscribe {
+        let task = Task {
+            do {
+                for try await event in events {
+                    if Task.isCancelled { break }
+                    await handler(event)
+                }
+            } catch {}
+        }
+        return { task.cancel() }
+    }
+
+    func drainEvents() async {}
 }

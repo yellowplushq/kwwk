@@ -105,8 +105,9 @@ public enum SessionHistoryTool {
         }
 
         var lines: [String] = []
+        let newestIndex = try await transcript.newestIndex()
         if let first = turns.first, let last = turns.last {
-            let hasMore = last.index + 1 < total
+            let hasMore = newestIndex.map { last.index < $0 } ?? false
             lines.append("Session history: showing turns \(first.index)–\(last.index) of \(total) total (hasMore: \(hasMore)).")
         } else {
             lines.append("Session history: 0 matching turns (total: \(total)).")

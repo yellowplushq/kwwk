@@ -87,12 +87,11 @@ public final class CodexDriver: RuntimeDriver {
 
 public final class CodexRuntimeSession: RuntimeSession {
     public let runtimeId: RuntimeIdentifier = .codex
-    public let events: AsyncThrowingStream<RuntimeEvent, Error>
     public let loopbackServer: MCPLoopbackServer
 
     private let driverConfig: CodexDriverConfig
     private let sessionConfig: RuntimeSessionConfig
-    private let continuation: AsyncThrowingStream<RuntimeEvent, Error>.Continuation
+    private let eventHub = RuntimeEventHub()
     private let state: NIOLockedValueBox<State>
 
     private struct State {
@@ -120,13 +119,27 @@ public final class CodexRuntimeSession: RuntimeSession {
         RuntimeToolBridge.registerTools(bridged, policies: sessionConfig.toolPolicies, on: server)
         self.loopbackServer = server
 
-        let (stream, continuation) = AsyncThrowingStream<RuntimeEvent, Error>.makeStream()
-        self.events = stream
-        self.continuation = continuation
         self.state = NIOLockedValueBox(State(
             threadId: resumeThreadId,
             currentModel: sessionConfig.model
         ))
+    }
+
+    deinit {
+        eventHub.finish()
+    }
+
+    public var events: AsyncThrowingStream<RuntimeEvent, Error> {
+        eventHub.makeStream()
+    }
+
+    @discardableResult
+    public func subscribe(_ handler: @escaping RuntimeEventListener) -> Unsubscribe {
+        eventHub.subscribe(handler)
+    }
+
+    public func drainEvents() async {
+        await eventHub.drainEvents()
     }
 
     public var runtimeSessionId: String {
@@ -209,7 +222,7 @@ public final class CodexRuntimeSession: RuntimeSession {
             state.activeProcess = supervisor
         }
 
-        continuation.yield(.turnStart)
+        await eventHub.emit(.turnStart)
         let lines = try supervisor.start()
         supervisor.closeStdin()
 
@@ -237,7 +250,7 @@ public final class CodexRuntimeSession: RuntimeSession {
                     let id = Self.str(item["id"]) ?? UUID().uuidString.lowercased()
                     let name = Self.str(item["tool"]) ?? Self.str(item["command"]) ?? itemType
                     let arguments = item["arguments"] ?? .object([:])
-                    continuation.yield(.toolCallStart(id: id, name: name, arguments: arguments))
+                    await eventHub.emit(.toolCallStart(id: id, name: name, arguments: arguments))
                 }
 
             case "item.completed":
@@ -247,11 +260,11 @@ public final class CodexRuntimeSession: RuntimeSession {
                     case "agent_message":
                         if let t = Self.str(item["text"]), !t.isEmpty {
                             assembledText += t
-                            continuation.yield(.textDelta(t))
+                            await eventHub.emit(.textDelta(t))
                         }
                     case "reasoning":
                         if let t = Self.str(item["text"]), !t.isEmpty {
-                            continuation.yield(.thinkingDelta(t))
+                            await eventHub.emit(.thinkingDelta(t))
                         }
                     case "command_execution", "mcp_tool_call":
                         let id = Self.str(item["id"]) ?? ""
@@ -259,7 +272,7 @@ public final class CodexRuntimeSession: RuntimeSession {
                         let out = Self.str(item["aggregated_output"]) ?? Self.str(item["result"]) ?? ""
                         let isErr = Self.str(item["status"]) == "failed" || (Self.intVal(item["exit_code"]) ?? 0) != 0
                         let blocks: [ToolResultBlock] = out.isEmpty ? [] : [.text(TextContent(text: out))]
-                        continuation.yield(.toolCallEnd(id: id, name: name, result: blocks, isError: isErr))
+                        await eventHub.emit(.toolCallEnd(id: id, name: name, result: blocks, isError: isErr))
                     default:
                         break
                     }
@@ -281,7 +294,7 @@ public final class CodexRuntimeSession: RuntimeSession {
             case "turn.failed", "error":
                 let message = Self.str(obj["message"]) ?? Self.str(obj["error"]?["message"]) ?? "Codex turn failed"
                 turnFailedMessage = message
-                continuation.yield(.error(message))
+                await eventHub.emit(.error(message))
 
             default:
                 break
@@ -291,45 +304,50 @@ public final class CodexRuntimeSession: RuntimeSession {
         let exitStatus = await supervisor.waitForExit()
         let noticeFailure = RuntimeNoticeFailureClassifier.classify(assembledText)
         if let noticeFailure {
-            continuation.yield(.noticeFailure(noticeFailure))
+            await eventHub.emit(.noticeFailure(noticeFailure))
         }
 
         let model = state.withLockedValue { $0.currentModel }
         if let turnFailedMessage {
-            continuation.yield(.turnEnd(RuntimeTurnEndInfo(
+            await eventHub.emit(.turnEnd(RuntimeTurnEndInfo(
                 stopReason: .error,
                 usage: finalUsage,
                 model: model,
                 finalText: assembledText.isEmpty ? nil : assembledText,
-                failure: noticeFailure ?? ProviderFailure(message: turnFailedMessage)
+                failure: noticeFailure ?? ProviderFailure(message: turnFailedMessage),
+                errorMessage: turnFailedMessage
             )))
+            await eventHub.drainEvents()
             throw RuntimeError.processFailed(turnFailedMessage)
         }
         if exitStatus.code != 0 || exitStatus.signaled {
             let errText = supervisor.stderrTail.isEmpty
                 ? "codex exited with status \(exitStatus.code)"
                 : supervisor.stderrTail
-            continuation.yield(.error(errText))
-            continuation.yield(.turnEnd(RuntimeTurnEndInfo(
+            await eventHub.emit(.error(errText))
+            await eventHub.emit(.turnEnd(RuntimeTurnEndInfo(
                 stopReason: exitStatus.signaled ? .aborted : .error,
                 usage: finalUsage,
                 model: model,
                 finalText: assembledText.isEmpty ? nil : assembledText,
-                failure: noticeFailure ?? ProviderFailure(message: errText)
+                failure: noticeFailure ?? ProviderFailure(message: errText),
+                errorMessage: errText
             )))
+            await eventHub.drainEvents()
             if !exitStatus.signaled {
                 throw RuntimeError.processFailed(errText)
             }
             return
         }
 
-        continuation.yield(.turnEnd(RuntimeTurnEndInfo(
+        await eventHub.emit(.turnEnd(RuntimeTurnEndInfo(
             stopReason: noticeFailure != nil ? .error : .stop,
             usage: finalUsage,
             model: model,
             finalText: assembledText.isEmpty ? nil : assembledText,
             failure: noticeFailure
         )))
+        await eventHub.drainEvents()
     }
 
     public func steer(_ text: String) async throws {
@@ -355,7 +373,7 @@ public final class CodexRuntimeSession: RuntimeSession {
         }
         await process?.terminate(graceMs: 500)
         await loopbackServer.stop()
-        continuation.finish()
+        eventHub.finish()
     }
 
     public func idleCheck() async -> RuntimeIdleState {

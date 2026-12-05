@@ -87,12 +87,11 @@ public final class ClaudeCodeDriver: RuntimeDriver {
 
 public final class ClaudeCodeRuntimeSession: RuntimeSession {
     public let runtimeId: RuntimeIdentifier = .claudeCode
-    public let events: AsyncThrowingStream<RuntimeEvent, Error>
     public let loopbackServer: MCPLoopbackServer
 
     private let driverConfig: ClaudeCodeDriverConfig
     private let sessionConfig: RuntimeSessionConfig
-    private let continuation: AsyncThrowingStream<RuntimeEvent, Error>.Continuation
+    private let eventHub = RuntimeEventHub()
     private let state: NIOLockedValueBox<State>
 
     private struct State {
@@ -121,13 +120,27 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         RuntimeToolBridge.registerTools(bridged, policies: sessionConfig.toolPolicies, on: server)
         self.loopbackServer = server
 
-        let (stream, continuation) = AsyncThrowingStream<RuntimeEvent, Error>.makeStream()
-        self.events = stream
-        self.continuation = continuation
         self.state = NIOLockedValueBox(State(
             claudeSessionId: resumeSessionId,
             currentModel: sessionConfig.model
         ))
+    }
+
+    deinit {
+        eventHub.finish()
+    }
+
+    public var events: AsyncThrowingStream<RuntimeEvent, Error> {
+        eventHub.makeStream()
+    }
+
+    @discardableResult
+    public func subscribe(_ handler: @escaping RuntimeEventListener) -> Unsubscribe {
+        eventHub.subscribe(handler)
+    }
+
+    public func drainEvents() async {
+        await eventHub.drainEvents()
     }
 
     public var runtimeSessionId: String {
@@ -220,7 +233,7 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
             state.activeProcess = supervisor
         }
 
-        continuation.yield(.turnStart)
+        await eventHub.emit(.turnStart)
         let lines = try supervisor.start()
         supervisor.closeStdin()
 
@@ -230,6 +243,7 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         var finalCost: Cost?
         var sawResult = false
         var isErrorResult = false
+        var reachedMaxTurns = false
 
         for try await line in lines {
             guard let json = try? JSONDecoder().decode(JSONValue.self, from: line),
@@ -252,10 +266,10 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
                            case .string(let chunk)? = delta["text"] {
                             streamedTextInCurrentMessage = true
                             assembledText += chunk
-                            continuation.yield(.textDelta(chunk))
+                            await eventHub.emit(.textDelta(chunk))
                         } else if case .string("thinking_delta")? = delta["type"],
                                   case .string(let chunk)? = delta["thinking"] {
-                            continuation.yield(.thinkingDelta(chunk))
+                            await eventHub.emit(.thinkingDelta(chunk))
                         }
                     }
                 }
@@ -269,17 +283,17 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
                         case "text":
                             if case .string(let t)? = block["text"], !t.isEmpty, !streamedTextInCurrentMessage {
                                 assembledText += t
-                                continuation.yield(.textDelta(t))
+                                await eventHub.emit(.textDelta(t))
                             }
                         case "thinking":
                             if case .string(let th)? = block["thinking"], !th.isEmpty {
-                                continuation.yield(.thinkingDelta(th))
+                                await eventHub.emit(.thinkingDelta(th))
                             }
                         case "tool_use":
                             let id = Self.str(block["id"]) ?? UUID().uuidString.lowercased()
                             let name = Self.str(block["name"]) ?? "tool"
                             let input = block["input"] ?? .object([:])
-                            continuation.yield(.toolCallStart(id: id, name: name, arguments: input))
+                            await eventHub.emit(.toolCallStart(id: id, name: name, arguments: input))
                         default:
                             break
                         }
@@ -298,16 +312,19 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
                         let isError = (block["is_error"] == .bool(true))
                         let textOut = Self.str(block["content"]) ?? ""
                         let resultBlocks: [ToolResultBlock] = textOut.isEmpty ? [] : [.text(TextContent(text: textOut))]
-                        continuation.yield(.toolCallEnd(id: id, name: "", result: resultBlocks, isError: isError))
+                        await eventHub.emit(.toolCallEnd(id: id, name: "", result: resultBlocks, isError: isError))
                     }
                 }
 
             case "result":
                 sawResult = true
                 isErrorResult = (obj["is_error"] == .bool(true))
+                if case .string("error_max_turns")? = obj["subtype"] {
+                    reachedMaxTurns = true
+                }
                 if case .string(let resultText)? = obj["result"], !resultText.isEmpty, assembledText.isEmpty {
                     assembledText = resultText
-                    continuation.yield(.textDelta(resultText))
+                    await eventHub.emit(.textDelta(resultText))
                 }
                 if case .object(let u)? = obj["usage"] {
                     let input = Self.intVal(u["input_tokens"]) ?? 0
@@ -334,7 +351,7 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         let exitStatus = await supervisor.waitForExit()
         let noticeFailure = RuntimeNoticeFailureClassifier.classify(assembledText)
         if let noticeFailure {
-            continuation.yield(.noticeFailure(noticeFailure))
+            await eventHub.emit(.noticeFailure(noticeFailure))
         }
 
         let model = state.withLockedValue { $0.currentModel }
@@ -342,29 +359,33 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
             let errText = supervisor.stderrTail.isEmpty
                 ? "claude exited with status \(exitStatus.code)"
                 : supervisor.stderrTail
-            continuation.yield(.error(errText))
-            continuation.yield(.turnEnd(RuntimeTurnEndInfo(
+            await eventHub.emit(.error(errText))
+            await eventHub.emit(.turnEnd(RuntimeTurnEndInfo(
                 stopReason: exitStatus.signaled ? .aborted : .error,
                 usage: finalUsage,
                 cost: finalCost,
                 model: model,
                 finalText: assembledText.isEmpty ? nil : assembledText,
-                failure: noticeFailure ?? ProviderFailure(message: errText)
+                failure: noticeFailure ?? ProviderFailure(message: errText),
+                errorMessage: errText
             )))
+            await eventHub.drainEvents()
             if !exitStatus.signaled {
                 throw RuntimeError.processFailed(errText)
             }
             return
         }
 
-        continuation.yield(.turnEnd(RuntimeTurnEndInfo(
-            stopReason: (isErrorResult || noticeFailure != nil) ? .error : .stop,
+        await eventHub.emit(.turnEnd(RuntimeTurnEndInfo(
+            stopReason: (isErrorResult || reachedMaxTurns || noticeFailure != nil) ? .error : .stop,
             usage: finalUsage,
             cost: finalCost,
             model: model,
             finalText: assembledText.isEmpty ? nil : assembledText,
-            failure: noticeFailure
+            failure: noticeFailure,
+            reachedMaxTurns: reachedMaxTurns
         )))
+        await eventHub.drainEvents()
     }
 
     public func steer(_ text: String) async throws {
@@ -395,7 +416,7 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         if let mcpConfig {
             try? FileManager.default.removeItem(at: mcpConfig)
         }
-        continuation.finish()
+        eventHub.finish()
     }
 
     public func idleCheck() async -> RuntimeIdleState {

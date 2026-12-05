@@ -39,21 +39,22 @@ public final class NativeAgentDriver: RuntimeDriver {
 
     public func openSession(_ config: RuntimeSessionConfig) async throws -> any RuntimeSession {
         let model = try await modelResolver(config.model)
-        let agent = try await agentFactory(config, model)
         let chain = sessionChainFactory?(config)
-        let session = NativeAgentSession(
+        var effectiveConfig = config
+        // Only inject `session_history` when non-empty prior cross-runtime
+        // history actually exists; ordinary `.native` sessions receive the
+        // exact caller tool list with zero extra tools and zero sidecar writes.
+        if let chain,
+           !effectiveConfig.tools.contains(where: { $0.name == SessionHistoryTool.toolName }),
+           let historyTool = try? await chain.makeSessionHistoryAgentToolIfNeeded() {
+            effectiveConfig.tools.append(historyTool)
+        }
+        let agent = try await agentFactory(effectiveConfig, model)
+        return NativeAgentSession(
             agent: agent,
             modelResolver: modelResolver,
             sessionChain: chain
         )
-        if let chain {
-            _ = try? await chain.rollSegment(
-                runtimeId: .native,
-                runtimeSessionId: agent.sessionId ?? config.sessionId,
-                model: model.id
-            )
-        }
-        return session
     }
 
     public func resumeSession(_ resume: RuntimeResumeConfig) async throws -> any RuntimeSession {
@@ -109,11 +110,10 @@ public final class NativeAgentDriver: RuntimeDriver {
 public final class NativeAgentSession: RuntimeSession {
     public let runtimeId: RuntimeIdentifier = .native
     public let agent: Agent
-    public let events: AsyncThrowingStream<RuntimeEvent, Error>
 
     private let modelResolver: NativeModelResolver
     private let sessionChain: RuntimeSessionChain?
-    private let continuation: AsyncThrowingStream<RuntimeEvent, Error>.Continuation
+    private let eventHub = RuntimeEventHub()
     private let state: NIOLockedValueBox<State>
 
     private struct State {
@@ -130,9 +130,6 @@ public final class NativeAgentSession: RuntimeSession {
         self.agent = agent
         self.modelResolver = modelResolver
         self.sessionChain = sessionChain
-        let (stream, continuation) = AsyncThrowingStream<RuntimeEvent, Error>.makeStream()
-        self.events = stream
-        self.continuation = continuation
         self.state = NIOLockedValueBox(State())
 
         let unsubscribe = agent.subscribe { [weak self] event, _ in
@@ -148,7 +145,11 @@ public final class NativeAgentSession: RuntimeSession {
             return fn
         }
         unsubscribe?()
-        continuation.finish()
+        eventHub.finish()
+    }
+
+    public var events: AsyncThrowingStream<RuntimeEvent, Error> {
+        eventHub.makeStream()
     }
 
     public var runtimeSessionId: String {
@@ -159,11 +160,20 @@ public final class NativeAgentSession: RuntimeSession {
         get async { agent.state.model.id }
     }
 
+    @discardableResult
+    public func subscribe(_ handler: @escaping RuntimeEventListener) -> Unsubscribe {
+        eventHub.subscribe(handler)
+    }
+
+    public func drainEvents() async {
+        await eventHub.drainEvents()
+    }
+
     public func sendPrompt(_ text: String, options: RuntimePromptOptions = RuntimePromptOptions()) async throws {
         guard !state.withLockedValue({ $0.closed }) else {
             throw RuntimeError.sessionClosed
         }
-        if let sessionChain {
+        if let sessionChain, (try? await sessionChain.isActive()) == true {
             _ = try? await sessionChain.recordTurn(
                 role: .user,
                 text: text,
@@ -172,13 +182,14 @@ public final class NativeAgentSession: RuntimeSession {
             )
         }
         try await agent.prompt(text, images: options.images)
+        await eventHub.drainEvents()
     }
 
     public func steer(_ text: String) async throws {
         guard !state.withLockedValue({ $0.closed }) else {
             throw RuntimeError.sessionClosed
         }
-        if let sessionChain {
+        if let sessionChain, (try? await sessionChain.isActive()) == true {
             _ = try? await sessionChain.recordTurn(
                 role: .user,
                 text: text,
@@ -190,6 +201,7 @@ public final class NativeAgentSession: RuntimeSession {
             agent.steer(text)
         } else {
             try await agent.prompt(text)
+            await eventHub.drainEvents()
         }
     }
 
@@ -201,9 +213,11 @@ public final class NativeAgentSession: RuntimeSession {
         agent.followUp(text)
     }
 
-    /// Wait for the active agent run to settle back to idle.
+    /// Wait for the active agent run to settle back to idle and drain all
+    /// emitted events.
     public func flush() async {
         await agent.waitForIdle()
+        await eventHub.drainEvents()
     }
 
     /// Trigger manual context compaction on the underlying native `Agent`.
@@ -226,7 +240,7 @@ public final class NativeAgentSession: RuntimeSession {
         }
         let resolved = try await modelResolver(model)
         agent.state.model = resolved
-        if let sessionChain {
+        if let sessionChain, (try? await sessionChain.isActive()) == true {
             _ = try? await sessionChain.updateActiveModel(resolved.id)
         }
     }
@@ -245,7 +259,7 @@ public final class NativeAgentSession: RuntimeSession {
         }
         unsubscribe?()
         await agent.closeSession()
-        continuation.finish()
+        eventHub.finish()
     }
 
     public func idleCheck() async -> RuntimeIdleState {
@@ -267,29 +281,29 @@ public final class NativeAgentSession: RuntimeSession {
         switch event {
         case .agentStart:
             state.withLockedValue { $0.accumulatedAssistantText = "" }
-            continuation.yield(.turnStart)
+            await eventHub.emit(.turnStart)
 
         case .messageUpdate(_, let inner):
             switch inner {
             case .textDelta(_, let delta, _):
                 state.withLockedValue { $0.accumulatedAssistantText += delta }
-                continuation.yield(.textDelta(delta))
+                await eventHub.emit(.textDelta(delta))
             case .thinkingDelta(_, let delta, _):
-                continuation.yield(.thinkingDelta(delta))
+                await eventHub.emit(.thinkingDelta(delta))
             default:
                 break
             }
 
         case .toolExecutionStart(let id, let name, let args):
-            continuation.yield(.toolCallStart(id: id, name: name, arguments: args))
+            await eventHub.emit(.toolCallStart(id: id, name: name, arguments: args))
 
         case .toolExecutionEnd(let id, let name, let result, let isError):
             for block in result.content {
                 if case .image(let image) = block {
-                    continuation.yield(.imageOutput(image))
+                    await eventHub.emit(.imageOutput(image))
                 }
             }
-            continuation.yield(.toolCallEnd(id: id, name: name, result: result.content, isError: isError))
+            await eventHub.emit(.toolCallEnd(id: id, name: name, result: result.content, isError: isError))
 
         case .agentEnd(let messages, let summary):
             let lastAssistant: AssistantMessage? = messages.reversed().compactMap { msg in
@@ -308,7 +322,7 @@ public final class NativeAgentSession: RuntimeSession {
                 finalText = state.withLockedValue { $0.accumulatedAssistantText }
             }
 
-            if let sessionChain, !finalText.isEmpty {
+            if let sessionChain, !finalText.isEmpty, (try? await sessionChain.isActive()) == true {
                 _ = try? await sessionChain.recordTurn(
                     role: .assistant,
                     text: finalText,
@@ -317,16 +331,31 @@ public final class NativeAgentSession: RuntimeSession {
                 )
             }
 
-            let failure = lastAssistant?.providerFailure
+            // Preserve the exact structured failure (if any) without fabricating
+            // a generic `ProviderFailure` for synthetic `maxTurns` caps or plain
+            // wire-encoded runtime error messages.
+            let failure: ProviderFailure? = summary.reachedMaxTurns ? nil : lastAssistant?.failure
+            let errorMessage = lastAssistant?.errorMessage
+            let stopReason: StopReason = summary.finalStopReason
+                ?? ((summary.reachedMaxTurns || failure != nil || errorMessage != nil) ? .error : .stop)
+
             let info = RuntimeTurnEndInfo(
-                stopReason: summary.finalStopReason ?? (failure != nil ? .error : .stop),
+                stopReason: stopReason,
                 usage: summary.usage,
                 cost: summary.cost,
                 model: lastAssistant?.model ?? agent.state.model.id,
                 finalText: finalText.isEmpty ? nil : finalText,
-                failure: failure
+                failure: failure,
+                errorMessage: errorMessage,
+                reachedMaxTurns: summary.reachedMaxTurns,
+                turns: summary.turns,
+                durationMs: summary.durationMs,
+                subagents: summary.subagents
             )
-            continuation.yield(.turnEnd(info))
+            await eventHub.emit(.turnEnd(info))
+            // Fence active stream consumers before `Agent.finishRun()` marks
+            // the agent idle or `sendPrompt(...)` returns.
+            await eventHub.drainEvents()
 
         default:
             break

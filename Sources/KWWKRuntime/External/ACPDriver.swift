@@ -126,12 +126,11 @@ public final class ACPDriver: RuntimeDriver {
 /// external idle hooks (such as Antigravity's Stop hook).
 public final class ACPRuntimeSession: RuntimeSession {
     public let runtimeId: RuntimeIdentifier
-    public let events: AsyncThrowingStream<RuntimeEvent, Error>
     public let loopbackServer: MCPLoopbackServer
 
     private let driverConfig: ACPDriverConfig
     private let sessionConfig: RuntimeSessionConfig
-    private let continuation: AsyncThrowingStream<RuntimeEvent, Error>.Continuation
+    private let eventHub = RuntimeEventHub()
     private let state: NIOLockedValueBox<State>
     private let onBeforeConnect: (@Sendable (MCPLoopbackServer) async throws -> [String: String])?
     private let onCleanup: (@Sendable () async -> Void)?
@@ -185,15 +184,29 @@ public final class ACPRuntimeSession: RuntimeSession {
         )
         self.loopbackServer = server
 
-        let (stream, continuation) = AsyncThrowingStream<RuntimeEvent, Error>.makeStream()
-        self.events = stream
-        self.continuation = continuation
         self.state = NIOLockedValueBox(State(
             acpSessionId: resumeSessionId ?? sessionConfig.sessionId,
             currentModel: sessionConfig.model,
             stopHookEnabled: stopHookEnabled,
             stopHookIdle: stopHookEnabled ? true : nil
         ))
+    }
+
+    deinit {
+        eventHub.finish()
+    }
+
+    public var events: AsyncThrowingStream<RuntimeEvent, Error> {
+        eventHub.makeStream()
+    }
+
+    @discardableResult
+    public func subscribe(_ handler: @escaping RuntimeEventListener) -> Unsubscribe {
+        eventHub.subscribe(handler)
+    }
+
+    public func drainEvents() async {
+        await eventHub.drainEvents()
     }
 
     public var runtimeSessionId: String {
@@ -414,7 +427,7 @@ public final class ACPRuntimeSession: RuntimeSession {
         if let onCleanup {
             await onCleanup()
         }
-        continuation.finish()
+        eventHub.finish()
     }
 
     public func idleCheck() async -> RuntimeIdleState {
@@ -494,7 +507,7 @@ public final class ACPRuntimeSession: RuntimeSession {
                 }
                 return (state.acpSessionId, tid)
             }
-            continuation.yield(.turnStart)
+            await eventHub.emit(.turnStart)
             client.touchActivity()
 
             let turnGate = NIOLockedValueBox<(completed: Bool, stalled: Bool)>((false, false))
@@ -552,17 +565,20 @@ public final class ACPRuntimeSession: RuntimeSession {
                 let finalText = state.withLockedValue { $0.accumulatedAssistantText }
                 let noticeFailure = RuntimeNoticeFailureClassifier.classify(finalText)
                 if let noticeFailure {
-                    continuation.yield(.noticeFailure(noticeFailure))
+                    await eventHub.emit(.noticeFailure(noticeFailure))
                 }
+                let reachedMaxTurns = Self.isMaxTurnsStopReason(result.stopReason)
                 let stopReason = Self.mapStopReason(result.stopReason, hasFailure: noticeFailure != nil)
                 let model = state.withLockedValue { $0.currentModel }
-                continuation.yield(.turnEnd(RuntimeTurnEndInfo(
+                await eventHub.emit(.turnEnd(RuntimeTurnEndInfo(
                     stopReason: stopReason,
                     usage: result.usage,
                     model: model,
                     finalText: finalText.isEmpty ? nil : finalText,
-                    failure: noticeFailure
+                    failure: noticeFailure,
+                    reachedMaxTurns: reachedMaxTurns
                 )))
+                await eventHub.drainEvents()
                 return
             } catch {
                 let wasStalled = turnGate.withLockedValue { gate -> Bool in
@@ -574,7 +590,7 @@ public final class ACPRuntimeSession: RuntimeSession {
                 if wasStalled {
                     if recoveriesRemaining > 0 && !state.withLockedValue({ $0.closed }) {
                         recoveriesRemaining -= 1
-                        continuation.yield(.error("ACP stream stalled after \(stallTimeoutMs)ms; reopening session"))
+                        await eventHub.emit(.error("ACP stream stalled after \(stallTimeoutMs)ms; reopening session"))
                         let oldUpdates = state.withLockedValue { state -> Task<Void, Never>? in
                             let t = state.updatesTask
                             state.updatesTask = nil
@@ -586,7 +602,8 @@ public final class ACPRuntimeSession: RuntimeSession {
                         try await spawnAndOpenACP(preferResume: true)
                         continue
                     }
-                    continuation.yield(.error("ACP stream stalled after \(stallTimeoutMs)ms"))
+                    await eventHub.emit(.error("ACP stream stalled after \(stallTimeoutMs)ms"))
+                    await eventHub.drainEvents()
                     throw RuntimeError.stalled(timeoutMs: stallTimeoutMs)
                 }
 
@@ -599,15 +616,17 @@ public final class ACPRuntimeSession: RuntimeSession {
                 if wasCancelledForTakeover {
                     let finalText = state.withLockedValue { $0.accumulatedAssistantText }
                     let model = state.withLockedValue { $0.currentModel }
-                    continuation.yield(.turnEnd(RuntimeTurnEndInfo(
+                    await eventHub.emit(.turnEnd(RuntimeTurnEndInfo(
                         stopReason: .aborted,
                         model: model,
                         finalText: finalText.isEmpty ? nil : finalText
                     )))
+                    await eventHub.drainEvents()
                     return
                 }
 
-                continuation.yield(.error(error.localizedDescription))
+                await eventHub.emit(.error(error.localizedDescription))
+                await eventHub.drainEvents()
                 throw error
             }
         }
@@ -617,14 +636,14 @@ public final class ACPRuntimeSession: RuntimeSession {
         switch update {
         case .textDelta(let delta):
             state.withLockedValue { $0.accumulatedAssistantText += delta }
-            continuation.yield(.textDelta(delta))
+            eventHub.enqueue(.textDelta(delta))
 
         case .thinkingDelta(let delta):
-            continuation.yield(.thinkingDelta(delta))
+            eventHub.enqueue(.thinkingDelta(delta))
 
         case .toolCallStart(let id, let name, let args):
             state.withLockedValue { $0.pendingToolCalls += 1 }
-            continuation.yield(.toolCallStart(id: id, name: name, arguments: args))
+            eventHub.enqueue(.toolCallStart(id: id, name: name, arguments: args))
 
         case .toolCallEnd(let id, let name, let output, let images, let isError):
             state.withLockedValue { $0.pendingToolCalls = max(0, $0.pendingToolCalls - 1) }
@@ -634,15 +653,22 @@ public final class ACPRuntimeSession: RuntimeSession {
             }
             for image in images {
                 blocks.append(.image(image))
-                continuation.yield(.imageOutput(image))
+                eventHub.enqueue(.imageOutput(image))
             }
-            continuation.yield(.toolCallEnd(id: id, name: name, result: blocks, isError: isError))
+            eventHub.enqueue(.toolCallEnd(id: id, name: name, result: blocks, isError: isError))
 
         case .imageOutput(let image):
-            continuation.yield(.imageOutput(image))
+            eventHub.enqueue(.imageOutput(image))
 
         case .raw:
             break
+        }
+    }
+
+    private static func isMaxTurnsStopReason(_ raw: String) -> Bool {
+        switch raw.lowercased() {
+        case "max_turns", "max_turn_requests": return true
+        default: return false
         }
     }
 
@@ -652,7 +678,7 @@ public final class ACPRuntimeSession: RuntimeSession {
         case "end_turn", "stop": return .stop
         case "max_tokens", "length": return .length
         case "cancelled", "canceled", "aborted": return .aborted
-        case "refusal", "error": return .error
+        case "refusal", "error", "max_turns", "max_turn_requests": return .error
         default: return .stop
         }
     }
