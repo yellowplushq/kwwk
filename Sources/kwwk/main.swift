@@ -10,6 +10,7 @@ import Glibc
 import KWWKAI
 import KWWKAgent
 import KWWKCli
+import KWWKRuntime
 
 /// What `kwwk` accepts on its command line. Declaration only: `KwwkCLI.main`
 /// parses it and acts on the result.
@@ -48,6 +49,12 @@ struct KwwkCommand: ParsableCommand {
 
     @Option(help: ArgumentHelp("Override the provider's default model id (e.g. --model claude-opus-4-5).", valueName: "id"))
     var model: String?
+
+    @Option(
+        help: ArgumentHelp("Execution runtime: native, agy, claude-code, codex.", valueName: "id"),
+        transform: KwwkCommand.runtimeIdentifier
+    )
+    var runtime: RuntimeIdentifier = .native
 
     @Flag(
         name: .customLong("context-1m"),
@@ -101,6 +108,9 @@ struct KwwkCommand: ParsableCommand {
         if !printMode, !selfTest, let first = prompt.first {
             throw ValidationError("unknown subcommand '\(first)'")
         }
+        if !printMode, !selfTest, runtime != .native {
+            throw ValidationError("--runtime \(runtime.rawValue) requires -p / --print mode")
+        }
     }
 
     /// `--subagents` and `--no-subagents` may both appear (an alias plus a
@@ -139,6 +149,18 @@ struct KwwkCommand: ParsableCommand {
             throw ValidationError("--subagents needs one of: \(BuiltinSubagentSelection.validNames)")
         }
         return selection
+    }
+
+    static func runtimeIdentifier(_ raw: String) throws -> RuntimeIdentifier {
+        let normalized = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch normalized {
+        case "native": return .native
+        case "agy": return .agy
+        case "claude-code", "claude": return .claudeCode
+        case "codex": return .codex
+        default:
+            throw ValidationError("--runtime needs one of: native, agy, claude-code, codex")
+        }
     }
 }
 
@@ -194,7 +216,8 @@ struct KwwkCLI {
                 modelOverride: command.model,
                 context1m: command.context1m,
                 builtinSubagents: builtinSubagents,
-                resume: resume
+                resume: resume,
+                runtime: command.runtime
             )
         } else {
             await runOrExit { try await KWWK.runCodingTUI(
@@ -262,7 +285,8 @@ struct KwwkCLI {
         modelOverride: String?,
         context1m: Bool,
         builtinSubagents: BuiltinSubagentSelection,
-        resume: SessionResume
+        resume: SessionResume,
+        runtime: RuntimeIdentifier = .native
     ) async {
         // A picker can't run under -p (non-interactive). Use --session or
         // --continue instead.
@@ -303,7 +327,8 @@ struct KwwkCLI {
             thinkingLevel: thinkingLevel,
             modelOverride: modelOverride,
             context1m: context1m,
-            resume: resume
+            resume: resume,
+            runtime: runtime
         )) }
     }
 

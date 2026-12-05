@@ -1,6 +1,7 @@
 import Foundation
 import KWWKAI
 import KWWKAgent
+import KWWKRuntime
 
 /// Public entry points for the `kwwk` binary. Everything else in KWWKCli is
 /// internal — external consumers drive the CLI through these two
@@ -116,9 +117,19 @@ public enum KWWK {
         thinkingLevel: ThinkingLevel = .medium,
         modelOverride: String? = nil,
         context1m: Bool = false,
-        resume: SessionResume = .none
+        resume: SessionResume = .none,
+        runtime: RuntimeIdentifier = .native
     ) async throws -> Int32 {
         let workDir = cwd ?? FileManager.default.currentDirectoryPath
+        if runtime != .native {
+            return try await runExternalHeadless(
+                runtime: runtime,
+                prompt: prompt,
+                cwd: workDir,
+                modelOverride: modelOverride,
+                resume: resume
+            )
+        }
         return try await runHeadlessInternal(
             prompt: prompt,
             cwd: workDir,

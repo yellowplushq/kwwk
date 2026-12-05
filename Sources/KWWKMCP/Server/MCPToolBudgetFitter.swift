@@ -1,0 +1,522 @@
+import Foundation
+import KWWKAgent
+import KWWKAI
+
+/// Budget configuration for fitting host MCP tool declarations into constrained
+/// external CLI declaration pools (such as CLIs that wrap each MCP tool with
+/// per-tool metadata and share a combined declaration budget with skills).
+public struct MCPToolBudgetConfig: Sendable, Hashable {
+    /// Maximum raw UTF-8 byte count across all directly exposed tool declarations.
+    public var rawLimit: Int
+    /// Maximum wrapped UTF-8 byte count across all directly exposed tools
+    /// (raw bytes plus `perToolWrapperOverhead` per tool).
+    public var wrappedLimit: Int
+    /// Estimated per-tool wrapper overhead added by external CLI runtimes
+    /// (~46 B description + ~275 B `toolSummary` + framing ≈ 350 B).
+    public var perToolWrapperOverhead: Int
+    /// Maximum UTF-8 byte length for a compacted tool description.
+    public var maxDescriptionBytes: Int
+    /// Maximum UTF-8 byte length for a compacted schema property description.
+    public var maxPropertyDescriptionBytes: Int
+    /// Name of the auto-injected meta-tool that executes any hidden/overflow tool.
+    public var hostToolName: String
+    /// Name of the auto-injected meta-tool that searches hidden/overflow tools.
+    public var toolSearchName: String
+
+    public init(
+        rawLimit: Int = 22_000,
+        wrappedLimit: Int = 31_000,
+        perToolWrapperOverhead: Int = 350,
+        maxDescriptionBytes: Int = 384,
+        maxPropertyDescriptionBytes: Int = 140,
+        hostToolName: String = "host_tool",
+        toolSearchName: String = "tool_search"
+    ) {
+        self.rawLimit = max(0, rawLimit)
+        self.wrappedLimit = max(0, wrappedLimit)
+        self.perToolWrapperOverhead = max(0, perToolWrapperOverhead)
+        self.maxDescriptionBytes = max(32, maxDescriptionBytes)
+        self.maxPropertyDescriptionBytes = max(24, maxPropertyDescriptionBytes)
+        self.hostToolName = hostToolName
+        self.toolSearchName = toolSearchName
+    }
+}
+
+/// Candidate tool considered by `MCPToolBudgetFitter`.
+public struct MCPToolBudgetCandidate: Sendable, Hashable {
+    public var tool: MCPTool
+    /// Higher values are prioritized for direct exposure in `tools/list`.
+    public var priority: Int
+    /// Strongly prefers direct exposure ahead of non-pinned candidates.
+    public var pinDirect: Bool
+
+    public init(tool: MCPTool, priority: Int = 0, pinDirect: Bool = false) {
+        self.tool = tool
+        self.priority = priority
+        self.pinDirect = pinDirect
+    }
+}
+
+/// Output of fitting a candidate tool set within `MCPToolBudgetConfig`.
+public struct MCPToolBudgetFitResult: Sendable, Hashable {
+    /// Tools advertised directly in `tools/list` (including `host_tool` and
+    /// `tool_search` whenever any candidate overflowed).
+    public var exposedTools: [MCPTool]
+    /// Tools omitted from `tools/list` due to budget limits, still discoverable
+    /// via `tool_search` and callable via `host_tool`.
+    public var overflowTools: [MCPTool]
+    /// Total raw UTF-8 bytes of `exposedTools`.
+    public var totalRawBytes: Int
+    /// Total wrapped UTF-8 bytes of `exposedTools`.
+    public var totalWrappedBytes: Int
+    /// True when overflow occurred and meta-tools were injected.
+    public var usedOverflowMetaTools: Bool
+
+    public init(
+        exposedTools: [MCPTool],
+        overflowTools: [MCPTool],
+        totalRawBytes: Int,
+        totalWrappedBytes: Int,
+        usedOverflowMetaTools: Bool
+    ) {
+        self.exposedTools = exposedTools
+        self.overflowTools = overflowTools
+        self.totalRawBytes = totalRawBytes
+        self.totalWrappedBytes = totalWrappedBytes
+        self.usedOverflowMetaTools = usedOverflowMetaTools
+    }
+}
+
+/// Fits MCP tool descriptors into a dual raw + wrapped UTF-8 byte budget.
+///
+/// When all tools fit directly, they are returned untouched (or compacted if
+/// compaction is enough to avoid overflow). When tools exceed either limit,
+/// high-priority tools are exposed directly while overflow tools remain
+/// discoverable and executable through auto-injected `tool_search` and
+/// `host_tool` meta-tools.
+public struct MCPToolBudgetFitter: Sendable {
+    public var config: MCPToolBudgetConfig
+
+    public init(config: MCPToolBudgetConfig = MCPToolBudgetConfig()) {
+        self.config = config
+    }
+
+    /// Fit candidate tools into the configured raw and wrapped byte budgets.
+    public func fit(_ rawCandidates: [MCPToolBudgetCandidate]) -> MCPToolBudgetFitResult {
+        let candidates = Self.deduplicate(rawCandidates)
+        guard !candidates.isEmpty else {
+            return MCPToolBudgetFitResult(
+                exposedTools: [],
+                overflowTools: [],
+                totalRawBytes: 0,
+                totalWrappedBytes: 0,
+                usedOverflowMetaTools: false
+            )
+        }
+
+        // Fast path 1: all tools fit verbatim without compaction or meta-tools.
+        let rawVerbatim = candidates.reduce(0) { $0 + encodedByteCount(of: $1.tool) }
+        let wrappedVerbatim = rawVerbatim + candidates.count * config.perToolWrapperOverhead
+        if rawVerbatim <= config.rawLimit && wrappedVerbatim <= config.wrappedLimit {
+            return MCPToolBudgetFitResult(
+                exposedTools: candidates.map(\.tool),
+                overflowTools: [],
+                totalRawBytes: rawVerbatim,
+                totalWrappedBytes: wrappedVerbatim,
+                usedOverflowMetaTools: false
+            )
+        }
+
+        // Fast path 2: standard compaction lets every tool fit directly without overflow.
+        let compactedAll = candidates.map { compactTool($0.tool, aggressive: false) }
+        let rawCompacted = compactedAll.reduce(0) { $0 + encodedByteCount(of: $1) }
+        let wrappedCompacted = rawCompacted + compactedAll.count * config.perToolWrapperOverhead
+        if rawCompacted <= config.rawLimit && wrappedCompacted <= config.wrappedLimit {
+            return MCPToolBudgetFitResult(
+                exposedTools: compactedAll,
+                overflowTools: [],
+                totalRawBytes: rawCompacted,
+                totalWrappedBytes: wrappedCompacted,
+                usedOverflowMetaTools: false
+            )
+        }
+
+        // Fast path 3: aggressive compaction fits all tools directly without overflow.
+        let aggressiveAll = candidates.map { compactTool($0.tool, aggressive: true) }
+        let rawAggressive = aggressiveAll.reduce(0) { $0 + encodedByteCount(of: $1) }
+        let wrappedAggressive = rawAggressive + aggressiveAll.count * config.perToolWrapperOverhead
+        if rawAggressive <= config.rawLimit && wrappedAggressive <= config.wrappedLimit {
+            return MCPToolBudgetFitResult(
+                exposedTools: aggressiveAll,
+                overflowTools: [],
+                totalRawBytes: rawAggressive,
+                totalWrappedBytes: wrappedAggressive,
+                usedOverflowMetaTools: false
+            )
+        }
+
+        // Overflow path: reserve budget for `host_tool` + `tool_search` first.
+        let existingNames = Set(candidates.map(\.tool.name))
+        let standardMeta = makeMetaTools(ultraCompact: false, excluding: existingNames)
+        let standardMetaRaw = standardMeta.reduce(0) { $0 + encodedByteCount(of: $1) }
+        let standardMetaWrapped = standardMetaRaw + standardMeta.count * config.perToolWrapperOverhead
+
+        let metaTools: [MCPTool]
+        let metaRaw: Int
+        let metaWrapped: Int
+        if standardMetaRaw <= config.rawLimit && standardMetaWrapped <= config.wrappedLimit {
+            metaTools = standardMeta
+            metaRaw = standardMetaRaw
+            metaWrapped = standardMetaWrapped
+        } else {
+            let ultraMeta = makeMetaTools(ultraCompact: true, excluding: existingNames)
+            metaTools = ultraMeta
+            metaRaw = ultraMeta.reduce(0) { $0 + encodedByteCount(of: $1) }
+            metaWrapped = metaRaw + ultraMeta.count * config.perToolWrapperOverhead
+        }
+
+        // Partition pinned vs non-pinned, keeping deterministic (priority desc, originalIndex asc) ordering.
+        let indexedAll = candidates.enumerated().map { (offset: $0.offset, element: $0.element) }
+        let pinned = indexedAll
+            .filter { $0.element.pinDirect }
+            .sorted { lhs, rhs in
+                if lhs.element.priority != rhs.element.priority {
+                    return lhs.element.priority > rhs.element.priority
+                }
+                return lhs.offset < rhs.offset
+            }
+        let unpinned = indexedAll
+            .filter { !$0.element.pinDirect }
+            .sorted { lhs, rhs in
+                if lhs.element.priority != rhs.element.priority {
+                    return lhs.element.priority > rhs.element.priority
+                }
+                return lhs.offset < rhs.offset
+            }
+
+        var selectedWithOrder: [(index: Int, tool: MCPTool)] = []
+        var overflowWithOrder: [(index: Int, tool: MCPTool)] = []
+        var usedRaw = metaRaw
+        var usedWrapped = metaWrapped
+
+        // Fit `pinDirect` tools first: if normal compaction cannot fit EVERY
+        // pinned tool, aggressively compact pinned tools before overflowing any
+        // `pinDirect` tool so earlier verbose pinned tools never crowd out later ones.
+        if !pinned.isEmpty {
+            let pinnedNormals = pinned.map { (offset: $0.offset, tool: compactTool($0.element.tool, aggressive: false)) }
+            let pinnedNormalRaw = pinnedNormals.reduce(0) { $0 + encodedByteCount(of: $1.tool) }
+            let pinnedNormalWrapped = pinnedNormalRaw + pinnedNormals.count * config.perToolWrapperOverhead
+
+            if usedRaw + pinnedNormalRaw <= config.rawLimit && usedWrapped + pinnedNormalWrapped <= config.wrappedLimit {
+                for item in pinnedNormals {
+                    selectedWithOrder.append((item.offset, item.tool))
+                }
+                usedRaw += pinnedNormalRaw
+                usedWrapped += pinnedNormalWrapped
+            } else {
+                for entry in pinned {
+                    let aggressive = compactTool(entry.element.tool, aggressive: true)
+                    let aggRaw = encodedByteCount(of: aggressive)
+                    let aggWrapped = aggRaw + config.perToolWrapperOverhead
+                    if usedRaw + aggRaw <= config.rawLimit && usedWrapped + aggWrapped <= config.wrappedLimit {
+                        selectedWithOrder.append((entry.offset, aggressive))
+                        usedRaw += aggRaw
+                        usedWrapped += aggWrapped
+                    } else {
+                        overflowWithOrder.append((entry.offset, compactTool(entry.element.tool, aggressive: false)))
+                    }
+                }
+            }
+        }
+
+        for entry in unpinned {
+            let normal = compactTool(entry.element.tool, aggressive: false)
+            let normalRaw = encodedByteCount(of: normal)
+            let normalWrapped = normalRaw + config.perToolWrapperOverhead
+
+            if usedRaw + normalRaw <= config.rawLimit && usedWrapped + normalWrapped <= config.wrappedLimit {
+                selectedWithOrder.append((entry.offset, normal))
+                usedRaw += normalRaw
+                usedWrapped += normalWrapped
+                continue
+            }
+
+            let aggressive = compactTool(entry.element.tool, aggressive: true)
+            let aggRaw = encodedByteCount(of: aggressive)
+            let aggWrapped = aggRaw + config.perToolWrapperOverhead
+
+            if usedRaw + aggRaw <= config.rawLimit && usedWrapped + aggWrapped <= config.wrappedLimit {
+                selectedWithOrder.append((entry.offset, aggressive))
+                usedRaw += aggRaw
+                usedWrapped += aggWrapped
+                continue
+            }
+
+            overflowWithOrder.append((entry.offset, normal))
+        }
+
+        // Preserve stable declaration order for exposed and overflow lists.
+        var exposed = selectedWithOrder.sorted { $0.index < $1.index }.map(\.tool)
+        let overflow = overflowWithOrder.sorted { $0.index < $1.index }.map(\.tool)
+
+        if !overflow.isEmpty {
+            exposed.append(contentsOf: metaTools)
+        }
+
+        let finalRaw = exposed.reduce(0) { $0 + encodedByteCount(of: $1) }
+        let finalWrapped = finalRaw + exposed.count * config.perToolWrapperOverhead
+        return MCPToolBudgetFitResult(
+            exposedTools: exposed,
+            overflowTools: overflow,
+            totalRawBytes: finalRaw,
+            totalWrappedBytes: finalWrapped,
+            usedOverflowMetaTools: !overflow.isEmpty
+        )
+    }
+
+    /// Compact a tool descriptor while preserving valid JSON Schema structure.
+    public func compactTool(_ tool: MCPTool, aggressive: Bool) -> MCPTool {
+        var copy = tool
+        copy.title = nil
+        copy.outputSchema = nil
+        copy.annotations = nil
+
+        if let description = tool.description {
+            let trimmed = Self.collapseWhitespace(description)
+            let cap = aggressive ? min(120, config.maxDescriptionBytes) : config.maxDescriptionBytes
+            copy.description = Self.truncateUTF8(trimmed, maxBytes: cap)
+        }
+
+        copy.inputSchema = compactSchema(
+            tool.inputSchema,
+            dropDescriptions: aggressive,
+            maxDescriptionBytes: aggressive ? 0 : config.maxPropertyDescriptionBytes,
+            isRoot: true
+        )
+        return copy
+    }
+
+    /// Compact a JSON Schema value by dropping non-essential metadata and
+    /// trimming verbose descriptions while retaining structural validation keys
+    /// (including `$ref`, `$defs`, `definitions`, `additionalProperties`, and
+    /// empty `{}` property schemas).
+    public func compactSchema(
+        _ schema: JSONValue,
+        dropDescriptions: Bool = false,
+        maxDescriptionBytes: Int = 140,
+        isRoot: Bool = true
+    ) -> JSONValue {
+        guard case .object(let object) = schema else { return schema }
+
+        var compacted: [String: JSONValue] = [:]
+        if let type = object["type"] { compacted["type"] = type }
+        if let required = object["required"] { compacted["required"] = required }
+        if let enumValues = object["enum"] { compacted["enum"] = enumValues }
+        if let constValue = object["const"] { compacted["const"] = constValue }
+        if let format = object["format"] { compacted["format"] = format }
+        if let ref = object["$ref"] { compacted["$ref"] = ref }
+        if let additional = object["additionalProperties"] {
+            switch additional {
+            case .bool:
+                compacted["additionalProperties"] = additional
+            case .object:
+                compacted["additionalProperties"] = compactSchema(
+                    additional,
+                    dropDescriptions: dropDescriptions,
+                    maxDescriptionBytes: maxDescriptionBytes,
+                    isRoot: false
+                )
+            default:
+                compacted["additionalProperties"] = additional
+            }
+        }
+        for defsKey in ["$defs", "definitions"] {
+            if case .object(let defs)? = object[defsKey] {
+                var nextDefs: [String: JSONValue] = [:]
+                for (name, defSchema) in defs {
+                    nextDefs[name] = compactSchema(
+                        defSchema,
+                        dropDescriptions: dropDescriptions,
+                        maxDescriptionBytes: maxDescriptionBytes,
+                        isRoot: false
+                    )
+                }
+                compacted[defsKey] = .object(nextDefs)
+            }
+        }
+        if !dropDescriptions, case .string(let desc)? = object["description"], maxDescriptionBytes > 0 {
+            let clean = Self.collapseWhitespace(desc)
+            if !clean.isEmpty {
+                compacted["description"] = .string(Self.truncateUTF8(clean, maxBytes: maxDescriptionBytes))
+            }
+        }
+        if case .object(let props)? = object["properties"] {
+            var nextProps: [String: JSONValue] = [:]
+            for (key, value) in props {
+                nextProps[key] = compactSchema(
+                    value,
+                    dropDescriptions: dropDescriptions,
+                    maxDescriptionBytes: maxDescriptionBytes,
+                    isRoot: false
+                )
+            }
+            compacted["properties"] = .object(nextProps)
+        }
+        if let items = object["items"] {
+            compacted["items"] = compactSchema(
+                items,
+                dropDescriptions: dropDescriptions,
+                maxDescriptionBytes: maxDescriptionBytes,
+                isRoot: false
+            )
+        }
+        for combinator in ["anyOf", "oneOf", "allOf"] {
+            if case .array(let variants)? = object[combinator] {
+                compacted[combinator] = .array(variants.map {
+                    compactSchema(
+                        $0,
+                        dropDescriptions: dropDescriptions,
+                        maxDescriptionBytes: maxDescriptionBytes,
+                        isRoot: false
+                    )
+                })
+            }
+        }
+        if isRoot && compacted.isEmpty {
+            compacted["type"] = .string("object")
+        }
+        return .object(compacted)
+    }
+
+    /// UTF-8 byte count of the compact JSON encoding of `tool`.
+    public func encodedByteCount(of tool: MCPTool) -> Int {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes, .sortedKeys]
+        guard let data = try? encoder.encode(tool.json) else { return 0 }
+        return data.count
+    }
+
+    /// Wrapped UTF-8 byte count (`encodedByteCount + perToolWrapperOverhead`).
+    public func wrappedByteCount(of tool: MCPTool) -> Int {
+        encodedByteCount(of: tool) + config.perToolWrapperOverhead
+    }
+
+    /// Search overflow tools by query using BM25 ranking with a substring fallback.
+    public func searchOverflow(query: String, in overflowTools: [MCPTool], limit: Int = 10) -> [MCPTool] {
+        guard !overflowTools.isEmpty, limit > 0 else { return [] }
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty {
+            return Array(overflowTools.prefix(limit))
+        }
+
+        let documents = overflowTools.map { tool in
+            let textParts = [
+                tool.name,
+                tool.name.replacingOccurrences(of: "_", with: " "),
+                tool.description ?? "",
+                tool.inputSchema.mcpJSONText(pretty: false),
+            ]
+            return ToolSearchDocument(name: tool.name, text: textParts.joined(separator: " "))
+        }
+        let ranker = ToolSearchRanker()
+        let matches = ranker.rank(query: trimmed, documents: documents, limit: limit)
+        let byName = Dictionary(
+            overflowTools.map { ($0.name, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
+        if !matches.isEmpty {
+            return matches.compactMap { byName[$0.name] }
+        }
+
+        // Substring fallback for partial names or symbols that BM25 tokenization drops.
+        let lowered = trimmed.lowercased()
+        return Array(
+            overflowTools.filter { tool in
+                tool.name.lowercased().contains(lowered)
+                    || (tool.description?.lowercased().contains(lowered) ?? false)
+            }.prefix(limit)
+        )
+    }
+
+    /// Build the `host_tool` and `tool_search` meta-tool descriptors.
+    public func makeMetaTools(ultraCompact: Bool = false, excluding existingNames: Set<String> = []) -> [MCPTool] {
+        var result: [MCPTool] = []
+        if !existingNames.contains(config.hostToolName) {
+            let hostSchema: JSONValue = .object([
+                "type": "object",
+                "properties": .object([
+                    "name": .object(ultraCompact
+                        ? ["type": "string"]
+                        : ["type": "string", "description": "Exact tool name to invoke"]),
+                    "arguments": .object(ultraCompact
+                        ? ["type": "object"]
+                        : ["type": "object", "description": "JSON arguments object for the target tool"]),
+                ]),
+                "required": .array([.string("name")]),
+            ])
+            result.append(MCPTool(
+                name: config.hostToolName,
+                description: ultraCompact
+                    ? "Call hidden tool by name."
+                    : "Execute any hidden or overflow host tool by exact name and JSON arguments.",
+                inputSchema: hostSchema
+            ))
+        }
+        if !existingNames.contains(config.toolSearchName) {
+            let searchSchema: JSONValue = .object([
+                "type": "object",
+                "properties": .object([
+                    "query": .object(ultraCompact
+                        ? ["type": "string"]
+                        : ["type": "string", "description": "Search keywords (empty lists tools)"]),
+                    "limit": .object(ultraCompact
+                        ? ["type": "integer"]
+                        : ["type": "integer", "description": "Max tools to return (default 10)"]),
+                ]),
+                "required": .array([.string("query")]),
+            ])
+            result.append(MCPTool(
+                name: config.toolSearchName,
+                description: ultraCompact
+                    ? "Search hidden tools."
+                    : "Search hidden host tools by keyword and return matching names, descriptions, and compact schemas.",
+                inputSchema: searchSchema
+            ))
+        }
+        return result
+    }
+
+    /// Deduplicate candidate tools by name, keeping the latest registration in
+    /// the position of its last occurrence.
+    private static func deduplicate(_ candidates: [MCPToolBudgetCandidate]) -> [MCPToolBudgetCandidate] {
+        var lastIndexByName: [String: Int] = [:]
+        for (idx, candidate) in candidates.enumerated() {
+            lastIndexByName[candidate.tool.name] = idx
+        }
+        return candidates.enumerated().compactMap { idx, candidate in
+            lastIndexByName[candidate.tool.name] == idx ? candidate : nil
+        }
+    }
+
+    private static func collapseWhitespace(_ text: String) -> String {
+        text.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+
+    private static func truncateUTF8(_ text: String, maxBytes: Int) -> String {
+        guard text.utf8.count > maxBytes else { return text }
+        let suffix = "…"
+        let suffixBytes = suffix.utf8.count
+        guard maxBytes > suffixBytes else {
+            return String(text.utf8.prefix(maxBytes)) ?? ""
+        }
+        var bytes = 0
+        var endIndex = text.startIndex
+        for idx in text.indices {
+            let charBytes = String(text[idx]).utf8.count
+            if bytes + charBytes > maxBytes - suffixBytes { break }
+            bytes += charBytes
+            endIndex = text.index(after: idx)
+        }
+        return String(text[..<endIndex]) + suffix
+    }
+}

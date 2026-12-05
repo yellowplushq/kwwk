@@ -1,6 +1,7 @@
 import Foundation
 import KWWKAI
 import KWWKAgent
+import KWWKRuntime
 import NIOConcurrencyHelpers
 
 /// Internal implementation of `kwwk -p <prompt>` — a one-shot, non-interactive
@@ -172,4 +173,98 @@ private func writeStdout(_ s: String) {
 
 private func writeStderr(_ s: String) {
     FileHandle.standardError.write(Data(s.utf8))
+}
+
+/// Run a one-shot headless prompt through an external `KWWKRuntime` driver
+/// (`agy`, `claude-code`, or `codex`), keeping stdout pipe-clean.
+func runExternalHeadless(
+    runtime: RuntimeIdentifier,
+    prompt text: String,
+    cwd: String,
+    modelOverride: String?,
+    resume: SessionResume
+) async throws -> Int32 {
+    let driver: any RuntimeDriver
+    switch runtime {
+    case .agy:
+        driver = AgyDriver()
+    case .claudeCode:
+        driver = ClaudeCodeDriver()
+    case .codex:
+        driver = CodexDriver()
+    default:
+        throw RuntimeError.unavailable(runtime: runtime.rawValue, reason: "Unsupported external runtime")
+    }
+
+    guard await driver.isAvailable() else {
+        throw RuntimeError.unavailable(
+            runtime: runtime.rawValue,
+            reason: "CLI executable for '\(runtime.rawValue)' was not found on PATH"
+        )
+    }
+
+    let config = RuntimeSessionConfig(
+        cwd: cwd,
+        model: modelOverride ?? ""
+    )
+    let session: any RuntimeSession
+    if case .id(let existingId) = resume {
+        session = try await driver.resumeSession(RuntimeResumeConfig(runtimeSessionId: existingId, config: config))
+    } else {
+        session = try await driver.openSession(config)
+    }
+
+    struct StreamBox: Sendable {
+        var finalStopReason: StopReason?
+        var needsTrailingNewline = false
+        var errorPrinted = false
+    }
+    let box = NIOLockedValueBox(StreamBox())
+
+    let consumer = Task {
+        do {
+            for try await event in session.events {
+                switch event {
+                case .textDelta(let delta):
+                    writeStdout(delta)
+                    box.withLockedValue { $0.needsTrailingNewline = !delta.hasSuffix("\n") }
+                case .noticeFailure(let failure):
+                    writeStderr("kwwk: \(failure.message)\n")
+                    box.withLockedValue { $0.errorPrinted = true }
+                case .error(let msg):
+                    writeStderr("kwwk: \(msg)\n")
+                    box.withLockedValue { $0.errorPrinted = true }
+                case .turnEnd(let info):
+                    let needsNL = box.withLockedValue { state -> Bool in
+                        state.finalStopReason = info.stopReason
+                        let v = state.needsTrailingNewline
+                        state.needsTrailingNewline = false
+                        return v
+                    }
+                    if needsNL { writeStdout("\n") }
+                default:
+                    break
+                }
+            }
+        } catch {
+            // Surfaced by sendPrompt below.
+        }
+    }
+
+    do {
+        try await session.sendPrompt(text)
+    } catch {
+        await session.close()
+        await consumer.value
+        let alreadyPrinted = box.withLockedValue { $0.errorPrinted }
+        if !alreadyPrinted {
+            writeStderr("kwwk: \(error.displayDescription)\n")
+        }
+        return 1
+    }
+
+    await session.close()
+    await consumer.value
+    let stop = box.withLockedValue { $0.finalStopReason }
+    return stop == .stop ? 0 : 1
 }

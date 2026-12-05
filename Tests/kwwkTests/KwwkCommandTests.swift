@@ -68,5 +68,25 @@ struct KwwkCommandTests {
             #expect(KwwkCommand.exitCode(for: error) == .success)
         }
     }
+
+    @Test("--runtime parses supported runtimes and requires -p for external runtimes")
+    func runtimeFlag() throws {
+        let defaultCmd = try KwwkCommand.parse([])
+        #expect(defaultCmd.runtime.rawValue == "native")
+
+        let agyPrint = try KwwkCommand.parse(["--runtime", "agy", "-p", "hi"])
+        #expect(agyPrint.runtime.rawValue == "agy")
+        #expect(agyPrint.prompt == ["hi"])
+
+        let ccPrint = try KwwkCommand.parse(["--runtime=claude-code", "-p", "hi"])
+        #expect(ccPrint.runtime.rawValue == "claude-code")
+
+        let codexPrint = try KwwkCommand.parse(["--runtime", "codex", "-p", "hi"])
+        #expect(codexPrint.runtime.rawValue == "codex")
+
+        // External runtime without -p is a usage error.
+        #expect(throws: (any Error).self) { try KwwkCommand.parse(["--runtime", "agy"]) }
+        #expect(throws: (any Error).self) { try KwwkCommand.parse(["--runtime", "bogus", "-p", "hi"]) }
+    }
 }
 
