@@ -123,6 +123,12 @@ public final class StdioProcessSupervisor: Sendable {
             }
             state.started = true
         }
+        var didSpawn = false
+        defer {
+            if !didSpawn {
+                state.withLockedValue { $0.started = false }
+            }
+        }
         Self.ignoreSIGPIPEOnce
 
         var env = config.inheritEnvironment ? ProcessInfo.processInfo.environment : [:]
@@ -258,6 +264,7 @@ public final class StdioProcessSupervisor: Sendable {
         }
 
         let spawnedPid = childPid
+        didSpawn = true
         let (stream, continuation) = AsyncThrowingStream<Data, Error>.makeStream()
         state.withLockedValue { state in
             state.pid = spawnedPid
@@ -318,12 +325,15 @@ public final class StdioProcessSupervisor: Sendable {
     }
 
     /// Write raw bytes to the child's stdin.
+    ///
+    /// Lock ordering invariant: always acquire `writeLock` before `state` so
+    /// `stdinFd` can never be closed and reused by the OS mid-write.
     public func write(_ data: Data) throws {
-        let fd = state.withLockedValue { $0.stopped ? -1 : $0.stdinFd }
-        guard fd >= 0 else {
-            throw RuntimeError.notConnected
-        }
         try writeLock.withLock {
+            let fd = state.withLockedValue { $0.stopped ? -1 : $0.stdinFd }
+            guard fd >= 0 else {
+                throw RuntimeError.notConnected
+            }
             try data.withUnsafeBytes { rawBuffer in
                 guard let base = rawBuffer.baseAddress else { return }
                 var written = 0
@@ -359,13 +369,15 @@ public final class StdioProcessSupervisor: Sendable {
 
     /// Close stdin to signal EOF without forcibly killing the child yet.
     public func closeStdin() {
-        let fd = state.withLockedValue { state -> Int32 in
-            let current = state.stdinFd
-            state.stdinFd = -1
-            return current
-        }
-        if fd >= 0 {
-            writeLock.withLock { _ = close(fd) }
+        writeLock.withLock {
+            let fd = state.withLockedValue { state -> Int32 in
+                let current = state.stdinFd
+                state.stdinFd = -1
+                return current
+            }
+            if fd >= 0 {
+                _ = close(fd)
+            }
         }
     }
 
@@ -437,10 +449,12 @@ public final class StdioProcessSupervisor: Sendable {
     }
 
     private func finishProcess(status: StdioProcessExitStatus) {
-        let (continuation, waiters, stdinFd) = state.withLockedValue { state -> (
+        // Close stdin under `writeLock` before publishing exit so no concurrent
+        // writer can ever write to a closed/reused file descriptor.
+        closeStdin()
+        let (continuation, waiters) = state.withLockedValue { state -> (
             AsyncThrowingStream<Data, Error>.Continuation?,
-            [CheckedContinuation<StdioProcessExitStatus, Never>],
-            Int32
+            [CheckedContinuation<StdioProcessExitStatus, Never>]
         ) in
             state.exited = true
             state.exitStatus = status
@@ -448,11 +462,8 @@ public final class StdioProcessSupervisor: Sendable {
             state.lineContinuation = nil
             let w = state.exitWaiters
             state.exitWaiters.removeAll()
-            let fd = state.stdinFd
-            state.stdinFd = -1
-            return (cont, w, fd)
+            return (cont, w)
         }
-        if stdinFd >= 0 { _ = close(stdinFd) }
         continuation?.finish()
         for waiter in waiters {
             waiter.resume(returning: status)
@@ -528,7 +539,12 @@ public final class StdioProcessSupervisor: Sendable {
         let fm = FileManager.default
         if command.contains("/") {
             let resolved = resolvePath(command, relativeTo: base)
-            return fm.isExecutableFile(atPath: resolved) ? resolved : nil
+            var isDir: ObjCBool = false
+            return fm.fileExists(atPath: resolved, isDirectory: &isDir)
+                && !isDir.boolValue
+                && fm.isExecutableFile(atPath: resolved)
+                ? resolved
+                : nil
         }
         let searchPath = path ?? "/usr/local/bin:/usr/bin:/bin"
         for dir in searchPath.split(separator: ":") where !dir.isEmpty {

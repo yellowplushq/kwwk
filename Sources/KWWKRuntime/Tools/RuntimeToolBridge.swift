@@ -61,7 +61,8 @@ public enum RuntimeToolBridge {
             priority: policy.priority,
             pinDirect: policy.pinDirect,
             lane: policy.lane,
-            allowWhileHeld: policy.allowWhileHeld
+            allowWhileHeld: policy.allowWhileHeld,
+            releasesHoldOnSuccess: policy.releasesHoldOnSuccess
         ) { arguments in
             let callId = "mcp-\(UUID().uuidString.lowercased())"
             let result = try await tool.execute(callId, arguments, nil, nil)
@@ -83,7 +84,8 @@ public enum RuntimeToolBridge {
                     heldReason: detailsHold.reason
                 )
             }
-            return .completed(mcpResult)
+            let releasesHold = extractReleasesHoldSignal(from: result.details)
+            return .completed(mcpResult, releasesHold: releasesHold)
         }
     }
 
@@ -161,5 +163,11 @@ public enum RuntimeToolBridge {
             reason = nil
         }
         return (interruptsDeferred: interrupt, reason: reason)
+    }
+
+    private static func extractReleasesHoldSignal(from details: JSONValue?) -> Bool {
+        guard case .object(let obj)? = details else { return false }
+        if case .bool(let flag)? = obj["releasesHold"] { return flag }
+        return false
     }
 }

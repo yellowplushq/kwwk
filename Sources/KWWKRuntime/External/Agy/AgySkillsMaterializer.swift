@@ -54,7 +54,7 @@ public struct AgySkillsMaterializeReport: Sendable, Hashable {
 public struct AgySkillsMaterializer: Sendable {
     /// Default total UTF-8 byte budget across all materialized skills (20 KB).
     public static let defaultBudgetBytes = 20_480
-    private static let manifestFilename = ".kwwk-materialized.json"
+    public static let manifestFilename = ".kwwk-materialized.json"
 
     public var budgetBytes: Int
 
@@ -71,30 +71,33 @@ public struct AgySkillsMaterializer: Sendable {
         destinationRoot: URL? = nil
     ) throws -> AgySkillsMaterializeReport {
         let fm = FileManager.default
-        let root = destinationRoot ?? cwd
+        let root = (destinationRoot ?? cwd
             .appendingPathComponent(".agent", isDirectory: true)
-            .appendingPathComponent("skills", isDirectory: true)
+            .appendingPathComponent("skills", isDirectory: true))
+            .standardizedFileURL
 
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let canonicalRootPrefix = root.resolvingSymlinksInPath().standardizedFileURL.path + "/"
 
         let manifestURL = root.appendingPathComponent(Self.manifestFilename)
         let previouslyManaged = Self.readManifest(at: manifestURL)
 
-        // Sort deterministically by skill name; keep first entry on duplicate names.
-        var seenNames = Set<String>()
-        let ordered = skills
-            .sorted { $0.name < $1.name }
-            .filter { seenNames.insert($0.name).inserted }
+        // Sort deterministically by raw name and deduplicate AFTER sanitizing
+        // directory names so two colliding names never overwrite each other.
+        var seenSafeNames = Set<String>()
+        var prepared: [(safeName: String, rawName: String, source: URL)] = []
+        for skill in skills.sorted(by: { $0.name < $1.name }) {
+            let safeName = Self.sanitizeDirectoryName(skill.name)
+            guard !safeName.isEmpty, seenSafeNames.insert(safeName).inserted else { continue }
+            prepared.append((safeName: safeName, rawName: skill.name, source: skill.sourceDirectory))
+        }
 
         var materialized: [String] = []
         var skippedOverBudget: [String] = []
         var totalBytes = 0
 
-        for skill in ordered {
-            let safeName = Self.sanitizeDirectoryName(skill.name)
-            guard !safeName.isEmpty else { continue }
-
-            let resolvedSource = skill.sourceDirectory.resolvingSymlinksInPath()
+        for item in prepared {
+            let resolvedSource = item.source.resolvingSymlinksInPath()
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: resolvedSource.path, isDirectory: &isDir), isDir.boolValue else {
                 continue
@@ -102,26 +105,37 @@ public struct AgySkillsMaterializer: Sendable {
 
             let skillSize = Self.directoryFileBytes(at: resolvedSource)
             if totalBytes + skillSize > budgetBytes {
-                skippedOverBudget.append(skill.name)
+                skippedOverBudget.append(item.rawName)
                 continue
             }
 
-            let targetDir = root.appendingPathComponent(safeName, isDirectory: true)
-            if fm.fileExists(atPath: targetDir.path) {
+            let targetDir = root.appendingPathComponent(item.safeName, isDirectory: true).standardizedFileURL
+            guard Self.isSafeDirectChild(targetDir, ofRootPrefix: canonicalRootPrefix, name: item.safeName) else {
+                continue
+            }
+            // Remove existing entry including broken symlinks (`attributesOfItem` detects dangling links).
+            if (try? fm.attributesOfItem(atPath: targetDir.path)) != nil {
                 try fm.removeItem(at: targetDir)
             }
-            try Self.materializeDirectory(from: resolvedSource, to: targetDir)
+            var visited: Set<String> = []
+            try Self.materializeDirectory(from: resolvedSource, to: targetDir, visited: &visited)
 
             totalBytes += skillSize
-            materialized.append(safeName)
+            materialized.append(item.safeName)
         }
 
-        // Remove stale directories that were previously materialized by us.
+        // Remove stale directories that were previously materialized by us,
+        // validating every manifest entry against path traversal first.
         let currentSet = Set(materialized)
         var removedStale: [String] = []
         for oldName in previouslyManaged.sorted() where !currentSet.contains(oldName) {
-            let staleURL = root.appendingPathComponent(oldName, isDirectory: true)
-            if fm.fileExists(atPath: staleURL.path) {
+            guard Self.isValidManagedEntryName(oldName) else { continue }
+            let staleURL = root.appendingPathComponent(oldName, isDirectory: true).standardizedFileURL
+            guard staleURL.standardizedFileURL.path.hasPrefix(root.standardizedFileURL.path + "/"),
+                  Self.isSafeDirectChild(staleURL, ofRootPrefix: canonicalRootPrefix, name: oldName) else {
+                continue
+            }
+            if (try? fm.attributesOfItem(atPath: staleURL.path)) != nil {
                 try? fm.removeItem(at: staleURL)
                 removedStale.append(oldName)
             }
@@ -168,7 +182,15 @@ public struct AgySkillsMaterializer: Sendable {
 
     /// Recursively materialize a directory tree using hardlinks for regular files
     /// and falling back to file copy when hardlinking fails (e.g. EXDEV).
-    private static func materializeDirectory(from source: URL, to destination: URL) throws {
+    /// Tracks canonical visited directory paths to avoid infinite recursion on symlink cycles.
+    private static func materializeDirectory(
+        from source: URL,
+        to destination: URL,
+        visited: inout Set<String>
+    ) throws {
+        let canonical = source.resolvingSymlinksInPath().standardizedFileURL.path
+        guard visited.insert(canonical).inserted else { return }
+
         let fm = FileManager.default
         try fm.createDirectory(at: destination, withIntermediateDirectories: true)
         let children = try fm.contentsOfDirectory(
@@ -183,7 +205,7 @@ public struct AgySkillsMaterializer: Sendable {
             guard fm.fileExists(atPath: resolvedChild.path, isDirectory: &isDir) else { continue }
             let target = destination.appendingPathComponent(name)
             if isDir.boolValue {
-                try materializeDirectory(from: resolvedChild, to: target)
+                try materializeDirectory(from: resolvedChild, to: target, visited: &visited)
             } else {
                 do {
                     try fm.linkItem(at: resolvedChild, to: target)
@@ -194,8 +216,17 @@ public struct AgySkillsMaterializer: Sendable {
         }
     }
 
-    /// Compute total UTF-8 / byte size of all regular files under `directory` (following symlinks).
+    /// Compute total UTF-8 / byte size of all regular files under `directory`
+    /// (following symlinks while guarding against symlink cycles).
     public static func directoryFileBytes(at directory: URL) -> Int {
+        var visited: Set<String> = []
+        return directoryFileBytes(at: directory, visited: &visited)
+    }
+
+    private static func directoryFileBytes(at directory: URL, visited: inout Set<String>) -> Int {
+        let canonical = directory.resolvingSymlinksInPath().standardizedFileURL.path
+        guard visited.insert(canonical).inserted else { return 0 }
+
         let fm = FileManager.default
         guard let children = try? fm.contentsOfDirectory(
             at: directory,
@@ -210,7 +241,7 @@ public struct AgySkillsMaterializer: Sendable {
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: resolved.path, isDirectory: &isDir) else { continue }
             if isDir.boolValue {
-                total += directoryFileBytes(at: resolved)
+                total += directoryFileBytes(at: resolved, visited: &visited)
             } else if let attrs = try? fm.attributesOfItem(atPath: resolved.path),
                       let size = attrs[.size] as? NSNumber {
                 total += size.intValue
@@ -223,8 +254,28 @@ public struct AgySkillsMaterializer: Sendable {
         let cleaned = raw.trimmingCharacters(in: .whitespacesAndNewlines)
             .replacingOccurrences(of: "/", with: "_")
             .replacingOccurrences(of: "\\", with: "_")
-        if cleaned == "." || cleaned == ".." { return "" }
+        if !isValidManagedEntryName(cleaned) { return "" }
         return cleaned
+    }
+
+    private static func isValidManagedEntryName(_ name: String) -> Bool {
+        guard !name.isEmpty,
+              name != ".",
+              name != "..",
+              name != Self.manifestFilename,
+              !name.contains("/"),
+              !name.contains("\\"),
+              !name.contains("\0") else {
+            return false
+        }
+        return true
+    }
+
+    private static func isSafeDirectChild(_ url: URL, ofRootPrefix canonicalRootPrefix: String, name: String) -> Bool {
+        guard isValidManagedEntryName(name) else { return false }
+        let parentCanonical = url.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path + "/"
+        guard parentCanonical == canonicalRootPrefix else { return false }
+        return (parentCanonical + url.lastPathComponent).hasPrefix(canonicalRootPrefix)
     }
 
     private static func readManifest(at url: URL) -> [String] {
@@ -232,7 +283,7 @@ public struct AgySkillsMaterializer: Sendable {
               let names = try? JSONDecoder().decode([String].self, from: data) else {
             return []
         }
-        return names
+        return names.filter(isValidManagedEntryName)
     }
 
     private static func writeManifest(_ names: [String], to url: URL) throws {

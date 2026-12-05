@@ -131,12 +131,60 @@ struct NativeAgentDriverTests {
         await consumer.value
 
         let events = collected.withLockedValue { $0 }
+        // Multi-step tool run (turn 1) + second prompt (turn 2) must emit balanced 1:1 turnStart/turnEnd.
+        let turnStarts = events.filter { if case .turnStart = $0 { return true }; return false }.count
+        let turnEnds = events.filter { if case .turnEnd = $0 { return true }; return false }.count
+        #expect(turnStarts == 2)
+        #expect(turnEnds == 2)
+        #expect(!events.contains(where: { if case .noticeFailure = $0 { return true }; return false }))
         #expect(events.contains(where: { if case .toolCallStart(_, "make_badge", _) = $0 { return true }; return false }))
         #expect(events.contains(where: { if case .toolCallEnd(_, "make_badge", _, false) = $0 { return true }; return false }))
         #expect(events.contains(where: { if case .imageOutput(let img) = $0 { return img.data == "AAAA" }; return false }))
         let text = events.compactMap { if case .textDelta(let d) = $0 { return d }; return nil }.joined()
         #expect(text.contains("Badge generated with mock-v1!"))
         #expect(text.contains("Badge generated with mock-v2!"))
+    }
+
+    @Test("RuntimeToolBridge propagates releasesHoldOnSuccess for in-turn hold resolution")
+    func toolBridgeReleasesHoldOnSuccess() async throws {
+        let holdTool = AgentTool(name: "hold_action", label: "Hold", description: "Holds", parameters: .object(["type": "object"])) { _, _, _, _ in
+            AgentToolResult(
+                content: [.text(TextContent(text: "held"))],
+                details: .object(["held": .bool(true), "heldReason": .string("draft_pending")])
+            )
+        }
+        let resolveTool = AgentTool(name: "resolve_action", label: "Resolve", description: "Resolves", parameters: .object(["type": "object"])) { _, _, _, _ in
+            AgentToolResult(content: [.text(TextContent(text: "resolved"))])
+        }
+        let followTool = AgentTool(name: "follow_action", label: "Follow", description: "Follows", parameters: .object(["type": "object"])) { _, _, _, _ in
+            AgentToolResult(content: [.text(TextContent(text: "followed"))])
+        }
+
+        let policies: [String: RuntimeToolPolicy] = [
+            "resolve_action": RuntimeToolPolicy(allowWhileHeld: true, releasesHoldOnSuccess: true),
+        ]
+        let regHold = RuntimeToolBridge.makeRegisteredTool(from: holdTool)
+        let regResolve = RuntimeToolBridge.makeRegisteredTool(from: resolveTool, policy: policies["resolve_action"]!)
+        let regFollow = RuntimeToolBridge.makeRegisteredTool(from: followTool)
+        #expect(regResolve.releasesHoldOnSuccess)
+
+        let guardActor = MCPToolExecutionGuard()
+        _ = try await guardActor.execute(toolName: regHold.descriptor.name) { try await regHold.handler(.object([:])) }
+        #expect(await guardActor.isHeld)
+
+        let blocked = try await guardActor.execute(toolName: regFollow.descriptor.name) { try await regFollow.handler(.object([:])) }
+        #expect(blocked.isHeld)
+
+        _ = try await guardActor.execute(
+            toolName: regResolve.descriptor.name,
+            allowWhileHeld: regResolve.allowWhileHeld,
+            releasesHoldOnSuccess: regResolve.releasesHoldOnSuccess
+        ) { try await regResolve.handler(.object([:])) }
+        #expect(!(await guardActor.isHeld))
+
+        let allowed = try await guardActor.execute(toolName: regFollow.descriptor.name) { try await regFollow.handler(.object([:])) }
+        #expect(!allowed.isHeld)
+        #expect(allowed.result.content == [.text("followed")])
     }
 
     @Test("RuntimeToolBridge filters built-in coding tools and preserves image + held details")

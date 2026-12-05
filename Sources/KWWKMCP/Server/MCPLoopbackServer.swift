@@ -15,6 +15,10 @@ public struct MCPRegisteredTool: Sendable {
     public var pinDirect: Bool
     public var lane: MCPToolExecutionLane
     public var allowWhileHeld: Bool
+    /// When true, a successful non-held execution of this tool releases an
+    /// active hold in the same hold generation so subsequent tools in the same
+    /// turn proceed cleanly.
+    public var releasesHoldOnSuccess: Bool
     public var handler: MCPServerToolHandler
 
     public init(
@@ -23,6 +27,7 @@ public struct MCPRegisteredTool: Sendable {
         pinDirect: Bool = false,
         lane: MCPToolExecutionLane = .concurrent,
         allowWhileHeld: Bool = false,
+        releasesHoldOnSuccess: Bool = false,
         handler: @escaping MCPServerToolHandler
     ) {
         self.descriptor = descriptor
@@ -30,6 +35,7 @@ public struct MCPRegisteredTool: Sendable {
         self.pinDirect = pinDirect
         self.lane = lane
         self.allowWhileHeld = allowWhileHeld
+        self.releasesHoldOnSuccess = releasesHoldOnSuccess
         self.handler = handler
     }
 }
@@ -121,6 +127,7 @@ public final class MCPLoopbackServer: Sendable {
     private struct State {
         var channel: Channel?
         var boundPort: Int?
+        var startTask: Task<Int, Error>?
         var closed = false
         var tools: [MCPRegisteredTool] = []
         var toolsByName: [String: MCPRegisteredTool] = [:]
@@ -197,17 +204,54 @@ public final class MCPLoopbackServer: Sendable {
 
     // MARK: - Lifecycle
 
-    /// Bind `127.0.0.1` and begin serving MCP requests. Idempotent.
+    /// Bind `127.0.0.1` and begin serving MCP requests. Idempotent and safe
+    /// under concurrent callers.
     @discardableResult
     public func start() async throws -> Int {
-        if let existingPort = state.withLockedValue({ $0.boundPort }) {
-            return existingPort
-        }
-        let closed = state.withLockedValue { $0.closed }
-        guard !closed else {
-            throw MCPError.connectionClosed(details: "loopback server is already stopped")
+        enum StartAction {
+            case alreadyBound(Int)
+            case closed
+            case join(Task<Int, Error>)
+            case startNew(Task<Int, Error>)
         }
 
+        let action: StartAction = state.withLockedValue { state in
+            if let existingPort = state.boundPort {
+                return .alreadyBound(existingPort)
+            }
+            if state.closed {
+                return .closed
+            }
+            if let inFlight = state.startTask {
+                return .join(inFlight)
+            }
+            let task = Task<Int, Error> { [self] in
+                try await self.performBind()
+            }
+            state.startTask = task
+            return .startNew(task)
+        }
+
+        switch action {
+        case .alreadyBound(let port):
+            return port
+        case .closed:
+            throw MCPError.connectionClosed(details: "loopback server is already stopped")
+        case .join(let task):
+            return try await task.value
+        case .startNew(let task):
+            do {
+                let port = try await task.value
+                state.withLockedValue { $0.startTask = nil }
+                return port
+            } catch {
+                state.withLockedValue { $0.startTask = nil }
+                throw error
+            }
+        }
+    }
+
+    private func performBind() async throws -> Int {
         let bootstrap = ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.backlog, value: 64)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
@@ -224,23 +268,32 @@ public final class MCPLoopbackServer: Sendable {
             try? await channel.close().get()
             throw MCPError.protocolError("loopback server failed to determine bound port")
         }
-        state.withLockedValue { state in
+        let wasClosed = state.withLockedValue { state -> Bool in
+            if state.closed { return true }
             state.channel = channel
             state.boundPort = boundPort
+            return false
+        }
+        if wasClosed {
+            try? await channel.close().get()
+            throw MCPError.connectionClosed(details: "loopback server stopped during startup")
         }
         return boundPort
     }
 
     /// Stop accepting connections and shut down the underlying NIO event loop.
     public func stop() async {
-        let (channel, shouldShutdown) = state.withLockedValue { state -> (Channel?, Bool) in
+        let (channel, startTask, shouldShutdown) = state.withLockedValue { state -> (Channel?, Task<Int, Error>?, Bool) in
             let ch = state.channel
+            let st = state.startTask
             state.channel = nil
             state.boundPort = nil
+            state.startTask = nil
             let shutdown = !state.closed
             state.closed = true
-            return (ch, shutdown)
+            return (ch, st, shutdown)
         }
+        startTask?.cancel()
         if let channel {
             try? await channel.close().get()
         }
@@ -255,32 +308,35 @@ public final class MCPLoopbackServer: Sendable {
 
     // MARK: - Tool & route registration
 
-    /// Replace all registered tools and recompute budget fitting.
+    /// Replace all registered tools and recompute budget fitting atomically.
     public func setTools(_ tools: [MCPRegisteredTool]) {
-        let fitResult = computeFit(for: tools)
         state.withLockedValue { state in
-            state.tools = tools
-            state.toolsByName = Dictionary(tools.map { ($0.descriptor.name, $0) }, uniquingKeysWith: { _, latest in latest })
-            state.fitResult = fitResult
+            applyToolsLocked(tools, to: &state)
         }
     }
 
-    /// Register or replace a single tool and recompute budget fitting.
+    /// Register or replace a single tool and recompute budget fitting atomically.
     public func registerTool(_ tool: MCPRegisteredTool) {
-        let updated: [MCPRegisteredTool] = state.withLockedValue { state in
+        state.withLockedValue { state in
             var next = state.tools.filter { $0.descriptor.name != tool.descriptor.name }
             next.append(tool)
-            return next
+            applyToolsLocked(next, to: &state)
         }
-        setTools(updated)
     }
 
-    /// Remove a tool by exact name and recompute budget fitting.
+    /// Remove a tool by exact name and recompute budget fitting atomically.
     public func removeTool(named name: String) {
-        let updated: [MCPRegisteredTool] = state.withLockedValue { state in
-            state.tools.filter { $0.descriptor.name != name }
+        state.withLockedValue { state in
+            let next = state.tools.filter { $0.descriptor.name != name }
+            applyToolsLocked(next, to: &state)
         }
-        setTools(updated)
+    }
+
+    private func applyToolsLocked(_ tools: [MCPRegisteredTool], to state: inout State) {
+        let fitResult = computeFit(for: tools)
+        state.tools = tools
+        state.toolsByName = Dictionary(tools.map { ($0.descriptor.name, $0) }, uniquingKeysWith: { _, latest in latest })
+        state.fitResult = fitResult
     }
 
     /// Register an authenticated auxiliary HTTP route (for example `/hooks/stop`).
@@ -617,7 +673,8 @@ public final class MCPLoopbackServer: Sendable {
             let outcome = try await executionGuard.execute(
                 toolName: tool.descriptor.name,
                 lane: tool.lane,
-                allowWhileHeld: tool.allowWhileHeld
+                allowWhileHeld: tool.allowWhileHeld,
+                releasesHoldOnSuccess: tool.releasesHoldOnSuccess
             ) {
                 try await tool.handler(arguments)
             }

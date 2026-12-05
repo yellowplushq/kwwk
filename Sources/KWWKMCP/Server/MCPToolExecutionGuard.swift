@@ -13,27 +13,34 @@ public enum MCPToolExecutionLane: Sendable, Hashable {
 /// Hosts that support approval gates or held drafts (such as pausing a turn
 /// until a human confirms a side effect) can set `isHeld = true` and
 /// `interruptsDeferredTools = true` so remaining queued or subsequent tool
-/// calls in the same turn short-circuit cleanly.
+/// calls in the same turn short-circuit cleanly. A tool allowed to run while
+/// held can clear the hold for subsequent tools in the same turn by returning
+/// `releasesHold = true` (or via `MCPRegisteredTool.releasesHoldOnSuccess`).
 public struct MCPToolCallOutcome: Sendable, Hashable {
     public var result: MCPCallToolResult
     public var isHeld: Bool
     public var interruptsDeferredTools: Bool
     public var heldReason: String?
+    /// When true and `!isHeld && !result.isError`, releases an active hold in
+    /// the same hold generation so subsequent tools in the same turn proceed.
+    public var releasesHold: Bool
 
     public init(
         result: MCPCallToolResult,
         isHeld: Bool = false,
         interruptsDeferredTools: Bool = false,
-        heldReason: String? = nil
+        heldReason: String? = nil,
+        releasesHold: Bool = false
     ) {
         self.result = result
         self.isHeld = isHeld
         self.interruptsDeferredTools = interruptsDeferredTools
         self.heldReason = heldReason
+        self.releasesHold = releasesHold
     }
 
-    public static func completed(_ result: MCPCallToolResult) -> Self {
-        Self(result: result)
+    public static func completed(_ result: MCPCallToolResult, releasesHold: Bool = false) -> Self {
+        Self(result: result, releasesHold: releasesHold)
     }
 
     public static func held(
@@ -45,7 +52,8 @@ public struct MCPToolCallOutcome: Sendable, Hashable {
             result: result,
             isHeld: true,
             interruptsDeferredTools: interruptsDeferredTools,
-            heldReason: reason
+            heldReason: reason,
+            releasesHold: false
         )
     }
 }
@@ -59,7 +67,11 @@ public struct MCPToolCallOutcome: Sendable, Hashable {
 /// - When any call returns an outcome with `isHeld == true` and
 ///   `interruptsDeferredTools == true`, the guard enters a held state and
 ///   short-circuits subsequent calls (and any queued lane waiters that wake up
-///   after the hold was set) until `resetHold()` is called.
+///   after the hold was set) until `resetHold()` is called or an eligible
+///   in-turn tool releases the hold (`releasesHoldOnSuccess` / `outcome.releasesHold`).
+/// - A monotonic `holdGeneration` counter incremented by `resetHold()` ensures
+///   a late `.concurrent` call from an earlier turn can never latch or mutate
+///   a subsequent turn's hold state.
 public actor MCPToolExecutionGuard {
     private struct LaneState {
         var locked = false
@@ -70,6 +82,7 @@ public actor MCPToolExecutionGuard {
     private var held = false
     private var interruptDeferred = false
     private var currentHeldReason: String?
+    private var holdGeneration: UInt64 = 0
 
     public init() {}
 
@@ -89,8 +102,10 @@ public actor MCPToolExecutionGuard {
         currentHeldReason = reason
     }
 
-    /// Clear any held state so subsequent turns execute normally.
+    /// Clear any held state and advance the hold generation so subsequent turns
+    /// execute cleanly without interference from late in-flight calls.
     public func resetHold() {
+        holdGeneration &+= 1
         held = false
         interruptDeferred = false
         currentHeldReason = nil
@@ -101,6 +116,7 @@ public actor MCPToolExecutionGuard {
         toolName: String,
         lane: MCPToolExecutionLane = .concurrent,
         allowWhileHeld: Bool = false,
+        releasesHoldOnSuccess: Bool = false,
         operation: @Sendable () async throws -> MCPToolCallOutcome
     ) async throws -> MCPToolCallOutcome {
         if let shortCircuited = shortCircuitOutcomeIfHeld(toolName: toolName, allowWhileHeld: allowWhileHeld) {
@@ -109,8 +125,13 @@ public actor MCPToolExecutionGuard {
 
         switch lane {
         case .concurrent:
+            let startingGeneration = holdGeneration
             let outcome = try await operation()
-            recordHoldIfNeeded(outcome)
+            applyOutcomeTransition(
+                outcome,
+                startingGeneration: startingGeneration,
+                releasesHoldOnSuccess: releasesHoldOnSuccess
+            )
             return outcome
 
         case .serial(let laneKey):
@@ -123,8 +144,13 @@ public actor MCPToolExecutionGuard {
                 return shortCircuited
             }
 
+            let startingGeneration = holdGeneration
             let outcome = try await operation()
-            recordHoldIfNeeded(outcome)
+            applyOutcomeTransition(
+                outcome,
+                startingGeneration: startingGeneration,
+                releasesHoldOnSuccess: releasesHoldOnSuccess
+            )
             return outcome
         }
     }
@@ -141,13 +167,27 @@ public actor MCPToolExecutionGuard {
         )
     }
 
-    private func recordHoldIfNeeded(_ outcome: MCPToolCallOutcome) {
+    private func applyOutcomeTransition(
+        _ outcome: MCPToolCallOutcome,
+        startingGeneration: UInt64,
+        releasesHoldOnSuccess: Bool
+    ) {
+        // Ignore transitions from calls started before a turn boundary `resetHold()`.
+        guard holdGeneration == startingGeneration else { return }
+
         if outcome.isHeld && outcome.interruptsDeferredTools {
             held = true
             interruptDeferred = true
             if let reason = outcome.heldReason, !reason.isEmpty {
                 currentHeldReason = reason
             }
+            return
+        }
+
+        if !outcome.isHeld && !outcome.result.isError && (releasesHoldOnSuccess || outcome.releasesHold) {
+            held = false
+            interruptDeferred = false
+            currentHeldReason = nil
         }
     }
 

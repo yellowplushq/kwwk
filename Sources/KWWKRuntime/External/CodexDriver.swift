@@ -142,8 +142,20 @@ public final class CodexRuntimeSession: RuntimeSession {
     }
 
     public func sendPrompt(_ text: String, options: RuntimePromptOptions = RuntimePromptOptions()) async throws {
-        let snapshot = state.withLockedValue { ($0.closed, $0.threadId, $0.currentModel) }
-        guard !snapshot.0 else { throw RuntimeError.sessionClosed }
+        let snapshot = try state.withLockedValue { state -> (threadId: String?, model: String) in
+            if state.closed { throw RuntimeError.sessionClosed }
+            if state.isStreaming {
+                throw RuntimeError.invalidState("A Codex prompt turn is already in flight")
+            }
+            state.isStreaming = true
+            return (state.threadId, state.currentModel)
+        }
+        defer {
+            state.withLockedValue { state in
+                state.activeProcess = nil
+                state.isStreaming = false
+            }
+        }
         await loopbackServer.resetHold()
 
         var tempImageFiles: [URL] = []
@@ -161,12 +173,12 @@ public final class CodexRuntimeSession: RuntimeSession {
         }
 
         var args: [String] = ["exec"]
-        if let threadId = snapshot.1, !threadId.isEmpty {
+        if let threadId = snapshot.threadId, !threadId.isEmpty {
             args.append(contentsOf: ["resume", threadId])
         }
         args.append("--json")
-        if !snapshot.2.isEmpty {
-            args.append(contentsOf: ["--model", snapshot.2])
+        if !snapshot.model.isEmpty {
+            args.append(contentsOf: ["--model", snapshot.model])
         }
         args.append(contentsOf: ["-C", sessionConfig.cwd])
 
@@ -183,6 +195,7 @@ public final class CodexRuntimeSession: RuntimeSession {
         }
         args.append(contentsOf: driverConfig.extraArgs)
         args.append(contentsOf: sessionConfig.extraArgs)
+        args.append("--")
         args.append(text)
 
         let supervisor = StdioProcessSupervisor(config: StdioProcessConfig(
@@ -194,13 +207,6 @@ public final class CodexRuntimeSession: RuntimeSession {
 
         state.withLockedValue { state in
             state.activeProcess = supervisor
-            state.isStreaming = true
-        }
-        defer {
-            state.withLockedValue { state in
-                state.activeProcess = nil
-                state.isStreaming = false
-            }
         }
 
         continuation.yield(.turnStart)

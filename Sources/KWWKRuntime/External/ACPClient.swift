@@ -153,9 +153,14 @@ public final class ACPClient: Sendable {
     private let updatesContinuation: AsyncStream<ACPSessionUpdate>.Continuation
     private let state = NIOLockedValueBox(State())
 
+    private struct PendingRequest {
+        var continuation: CheckedContinuation<JSONValue, Error>
+        var timeoutTask: Task<Void, Never>?
+    }
+
     private struct State {
         var nextId: Int = 1
-        var pending: [JSONRPCID: CheckedContinuation<JSONValue, Error>] = [:]
+        var pending: [JSONRPCID: PendingRequest] = [:]
         var readerTask: Task<Void, Never>?
         var closed = false
         var lastActivityDate = Date()
@@ -373,41 +378,71 @@ public final class ACPClient: Sendable {
             return .int(current)
         }
 
+        enum InsertOutcome {
+            case inserted
+            case closed
+            case cancelled
+        }
+
         return try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<JSONValue, Error>) in
-                let isClosed = state.withLockedValue { state -> Bool in
-                    if state.closed { return true }
-                    state.pending[id] = continuation
-                    return false
+                let outcome: InsertOutcome = state.withLockedValue { state in
+                    if state.closed { return .closed }
+                    if Task.isCancelled { return .cancelled }
+                    state.pending[id] = PendingRequest(continuation: continuation, timeoutTask: nil)
+                    return .inserted
                 }
-                if isClosed {
+                switch outcome {
+                case .closed:
                     continuation.resume(throwing: RuntimeError.sessionClosed)
                     return
+                case .cancelled:
+                    continuation.resume(throwing: CancellationError())
+                    return
+                case .inserted:
+                    break
                 }
 
                 do {
                     try supervisor.send(.request(id: id, method: method, params: params))
                 } catch {
                     if let removed = state.withLockedValue({ $0.pending.removeValue(forKey: id) }) {
-                        removed.resume(throwing: error)
+                        removed.timeoutTask?.cancel()
+                        removed.continuation.resume(throwing: error)
                     }
                     return
                 }
 
                 if let timeoutMs, timeoutMs > 0 {
-                    Task { [weak self] in
-                        try? await Task.sleep(nanoseconds: UInt64(timeoutMs) * 1_000_000)
+                    let timer = Task { [weak self] in
+                        do {
+                            try await Task.sleep(nanoseconds: UInt64(timeoutMs) * 1_000_000)
+                        } catch {
+                            return
+                        }
                         guard let self else { return }
                         if let expired = self.state.withLockedValue({ $0.pending.removeValue(forKey: id) }) {
-                            expired.resume(throwing: RuntimeError.timeout("ACP request '\(method)' exceeded \(timeoutMs)ms"))
+                            expired.continuation.resume(
+                                throwing: RuntimeError.timeout("ACP request '\(method)' exceeded \(timeoutMs)ms")
+                            )
                         }
+                    }
+                    let attached = state.withLockedValue { state -> Bool in
+                        guard var entry = state.pending[id] else { return false }
+                        entry.timeoutTask = timer
+                        state.pending[id] = entry
+                        return true
+                    }
+                    if !attached {
+                        timer.cancel()
                     }
                 }
             }
         } onCancel: { [weak self] in
             guard let self else { return }
             if let cancelled = self.state.withLockedValue({ $0.pending.removeValue(forKey: id) }) {
-                cancelled.resume(throwing: CancellationError())
+                cancelled.timeoutTask?.cancel()
+                cancelled.continuation.resume(throwing: CancellationError())
             }
         }
     }
@@ -422,21 +457,30 @@ public final class ACPClient: Sendable {
         for message in messages {
             switch message {
             case .response(let id, let result):
-                if let cont = state.withLockedValue({ $0.pending.removeValue(forKey: id) }) {
-                    cont.resume(returning: result)
+                if let entry = state.withLockedValue({ $0.pending.removeValue(forKey: id) }) {
+                    entry.timeoutTask?.cancel()
+                    entry.continuation.resume(returning: result)
                 }
 
             case .error(let id, let rpcError):
-                if let id, let cont = state.withLockedValue({ $0.pending.removeValue(forKey: id) }) {
-                    cont.resume(throwing: RuntimeError.protocolError("ACP error \(rpcError.code): \(rpcError.message)"))
+                if let id, let entry = state.withLockedValue({ $0.pending.removeValue(forKey: id) }) {
+                    entry.timeoutTask?.cancel()
+                    entry.continuation.resume(
+                        throwing: RuntimeError.protocolError("ACP error \(rpcError.code): \(rpcError.message)")
+                    )
                 }
 
             case .notification(let method, let params):
                 if method == "session/update", let params {
-                    let inlineHandler = state.withLockedValue { $0.updateHandler }
-                    for update in Self.parseSessionUpdates(params) {
-                        inlineHandler?(update)
-                        updatesContinuation.yield(update)
+                    let parsedUpdates = Self.parseSessionUpdates(params)
+                    if let inlineHandler = state.withLockedValue({ $0.updateHandler }) {
+                        for update in parsedUpdates {
+                            inlineHandler(update)
+                        }
+                    } else {
+                        for update in parsedUpdates {
+                            updatesContinuation.yield(update)
+                        }
                     }
                 }
 
@@ -481,13 +525,14 @@ public final class ACPClient: Sendable {
     }
 
     private func failAllPending(_ error: Error) {
-        let pending = state.withLockedValue { state -> [CheckedContinuation<JSONValue, Error>] in
+        let pending = state.withLockedValue { state -> [PendingRequest] in
             let all = Array(state.pending.values)
             state.pending.removeAll()
             return all
         }
-        for cont in pending {
-            cont.resume(throwing: error)
+        for entry in pending {
+            entry.timeoutTask?.cancel()
+            entry.continuation.resume(throwing: error)
         }
     }
 

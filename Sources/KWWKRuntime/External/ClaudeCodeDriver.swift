@@ -140,32 +140,47 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
 
     public func prepare() async throws {
         _ = try await loopbackServer.start()
-        if let mcpURL = loopbackServer.url {
-            let tempFile = FileManager.default.temporaryDirectory
-                .appendingPathComponent("kwwk-claude-mcp-\(UUID().uuidString.lowercased()).json")
-            let configJSON: JSONValue = .object([
-                "mcpServers": .object([
-                    driverConfig.mcpServerName: .object([
-                        "type": .string("http"),
-                        "url": .string(mcpURL.absoluteString),
-                        "headers": .object(loopbackServer.mcpConfigHeaders.mapValues(JSONValue.string)),
+        do {
+            if let mcpURL = loopbackServer.url {
+                let tempFile = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("kwwk-claude-mcp-\(UUID().uuidString.lowercased()).json")
+                let configJSON: JSONValue = .object([
+                    "mcpServers": .object([
+                        driverConfig.mcpServerName: .object([
+                            "type": .string("http"),
+                            "url": .string(mcpURL.absoluteString),
+                            "headers": .object(loopbackServer.mcpConfigHeaders.mapValues(JSONValue.string)),
+                        ]),
                     ]),
-                ]),
-            ])
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            let data = try encoder.encode(configJSON)
-            try data.write(to: tempFile, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempFile.path)
-            state.withLockedValue { $0.mcpConfigPath = tempFile }
+                ])
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+                let data = try encoder.encode(configJSON)
+                try data.write(to: tempFile, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: tempFile.path)
+                state.withLockedValue { $0.mcpConfigPath = tempFile }
+            }
+        } catch {
+            await loopbackServer.stop()
+            throw error
         }
     }
 
     public func sendPrompt(_ text: String, options: RuntimePromptOptions = RuntimePromptOptions()) async throws {
-        let snapshot = state.withLockedValue { state -> (closed: Bool, sessionId: String?, model: String, mcpConfig: URL?) in
-            (state.closed, state.claudeSessionId, state.currentModel, state.mcpConfigPath)
+        let snapshot = try state.withLockedValue { state -> (sessionId: String?, model: String, mcpConfig: URL?) in
+            if state.closed { throw RuntimeError.sessionClosed }
+            if state.isStreaming {
+                throw RuntimeError.invalidState("A Claude Code prompt turn is already in flight")
+            }
+            state.isStreaming = true
+            return (state.claudeSessionId, state.currentModel, state.mcpConfigPath)
         }
-        guard !snapshot.closed else { throw RuntimeError.sessionClosed }
+        defer {
+            state.withLockedValue { state in
+                state.activeProcess = nil
+                state.isStreaming = false
+            }
+        }
         await loopbackServer.resetHold()
 
         var args: [String] = [
@@ -191,6 +206,7 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         }
         args.append(contentsOf: driverConfig.extraArgs)
         args.append(contentsOf: sessionConfig.extraArgs)
+        args.append("--")
         args.append(text)
 
         let supervisor = StdioProcessSupervisor(config: StdioProcessConfig(
@@ -202,13 +218,6 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
 
         state.withLockedValue { state in
             state.activeProcess = supervisor
-            state.isStreaming = true
-        }
-        defer {
-            state.withLockedValue { state in
-                state.activeProcess = nil
-                state.isStreaming = false
-            }
         }
 
         continuation.yield(.turnStart)
@@ -216,6 +225,7 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         supervisor.closeStdin()
 
         var assembledText = ""
+        var streamedTextInCurrentMessage = false
         var finalUsage: Usage?
         var finalCost: Cost?
         var sawResult = false
@@ -234,15 +244,19 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
 
             switch type {
             case "stream_event":
-                if case .object(let ev)? = obj["event"],
-                   case .object(let delta)? = ev["delta"] {
-                    if case .string("text_delta")? = delta["type"],
-                       case .string(let chunk)? = delta["text"] {
-                        assembledText += chunk
-                        continuation.yield(.textDelta(chunk))
-                    } else if case .string("thinking_delta")? = delta["type"],
-                              case .string(let chunk)? = delta["thinking"] {
-                        continuation.yield(.thinkingDelta(chunk))
+                if case .object(let ev)? = obj["event"] {
+                    if case .string("message_start")? = ev["type"] {
+                        streamedTextInCurrentMessage = false
+                    } else if case .object(let delta)? = ev["delta"] {
+                        if case .string("text_delta")? = delta["type"],
+                           case .string(let chunk)? = delta["text"] {
+                            streamedTextInCurrentMessage = true
+                            assembledText += chunk
+                            continuation.yield(.textDelta(chunk))
+                        } else if case .string("thinking_delta")? = delta["type"],
+                                  case .string(let chunk)? = delta["thinking"] {
+                            continuation.yield(.thinkingDelta(chunk))
+                        }
                     }
                 }
 
@@ -253,7 +267,7 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
                         guard case .string(let blockType)? = block["type"] else { continue }
                         switch blockType {
                         case "text":
-                            if case .string(let t)? = block["text"], !t.isEmpty, assembledText.isEmpty {
+                            if case .string(let t)? = block["text"], !t.isEmpty, !streamedTextInCurrentMessage {
                                 assembledText += t
                                 continuation.yield(.textDelta(t))
                             }
@@ -271,8 +285,12 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
                         }
                     }
                 }
+                // Reset per-message delta tracker for the next assistant message
+                // in a multi-step tool loop.
+                streamedTextInCurrentMessage = false
 
             case "user":
+                streamedTextInCurrentMessage = false
                 if case .object(let msg)? = obj["message"],
                    case .array(let blocks)? = msg["content"] {
                     for block in blocks where Self.str(block["type"]) == "tool_result" {

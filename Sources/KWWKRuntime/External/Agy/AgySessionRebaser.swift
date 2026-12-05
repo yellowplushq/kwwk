@@ -146,13 +146,15 @@ public struct AgySessionRebaser: Sendable {
 
     private func verifyNoActiveWAL(at databaseURL: URL) throws {
         guard !allowWithActiveWAL else { return }
-        let walPath = databaseURL.path + "-wal"
         let fm = FileManager.default
-        guard fm.fileExists(atPath: walPath) else { return }
-        if let attrs = try? fm.attributesOfItem(atPath: walPath),
-           let size = attrs[.size] as? NSNumber,
-           size.intValue > 0 {
-            throw AgySessionRebaseError.activeWALPresent(walPath)
+        for suffix in ["-wal", "-journal"] {
+            let sidecarPath = databaseURL.path + suffix
+            guard fm.fileExists(atPath: sidecarPath) else { continue }
+            if let attrs = try? fm.attributesOfItem(atPath: sidecarPath),
+               let size = attrs[.size] as? NSNumber,
+               size.intValue > 0 {
+                throw AgySessionRebaseError.activeWALPresent(sidecarPath)
+            }
         }
     }
 
@@ -237,15 +239,22 @@ public struct AgySessionRebaser: Sendable {
         }
         let script = #"""
 import json, sqlite3, sys
-db_path, table, cwd_col, id_col, new_cwd, session_id, old_cwd = sys.argv[1:8]
+payload = json.loads(sys.argv[1])
+db_path = payload["db_path"]
+table = payload["table"]
+cwd_col = payload["cwd_col"]
+id_col = payload["id_col"]
+new_cwd = payload["new_cwd"]
+session_id = payload["session_id"]
+old_cwd = payload["old_cwd"]
 conn = sqlite3.connect(db_path)
 try:
     clauses = []
     params = [new_cwd]
-    if session_id:
+    if session_id is not None:
         clauses.append(f'"{id_col}" = ?')
         params.append(session_id)
-    if old_cwd:
+    if old_cwd is not None:
         clauses.append(f'"{cwd_col}" = ?')
         params.append(old_cwd)
     where_sql = (" WHERE " + " AND ".join(clauses)) if clauses else ""
@@ -255,13 +264,29 @@ try:
 finally:
     conn.close()
 """#
+        struct PythonSQLitePayload: Encodable {
+            let db_path: String
+            let table: String
+            let cwd_col: String
+            let id_col: String
+            let new_cwd: String
+            let session_id: String?
+            let old_cwd: String?
+        }
+        let payload = PythonSQLitePayload(
+            db_path: databasePath,
+            table: table,
+            cwd_col: cwdColumn,
+            id_col: idColumn,
+            new_cwd: newCwd,
+            session_id: sessionId,
+            old_cwd: oldCwd
+        )
+        let payloadData = try JSONEncoder().encode(payload)
+        let payloadString = String(decoding: payloadData, as: UTF8.self)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: python)
-        process.arguments = [
-            "-c", script,
-            databasePath, table, cwdColumn, idColumn, newCwd,
-            sessionId ?? "", oldCwd ?? "",
-        ]
+        process.arguments = ["-c", script, payloadString]
         let outPipe = Pipe()
         let errPipe = Pipe()
         process.standardOutput = outPipe

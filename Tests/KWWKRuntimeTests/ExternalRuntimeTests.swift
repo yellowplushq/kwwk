@@ -45,7 +45,16 @@ struct RuntimeNoticeFailureClassifierTests {
         #expect(terminated.providerCode == "agent_execution_terminated")
         #expect(terminated.shouldRetry == false)
 
+        // Normal prose and code-fenced examples MUST NOT trigger false positives!
         #expect(RuntimeNoticeFailureClassifier.classify("All tests passed cleanly!") == nil)
+        #expect(RuntimeNoticeFailureClassifier.classify("No further verification required.") == nil)
+        #expect(RuntimeNoticeFailureClassifier.classify("Show 'Email verification required' on 403 responses.") == nil)
+        #expect(RuntimeNoticeFailureClassifier.classify("The docs note that individual quota reached errors return 429.") == nil)
+        #expect(RuntimeNoticeFailureClassifier.classify("```\n⚠ Verification required\n```") == nil)
+        #expect(RuntimeNoticeFailureClassifier.classify(
+            "When explaining Google errors, FAILED_PRECONDITION with user location is not supported means region restriction. "
+                + String(repeating: "More prose explanation. ", count: 25)
+        ) == nil)
     }
 }
 
@@ -368,6 +377,10 @@ struct ExternalRuntimeTests {
         while !sawSlowStart.withLockedValue({ $0 }) && DispatchTime.now().uptimeNanoseconds < steerDeadline {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
+        // Overlapping sendPrompt during an active turn must be rejected.
+        await #expect(throws: RuntimeError.self) {
+            try await session.sendPrompt("OVERLAPPING_PROMPT")
+        }
         try await session.steer("STEERED_NOW")
         try await slowTurn.value
 
@@ -458,6 +471,64 @@ struct ExternalRuntimeTests {
         #expect(report2.removedStale == ["gamma"])
         #expect(!fm.fileExists(atPath: workspace.appendingPathComponent(".agent/skills/gamma").path))
         #expect(fm.fileExists(atPath: userSkill.appendingPathComponent("SKILL.md").path))
+
+        // Hardening (B1): poisoned manifest entries cannot delete files outside `.agent/skills/`,
+        // symlink cycles do not overflow the stack, and broken symlinks at targetDir are cleanly replaced.
+        let outsideFile = workspace.appendingPathComponent(".agent/precious.txt")
+        try "keep me".write(to: outsideFile, atomically: true, encoding: .utf8)
+        let manifestURL = workspace.appendingPathComponent(".agent/skills/\(AgySkillsMaterializer.manifestFilename)")
+        let poisoned = ["../precious.txt", ".", "..", AgySkillsMaterializer.manifestFilename, "sub/dir"]
+        try JSONEncoder().encode(poisoned).write(to: manifestURL)
+
+        // Create a symlink cycle inside a skill and a broken symlink at its target path.
+        let cyclicSrc = externalStore.appendingPathComponent("cyclic", isDirectory: true)
+        try fm.createDirectory(at: cyclicSrc, withIntermediateDirectories: true)
+        try "cyclic skill".write(to: cyclicSrc.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+        try fm.createSymbolicLink(at: cyclicSrc.appendingPathComponent("loop"), withDestinationURL: cyclicSrc)
+
+        let brokenTarget = workspace.appendingPathComponent(".agent/skills/cyclic")
+        try fm.createSymbolicLink(atPath: brokenTarget.path, withDestinationPath: "/nonexistent/dangling/path")
+
+        let report3 = try materializer.materialize(
+            skills: [
+                AgySkillSource(name: "cyclic", sourceDirectory: cyclicSrc),
+                AgySkillSource(name: AgySkillsMaterializer.manifestFilename, sourceDirectory: skillASrc),
+            ],
+            cwd: workspace
+        )
+        #expect(report3.materialized == ["cyclic"])
+        #expect(fm.fileExists(atPath: outsideFile.path))
+        #expect(fm.fileExists(atPath: manifestURL.path))
+        #expect(fm.fileExists(atPath: brokenTarget.appendingPathComponent("SKILL.md").path))
+    }
+
+    @Test("StdioProcessSupervisor resets started on failure and rejects directories in findExecutable; ACPClient pre-cancelled request does not hang")
+    func processStartResetAndACPCancellation() async throws {
+        // Directory with +x must not be returned by findExecutable.
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-dir-exe-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        #expect(StdioProcessSupervisor.findExecutable(tmpDir.path) == nil)
+
+        // Failed start() must reset started=false so isRunning is false and waitForExit() returns immediately.
+        let badSup = StdioProcessSupervisor(config: StdioProcessConfig(command: "/nonexistent/binary/xyz"))
+        #expect(throws: RuntimeError.self) {
+            _ = try badSup.start()
+        }
+        #expect(!badSup.isRunning)
+        let exitStatus = await badSup.waitForExit()
+        #expect(exitStatus.code == 0)
+
+        // Pre-cancelled ACPClient.request throws CancellationError immediately without hanging.
+        let client = ACPClient(config: ACPClientConfig(process: StdioProcessConfig(command: "/bin/cat")))
+        let cancelledTask = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await client.request(method: "ping", params: nil, timeoutMs: 5_000)
+        }
+        await #expect(throws: CancellationError.self) {
+            _ = try await cancelledTask.value
+        }
     }
 
     // MARK: - AgySessionRebaser
@@ -493,13 +564,20 @@ struct ExternalRuntimeTests {
 
         let rebaser = AgySessionRebaser()
 
-        // Active non-empty WAL file must be refused by default.
+        // Active non-empty WAL and rollback journal files must be refused by default.
         let walURL = URL(fileURLWithPath: dbURL.path + "-wal")
         try Data("active-wal-bytes".utf8).write(to: walURL)
         #expect(throws: AgySessionRebaseError.activeWALPresent(walURL.path)) {
             try rebaser.rebaseSQLiteDatabase(at: dbURL, oldCwd: "/old/path", newCwd: "/new/path")
         }
         try FileManager.default.removeItem(at: walURL)
+
+        let journalURL = URL(fileURLWithPath: dbURL.path + "-journal")
+        try Data("active-journal-bytes".utf8).write(to: journalURL)
+        #expect(throws: AgySessionRebaseError.activeWALPresent(journalURL.path)) {
+            try rebaser.rebaseSQLiteDatabase(at: dbURL, oldCwd: "/old/path", newCwd: "/new/path")
+        }
+        try FileManager.default.removeItem(at: journalURL)
 
         // Clean rebase updates only the matching row.
         let res = try rebaser.rebaseSQLiteDatabase(at: dbURL, sessionId: "s1", oldCwd: "/old/path", newCwd: "/new/path")
@@ -647,9 +725,15 @@ struct ExternalRuntimeTests {
         with open(mcp_path) as f:
             cfg = json.load(f)
         assert "host" in cfg["mcpServers"]
+        assert "--" in args, "missing -- separator before prompt"
+        prompt_text = args[args.index("--") + 1]
         model = args[args.index("--model") + 1] if "--model" in args else "default"
         print(json.dumps({"type": "system", "subtype": "init", "session_id": "cc-sess-99"}))
-        print(json.dumps({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": f"Hello from {model}"}}}))
+        print(json.dumps({"type": "stream_event", "event": {"type": "message_start"}}))
+        print(json.dumps({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": f"Hello from {model} ({prompt_text}) "}}}))
+        print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "duplicate-should-skip"}, {"type": "tool_use", "id": "t1", "name": "ping", "input": {}}]}}))
+        print(json.dumps({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "pong"}]}}))
+        print(json.dumps({"type": "assistant", "message": {"content": [{"type": "text", "text": "Second-turn-reply"}]}}))
         print(json.dumps({"type": "result", "is_error": False, "usage": {"input_tokens": 5, "output_tokens": 4}, "total_cost_usd": 0.001}))
         """
         let fakeClaude = try writeExecutableScript(fakeClaudeScript, name: "fake-claude", in: tmp)
@@ -665,7 +749,8 @@ struct ExternalRuntimeTests {
             } catch {}
         }
 
-        try await session.sendPrompt("Hi")
+        // Dash-prefixed prompt must pass through `--` cleanly without being parsed as a CLI flag.
+        try await session.sendPrompt("-flag-like-prompt")
         #expect(await session.runtimeSessionId == "cc-sess-99")
         try await session.setModel("claude-opus-4-8")
         try await session.sendPrompt("Again")
@@ -673,8 +758,10 @@ struct ExternalRuntimeTests {
         await consumer.value
 
         let text = eventsBox.withLockedValue { $0 }.compactMap { if case .textDelta(let d) = $0 { return d }; return nil }.joined()
-        #expect(text.contains("Hello from claude-sonnet-5"))
-        #expect(text.contains("Hello from claude-opus-4-8"))
+        #expect(text.contains("Hello from claude-sonnet-5 (-flag-like-prompt)"))
+        #expect(!text.contains("duplicate-should-skip"))
+        #expect(text.contains("Second-turn-reply"))
+        #expect(text.contains("Hello from claude-opus-4-8 (Again)"))
     }
 
     @Test("CodexDriver streams JSONL events and injects MCP loopback config")
@@ -689,7 +776,7 @@ struct ExternalRuntimeTests {
         #!\(python)
         import json, os, sys
         args = sys.argv[1:]
-        assert "exec" in args and "--json" in args
+        assert "exec" in args and "--json" in args and "--" in args
         assert os.environ.get("KWWK_CODEX_MCP_BEARER_TOKEN"), "bearer token env missing"
         print(json.dumps({"type": "thread.started", "thread_id": "codex-thr-7"}))
         print(json.dumps({"type": "item.completed", "item": {"type": "reasoning", "text": "thinking"}}))

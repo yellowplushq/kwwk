@@ -120,19 +120,22 @@ public struct RuntimeToolPolicy: Sendable, Hashable {
     public var pinDirect: Bool
     public var allowWhileHeld: Bool
     public var interruptsDeferredToolsOnHold: Bool
+    public var releasesHoldOnSuccess: Bool
 
     public init(
         lane: MCPToolExecutionLane = .concurrent,
         priority: Int = 0,
         pinDirect: Bool = false,
         allowWhileHeld: Bool = false,
-        interruptsDeferredToolsOnHold: Bool = true
+        interruptsDeferredToolsOnHold: Bool = true,
+        releasesHoldOnSuccess: Bool = false
     ) {
         self.lane = lane
         self.priority = priority
         self.pinDirect = pinDirect
         self.allowWhileHeld = allowWhileHeld
         self.interruptsDeferredToolsOnHold = interruptsDeferredToolsOnHold
+        self.releasesHoldOnSuccess = releasesHoldOnSuccess
     }
 }
 

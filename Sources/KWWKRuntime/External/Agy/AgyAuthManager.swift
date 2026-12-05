@@ -1,5 +1,6 @@
 import Foundation
 import KWWKAI
+import KWWKAuth
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
@@ -77,6 +78,11 @@ public actor AgyAuthManager {
     public let binary: String
 
     #if os(macOS) || os(Linux)
+    /// Process-lifetime HTTP client with redirects disabled so local loopback
+    /// callback forwarding never follows 3xx redirects and avoids Linux
+    /// swift-corelibs-foundation `URLSession` EPOLLOUT busy-spin.
+    private static let loopbackHTTPClient = URLSessionHTTPClient(redirects: .never)
+
     private struct ActiveLoopbackLogin {
         let client: ACPClient
         let authTask: Task<JSONValue, Error>
@@ -119,6 +125,11 @@ public actor AgyAuthManager {
         let effectiveAppDataDir = appDataDir ?? tempRoot.appendingPathComponent("app-data", isDirectory: true).path
         let effectiveGeminiDir = geminiDir ?? tempRoot.appendingPathComponent("gemini", isDirectory: true).path
 
+        try FileManager.default.createDirectory(
+            at: tempRoot,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
         try FileManager.default.createDirectory(at: shimDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: effectiveAppDataDir, withIntermediateDirectories: true)
         try FileManager.default.createDirectory(atPath: effectiveGeminiDir, withIntermediateDirectories: true)
@@ -232,16 +243,17 @@ public actor AgyAuthManager {
         guard let active = activeLogins.removeValue(forKey: loginId) else {
             throw RuntimeError.authFailed("No pending Antigravity login for id '\(loginId)'")
         }
-        defer {
-            let client = active.client
-            let tempRoot = active.tempRoot
-            Task {
-                await client.close()
-                try? FileManager.default.removeItem(at: tempRoot)
+
+        func cleanupActive(cancelAuthTask: Bool) async {
+            if cancelAuthTask {
+                active.authTask.cancel()
             }
+            await active.client.close()
+            try? FileManager.default.removeItem(at: active.tempRoot)
         }
 
         guard let incomingComponents = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false) else {
+            await cleanupActive(cancelAuthTask: true)
             throw RuntimeError.authFailed("Invalid callback URL")
         }
         var targetComponents = URLComponents()
@@ -252,25 +264,45 @@ public actor AgyAuthManager {
         targetComponents.percentEncodedQuery = incomingComponents.percentEncodedQuery
 
         guard let localCallbackURL = targetComponents.url else {
+            await cleanupActive(cancelAuthTask: true)
             throw RuntimeError.authFailed("Failed to construct local loopback callback URL")
         }
 
-        var request = URLRequest(url: localCallbackURL)
-        request.httpMethod = "GET"
-        request.timeoutInterval = Double(max(1_000, timeoutMs)) / 1000.0
-        let (_, response) = try await URLSession.shared.data(for: request)
-        if let http = response as? HTTPURLResponse, !(200..<400).contains(http.statusCode) {
-            throw RuntimeError.authFailed("Local agy callback listener returned HTTP \(http.statusCode)")
+        let authResult: JSONValue
+        do {
+            let (httpResponse, bodyStream) = try await Self.loopbackHTTPClient.stream(
+                url: localCallbackURL,
+                method: "GET",
+                headers: [:],
+                body: nil,
+                cancellation: nil,
+                timeoutSeconds: Double(max(1_000, timeoutMs)) / 1000.0
+            )
+            // Drain loopback response body cleanly.
+            do {
+                for try await _ in bodyStream {}
+            } catch {}
+
+            guard (200..<300).contains(httpResponse.statusCode) else {
+                await cleanupActive(cancelAuthTask: true)
+                throw RuntimeError.authFailed("Local agy callback listener returned HTTP \(httpResponse.statusCode)")
+            }
+
+            authResult = try await active.authTask.value
+        } catch {
+            await cleanupActive(cancelAuthTask: true)
+            throw error
         }
 
-        let authResult = try await active.authTask.value
-
-        // Locate the raw token file written by official `agy`.
+        // Read the raw token file written by official `agy` BEFORE removing tempRoot.
         guard let tokenPath = active.tokenSearchPaths.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
               let tokenData = try? Data(contentsOf: tokenPath),
               !tokenData.isEmpty else {
+            await cleanupActive(cancelAuthTask: false)
             throw RuntimeError.authFailed("agy authenticate succeeded but antigravity-oauth-token was not found")
         }
+
+        await cleanupActive(cancelAuthTask: false)
 
         return AgyLoginCompletion(
             tokenData: tokenData,
@@ -310,11 +342,25 @@ public actor AgyAuthManager {
         let loginId = UUID().uuidString.lowercased()
         let tempRoot: URL? = appDataDir.hasPrefix("/") ? nil : FileManager.default.temporaryDirectory
             .appendingPathComponent("kwwk-agy-oob-\(loginId)", isDirectory: true)
+        let effectiveAppDataDir: String
         if let tempRoot {
-            try FileManager.default.createDirectory(at: tempRoot, withIntermediateDirectories: true)
+            try FileManager.default.createDirectory(
+                at: tempRoot,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            let resolvedURL = tempRoot.appendingPathComponent(appDataDir, isDirectory: true)
+            try FileManager.default.createDirectory(
+                at: resolvedURL,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            effectiveAppDataDir = resolvedURL.path
+        } else {
+            effectiveAppDataDir = appDataDir
         }
 
-        var args = ["acp", "--login", "--app-data-dir", appDataDir]
+        var args = ["acp", "--login", "--app-data-dir", effectiveAppDataDir]
         if let geminiDir, !geminiDir.isEmpty {
             args.append(contentsOf: ["--gemini-dir", geminiDir])
         }
@@ -362,7 +408,7 @@ public actor AgyAuthManager {
         }
 
         var tokenPaths: [URL] = [
-            URL(fileURLWithPath: appDataDir).appendingPathComponent("antigravity-oauth-token"),
+            URL(fileURLWithPath: effectiveAppDataDir).appendingPathComponent("antigravity-oauth-token"),
         ]
         if let geminiDir {
             tokenPaths.append(URL(fileURLWithPath: geminiDir).appendingPathComponent("antigravity-oauth-token"))
@@ -388,16 +434,20 @@ public actor AgyAuthManager {
         guard let active = activeOOBLogins.removeValue(forKey: loginId) else {
             throw RuntimeError.authFailed("No pending OOB Antigravity login for id '\(loginId)'")
         }
-        defer {
-            let supervisor = active.supervisor
-            let tempRoot = active.tempRoot
-            Task {
-                await supervisor.terminate()
-                if let tempRoot { try? FileManager.default.removeItem(at: tempRoot) }
+
+        func cleanupOOB() async {
+            await active.supervisor.terminate()
+            if let tempRoot = active.tempRoot {
+                try? FileManager.default.removeItem(at: tempRoot)
             }
         }
 
-        try active.supervisor.writeLine(Data(code.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
+        do {
+            try active.supervisor.writeLine(Data(code.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
+        } catch {
+            await cleanupOOB()
+            throw error
+        }
 
         let exitStatus = await withTaskGroup(of: StdioProcessExitStatus?.self) { group in
             group.addTask { await active.supervisor.waitForExit() }
@@ -411,18 +461,25 @@ public actor AgyAuthManager {
         }
 
         guard let exitStatus else {
+            await cleanupOOB()
             throw RuntimeError.timeout("agy OOB login timed out after \(timeoutMs)ms")
         }
         guard exitStatus.code == 0 && !exitStatus.signaled else {
-            throw RuntimeError.authFailed("agy OOB login exited with status \(exitStatus.code): \(active.supervisor.stderrTail)")
+            let errTail = active.supervisor.stderrTail
+            await cleanupOOB()
+            throw RuntimeError.authFailed("agy OOB login exited with status \(exitStatus.code): \(errTail)")
         }
 
+        let tokenData: Data
         if let tokenPath = active.tokenSearchPaths.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
            let data = try? Data(contentsOf: tokenPath),
            !data.isEmpty {
-            return data
+            tokenData = data
+        } else {
+            tokenData = Data()
         }
-        return Data()
+        await cleanupOOB()
+        return tokenData
         #else
         throw RuntimeError.unsupportedPlatform(runtime: "agy-auth")
         #endif

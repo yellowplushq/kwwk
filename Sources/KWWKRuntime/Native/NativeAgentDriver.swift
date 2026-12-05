@@ -265,7 +265,7 @@ public final class NativeAgentSession: RuntimeSession {
 
     private func handleAgentEvent(_ event: AgentEvent) async {
         switch event {
-        case .turnStart:
+        case .agentStart:
             state.withLockedValue { $0.accumulatedAssistantText = "" }
             continuation.yield(.turnStart)
 
@@ -308,11 +308,6 @@ public final class NativeAgentSession: RuntimeSession {
                 finalText = state.withLockedValue { $0.accumulatedAssistantText }
             }
 
-            let noticeFailure = RuntimeNoticeFailureClassifier.classify(finalText)
-            if let noticeFailure {
-                continuation.yield(.noticeFailure(noticeFailure))
-            }
-
             if let sessionChain, !finalText.isEmpty {
                 _ = try? await sessionChain.recordTurn(
                     role: .assistant,
@@ -322,7 +317,7 @@ public final class NativeAgentSession: RuntimeSession {
                 )
             }
 
-            let failure = noticeFailure ?? lastAssistant?.providerFailure
+            let failure = lastAssistant?.providerFailure
             let info = RuntimeTurnEndInfo(
                 stopReason: summary.finalStopReason ?? (failure != nil ? .error : .stop),
                 usage: summary.usage,

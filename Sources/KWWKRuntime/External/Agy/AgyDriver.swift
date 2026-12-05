@@ -234,12 +234,17 @@ public final class AgyDriver: RuntimeDriver {
                     )
                     targetPath = explicitHooksPath
                 } else if let tempHooksDir {
-                    try FileManager.default.createDirectory(at: tempHooksDir, withIntermediateDirectories: true)
+                    try FileManager.default.createDirectory(
+                        at: tempHooksDir,
+                        withIntermediateDirectories: true,
+                        attributes: [.posixPermissions: 0o700]
+                    )
                     targetPath = tempHooksDir.appendingPathComponent("hooks.json")
                 } else {
                     return [:]
                 }
                 try data.write(to: targetPath, options: .atomic)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetPath.path)
 
                 return [
                     "KWWK_AGY_HOOKS_FILE": targetPath.path,

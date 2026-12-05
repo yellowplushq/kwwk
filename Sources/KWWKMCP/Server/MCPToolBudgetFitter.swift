@@ -102,7 +102,8 @@ public struct MCPToolBudgetFitter: Sendable {
     }
 
     /// Fit candidate tools into the configured raw and wrapped byte budgets.
-    public func fit(_ candidates: [MCPToolBudgetCandidate]) -> MCPToolBudgetFitResult {
+    public func fit(_ rawCandidates: [MCPToolBudgetCandidate]) -> MCPToolBudgetFitResult {
+        let candidates = Self.deduplicate(rawCandidates)
         guard !candidates.isEmpty else {
             return MCPToolBudgetFitResult(
                 exposedTools: [],
@@ -174,23 +175,61 @@ public struct MCPToolBudgetFitter: Sendable {
             metaWrapped = metaRaw + ultraMeta.count * config.perToolWrapperOverhead
         }
 
-        // Deterministic priority ordering: pinDirect desc, priority desc, original index asc.
-        let indexed = candidates.enumerated().sorted { lhs, rhs in
-            if lhs.element.pinDirect != rhs.element.pinDirect {
-                return lhs.element.pinDirect && !rhs.element.pinDirect
+        // Partition pinned vs non-pinned, keeping deterministic (priority desc, originalIndex asc) ordering.
+        let indexedAll = candidates.enumerated().map { (offset: $0.offset, element: $0.element) }
+        let pinned = indexedAll
+            .filter { $0.element.pinDirect }
+            .sorted { lhs, rhs in
+                if lhs.element.priority != rhs.element.priority {
+                    return lhs.element.priority > rhs.element.priority
+                }
+                return lhs.offset < rhs.offset
             }
-            if lhs.element.priority != rhs.element.priority {
-                return lhs.element.priority > rhs.element.priority
+        let unpinned = indexedAll
+            .filter { !$0.element.pinDirect }
+            .sorted { lhs, rhs in
+                if lhs.element.priority != rhs.element.priority {
+                    return lhs.element.priority > rhs.element.priority
+                }
+                return lhs.offset < rhs.offset
             }
-            return lhs.offset < rhs.offset
-        }
 
         var selectedWithOrder: [(index: Int, tool: MCPTool)] = []
         var overflowWithOrder: [(index: Int, tool: MCPTool)] = []
         var usedRaw = metaRaw
         var usedWrapped = metaWrapped
 
-        for entry in indexed {
+        // Fit `pinDirect` tools first: if normal compaction cannot fit EVERY
+        // pinned tool, aggressively compact pinned tools before overflowing any
+        // `pinDirect` tool so earlier verbose pinned tools never crowd out later ones.
+        if !pinned.isEmpty {
+            let pinnedNormals = pinned.map { (offset: $0.offset, tool: compactTool($0.element.tool, aggressive: false)) }
+            let pinnedNormalRaw = pinnedNormals.reduce(0) { $0 + encodedByteCount(of: $1.tool) }
+            let pinnedNormalWrapped = pinnedNormalRaw + pinnedNormals.count * config.perToolWrapperOverhead
+
+            if usedRaw + pinnedNormalRaw <= config.rawLimit && usedWrapped + pinnedNormalWrapped <= config.wrappedLimit {
+                for item in pinnedNormals {
+                    selectedWithOrder.append((item.offset, item.tool))
+                }
+                usedRaw += pinnedNormalRaw
+                usedWrapped += pinnedNormalWrapped
+            } else {
+                for entry in pinned {
+                    let aggressive = compactTool(entry.element.tool, aggressive: true)
+                    let aggRaw = encodedByteCount(of: aggressive)
+                    let aggWrapped = aggRaw + config.perToolWrapperOverhead
+                    if usedRaw + aggRaw <= config.rawLimit && usedWrapped + aggWrapped <= config.wrappedLimit {
+                        selectedWithOrder.append((entry.offset, aggressive))
+                        usedRaw += aggRaw
+                        usedWrapped += aggWrapped
+                    } else {
+                        overflowWithOrder.append((entry.offset, compactTool(entry.element.tool, aggressive: false)))
+                    }
+                }
+            }
+        }
+
+        for entry in unpinned {
             let normal = compactTool(entry.element.tool, aggressive: false)
             let normalRaw = encodedByteCount(of: normal)
             let normalWrapped = normalRaw + config.perToolWrapperOverhead
@@ -251,17 +290,21 @@ public struct MCPToolBudgetFitter: Sendable {
         copy.inputSchema = compactSchema(
             tool.inputSchema,
             dropDescriptions: aggressive,
-            maxDescriptionBytes: aggressive ? 0 : config.maxPropertyDescriptionBytes
+            maxDescriptionBytes: aggressive ? 0 : config.maxPropertyDescriptionBytes,
+            isRoot: true
         )
         return copy
     }
 
     /// Compact a JSON Schema value by dropping non-essential metadata and
-    /// trimming verbose descriptions while retaining structural validation keys.
+    /// trimming verbose descriptions while retaining structural validation keys
+    /// (including `$ref`, `$defs`, `definitions`, `additionalProperties`, and
+    /// empty `{}` property schemas).
     public func compactSchema(
         _ schema: JSONValue,
         dropDescriptions: Bool = false,
-        maxDescriptionBytes: Int = 140
+        maxDescriptionBytes: Int = 140,
+        isRoot: Bool = true
     ) -> JSONValue {
         guard case .object(let object) = schema else { return schema }
 
@@ -271,6 +314,36 @@ public struct MCPToolBudgetFitter: Sendable {
         if let enumValues = object["enum"] { compacted["enum"] = enumValues }
         if let constValue = object["const"] { compacted["const"] = constValue }
         if let format = object["format"] { compacted["format"] = format }
+        if let ref = object["$ref"] { compacted["$ref"] = ref }
+        if let additional = object["additionalProperties"] {
+            switch additional {
+            case .bool:
+                compacted["additionalProperties"] = additional
+            case .object:
+                compacted["additionalProperties"] = compactSchema(
+                    additional,
+                    dropDescriptions: dropDescriptions,
+                    maxDescriptionBytes: maxDescriptionBytes,
+                    isRoot: false
+                )
+            default:
+                compacted["additionalProperties"] = additional
+            }
+        }
+        for defsKey in ["$defs", "definitions"] {
+            if case .object(let defs)? = object[defsKey] {
+                var nextDefs: [String: JSONValue] = [:]
+                for (name, defSchema) in defs {
+                    nextDefs[name] = compactSchema(
+                        defSchema,
+                        dropDescriptions: dropDescriptions,
+                        maxDescriptionBytes: maxDescriptionBytes,
+                        isRoot: false
+                    )
+                }
+                compacted[defsKey] = .object(nextDefs)
+            }
+        }
         if !dropDescriptions, case .string(let desc)? = object["description"], maxDescriptionBytes > 0 {
             let clean = Self.collapseWhitespace(desc)
             if !clean.isEmpty {
@@ -283,7 +356,8 @@ public struct MCPToolBudgetFitter: Sendable {
                 nextProps[key] = compactSchema(
                     value,
                     dropDescriptions: dropDescriptions,
-                    maxDescriptionBytes: maxDescriptionBytes
+                    maxDescriptionBytes: maxDescriptionBytes,
+                    isRoot: false
                 )
             }
             compacted["properties"] = .object(nextProps)
@@ -292,7 +366,8 @@ public struct MCPToolBudgetFitter: Sendable {
             compacted["items"] = compactSchema(
                 items,
                 dropDescriptions: dropDescriptions,
-                maxDescriptionBytes: maxDescriptionBytes
+                maxDescriptionBytes: maxDescriptionBytes,
+                isRoot: false
             )
         }
         for combinator in ["anyOf", "oneOf", "allOf"] {
@@ -301,12 +376,13 @@ public struct MCPToolBudgetFitter: Sendable {
                     compactSchema(
                         $0,
                         dropDescriptions: dropDescriptions,
-                        maxDescriptionBytes: maxDescriptionBytes
+                        maxDescriptionBytes: maxDescriptionBytes,
+                        isRoot: false
                     )
                 })
             }
         }
-        if compacted.isEmpty {
+        if isRoot && compacted.isEmpty {
             compacted["type"] = .string("object")
         }
         return .object(compacted)
@@ -344,7 +420,10 @@ public struct MCPToolBudgetFitter: Sendable {
         }
         let ranker = ToolSearchRanker()
         let matches = ranker.rank(query: trimmed, documents: documents, limit: limit)
-        let byName = Dictionary(uniqueKeysWithValues: overflowTools.map { ($0.name, $0) })
+        let byName = Dictionary(
+            overflowTools.map { ($0.name, $0) },
+            uniquingKeysWith: { _, latest in latest }
+        )
         if !matches.isEmpty {
             return matches.compactMap { byName[$0.name] }
         }
@@ -405,6 +484,18 @@ public struct MCPToolBudgetFitter: Sendable {
             ))
         }
         return result
+    }
+
+    /// Deduplicate candidate tools by name, keeping the latest registration in
+    /// the position of its last occurrence.
+    private static func deduplicate(_ candidates: [MCPToolBudgetCandidate]) -> [MCPToolBudgetCandidate] {
+        var lastIndexByName: [String: Int] = [:]
+        for (idx, candidate) in candidates.enumerated() {
+            lastIndexByName[candidate.tool.name] = idx
+        }
+        return candidates.enumerated().compactMap { idx, candidate in
+            lastIndexByName[candidate.tool.name] == idx ? candidate : nil
+        }
     }
 
     private static func collapseWhitespace(_ text: String) -> String {
