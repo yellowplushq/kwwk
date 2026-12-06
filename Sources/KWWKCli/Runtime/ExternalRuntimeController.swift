@@ -218,11 +218,12 @@ final class ExternalRuntimeController {
         activeSessionToken &+= 1
         let sessionToken = activeSessionToken
 
-        eventUnsubscribe = session.subscribe { [weak self] event in
-            await MainActor.run {
-                guard let self, self.activeSessionToken == sessionToken else { return }
-                onEvent(event)
-            }
+        let deliverEvent: @MainActor @Sendable (RuntimeEvent) -> Void = { [weak self] event in
+            guard let self, self.activeSessionToken == sessionToken else { return }
+            onEvent(event)
+        }
+        eventUnsubscribe = session.subscribe { event in
+            await deliverEvent(event)
         }
 
         _ = try? await sessionChain.rollSegment(
@@ -299,16 +300,17 @@ final class ExternalRuntimeController {
 
         isStreaming = true
         onUpdateUI()
-        activePromptTask = Task.detached { [weak self] in
+        let handlePromptError: @MainActor @Sendable (String) -> Void = { [weak self] message in
+            self?.isStreaming = false
+            self?.queuedSteers.removeAll()
+            onError(message)
+        }
+        activePromptTask = Task.detached {
             _ = try? await chain.recordTurn(role: .user, text: text, runtimeId: runtime, model: model)
             do {
                 try await session.sendPrompt(text, options: RuntimePromptOptions(images: images))
             } catch {
-                await MainActor.run {
-                    self?.isStreaming = false
-                    self?.queuedSteers.removeAll()
-                    onError(error.displayDescription)
-                }
+                await handlePromptError(error.displayDescription)
             }
         }
     }

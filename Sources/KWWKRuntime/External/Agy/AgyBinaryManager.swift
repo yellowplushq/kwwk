@@ -208,7 +208,7 @@ public enum AgyBinaryManager {
     public static func defaultInstallDirectory(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> URL {
-        let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let home = environment["HOME"] ?? AgyAuthPaths.currentUserHomePath()
         return URL(fileURLWithPath: home, isDirectory: true)
             .appendingPathComponent(".kwwk", isDirectory: true)
             .appendingPathComponent("bin", isDirectory: true)
@@ -227,7 +227,7 @@ public enum AgyBinaryManager {
         installDir: URL? = nil
     ) -> String? {
         #if os(macOS) || os(Linux)
-        let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let home = environment["HOME"] ?? AgyAuthPaths.currentUserHomePath()
         let searchPath = environment["PATH"]
 
         func expandTilde(_ raw: String) -> String {

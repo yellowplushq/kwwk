@@ -17,6 +17,16 @@ public struct AgyAuthPaths: Sendable, Hashable {
         self.markerFile = rootDir.appendingPathComponent("auth.json")
     }
 
+    /// Cross-platform fallback for the current user's home directory
+    /// (`FileManager.homeDirectoryForCurrentUser` is unavailable on iOS/Catalyst).
+    static func currentUserHomePath() -> String {
+        #if os(iOS)
+        return NSHomeDirectory()
+        #else
+        return FileManager.default.homeDirectoryForCurrentUser.path
+        #endif
+    }
+
     /// Default standalone root (`~/.kwwk/runtimes/agy`, overridable via `KWWK_AGY_HOME`).
     public static func defaultRoot(
         environment: [String: String] = ProcessInfo.processInfo.environment
@@ -25,7 +35,7 @@ public struct AgyAuthPaths: Sendable, Hashable {
            !override.isEmpty {
             return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
         }
-        let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let home = environment["HOME"] ?? currentUserHomePath()
         return URL(fileURLWithPath: home, isDirectory: true)
             .appendingPathComponent(".kwwk", isDirectory: true)
             .appendingPathComponent("runtimes", isDirectory: true)
@@ -242,7 +252,7 @@ public actor AgyAuthManager {
     public static func hasHostDefaultCredentials(
         environment: [String: String] = ProcessInfo.processInfo.environment
     ) -> Bool {
-        let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let home = environment["HOME"] ?? AgyAuthPaths.currentUserHomePath()
         let homeURL = URL(fileURLWithPath: home, isDirectory: true)
         let candidates = [
             homeURL.appendingPathComponent(".gemini/antigravity-oauth-token"),
