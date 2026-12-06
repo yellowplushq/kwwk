@@ -21,8 +21,8 @@ public struct AgentToolResult: Sendable, Hashable {
     /// provider. Doesn't affect `content` → wire serialization.
     public var uiDisplay: [String]?
     /// Process-local signal telling the agent loop that this result requires
-    /// immediate model attention even when `isError` is false (for example, a
-    /// provider-held draft). Deferred (`.afterOthers`) tools in the same batch
+    /// immediate model attention even when `isError` is false (for example, an
+    /// approval gate pause). Deferred (`.afterOthers`) tools in the same batch
     /// with `onEarlierInterruption == .skip` will skip waiting so control
     /// returns to the model promptly.
     public var interruptsDeferredTools: Bool

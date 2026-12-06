@@ -65,16 +65,16 @@ struct GrepIgnoreTests {
         let root = makeTempDir("kw-grep")
         defer { try? FileManager.default.removeItem(at: root) }
         let project = root.appendingPathComponent("project")
-        try file(".git/info/exclude", "/.airbuild/\n", in: project)
+        try file(".git/info/exclude", "/.host-artifacts/\n", in: project)
         try file("App.swift", in: project)
-        try file(".airbuild/artifacts/log.txt", in: project)
+        try file(".host-artifacts/artifacts/log.txt", in: project)
         // A worktree inside the project: `.git` is a file pointing at
         // .git/worktrees/wt, whose commondir leads back to .git.
-        let worktree = project.appendingPathComponent(".airbuild/worktree/wt")
+        let worktree = project.appendingPathComponent(".host-artifacts/worktree/wt")
         try file(".git/worktrees/wt/commondir", "../..\n", in: project)
         try file(".git", "gitdir: \(project.path)/.git/worktrees/wt\n", in: worktree)
         try file("Feature.swift", in: worktree)
-        try file("scratch/.airbuild/x.txt", in: worktree)
+        try file("scratch/.host-artifacts/x.txt", in: worktree)
 
         #expect(matchedFiles(try await grep(project), under: project) == ["App.swift"])
         #expect(matchedFiles(try await grep(worktree), under: worktree) == ["Feature.swift"])

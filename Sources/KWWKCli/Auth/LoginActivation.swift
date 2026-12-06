@@ -1,6 +1,7 @@
 import Foundation
 import KWWKAI
 import KWWKAgent
+import KWWKRuntime
 
 /// API-key leg of `/login`: pack the submitted form values into sentinel
 /// credentials, persist them (no stdout — the TUI is live; confirmation goes
@@ -87,10 +88,30 @@ func activateFreshLogin(
 /// `/logout` body with the credential store injected, so tests can drive it
 /// against a temp file instead of the user's real `~/.kwwk/oauth.json`.
 @MainActor
-func performLogout(_ ctx: SlashContext, _ args: String, store: OAuthStore) async {
+func performLogout(
+    _ ctx: SlashContext,
+    _ args: String,
+    store: OAuthStore,
+    agyAuthPaths: AgyAuthPaths = .defaultManaged()
+) async {
     let target = args.trimmingCharacters(in: .whitespacesAndNewlines)
+    let hasAgyManaged = agyAuthPaths.hasStoredCredentials()
+    if target == "agy" {
+        do {
+            let removed = try await AgyAuthManager(managedPaths: agyAuthPaths).logout()
+            if removed {
+                ctx.notify(Style.dimmed("  /logout: removed Antigravity CLI (agy) credentials from \(agyAuthPaths.rootDir.path)"))
+            } else {
+                ctx.notify(Style.dimmed("  /logout: no kwwk-managed Antigravity CLI (agy) credentials found"))
+            }
+        } catch {
+            ctx.notify(Style.error("  /logout: failed to remove agy credentials: \(error.localizedDescription)"))
+        }
+        return
+    }
+
     let all = await store.all()
-    if all.isEmpty {
+    if all.isEmpty && !hasAgyManaged {
         ctx.notify(Style.dimmed("  /logout: no stored logins (running on env keys or none)"))
         return
     }
@@ -102,6 +123,11 @@ func performLogout(_ ctx: SlashContext, _ args: String, store: OAuthStore) async
             let isActive = ctx.agent.state.model.provider == modelProviderScope(forStoreId: id)
             let tag = isActive ? Style.dimmed("  · active") : ""
             lines.append("    " + id + "  " + Style.dimmed(providerDisplayName(forStoreId: id)) + tag)
+        }
+        if hasAgyManaged {
+            let isActive = ctx.externalRuntime?.activeRuntime == .agy
+            let tag = isActive ? Style.dimmed("  · active") : ""
+            lines.append("    agy  " + Style.dimmed("Antigravity CLI (agy)") + tag)
         }
         lines.append(Style.dimmed("  /logout <provider> to remove one"))
         ctx.notifyBlock(lines)

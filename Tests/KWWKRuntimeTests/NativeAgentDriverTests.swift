@@ -145,78 +145,90 @@ struct NativeAgentDriverTests {
         #expect(text.contains("Badge generated with mock-v2!"))
     }
 
-    @Test("RuntimeToolBridge propagates releasesHoldOnSuccess for in-turn hold resolution")
-    func toolBridgeReleasesHoldOnSuccess() async throws {
-        let holdTool = AgentTool(name: "hold_action", label: "Hold", description: "Holds", parameters: .object(["type": "object"])) { _, _, _, _ in
-            AgentToolResult(
-                content: [.text(TextContent(text: "held"))],
-                details: .object(["held": .bool(true), "heldReason": .string("draft_pending")])
-            )
-        }
-        let resolveTool = AgentTool(name: "resolve_action", label: "Resolve", description: "Resolves", parameters: .object(["type": "object"])) { _, _, _, _ in
-            AgentToolResult(content: [.text(TextContent(text: "resolved"))])
-        }
-        let followTool = AgentTool(name: "follow_action", label: "Follow", description: "Follows", parameters: .object(["type": "object"])) { _, _, _, _ in
-            AgentToolResult(content: [.text(TextContent(text: "followed"))])
-        }
-
-        let policies: [String: RuntimeToolPolicy] = [
-            "resolve_action": RuntimeToolPolicy(allowWhileHeld: true, releasesHoldOnSuccess: true),
-        ]
-        let regHold = RuntimeToolBridge.makeRegisteredTool(from: holdTool)
-        let regResolve = RuntimeToolBridge.makeRegisteredTool(from: resolveTool, policy: policies["resolve_action"]!)
-        let regFollow = RuntimeToolBridge.makeRegisteredTool(from: followTool)
-        #expect(regResolve.releasesHoldOnSuccess)
-
-        let guardActor = MCPToolExecutionGuard()
-        _ = try await guardActor.execute(toolName: regHold.descriptor.name) { try await regHold.handler(.object([:])) }
-        #expect(await guardActor.isHeld)
-
-        let blocked = try await guardActor.execute(toolName: regFollow.descriptor.name) { try await regFollow.handler(.object([:])) }
-        #expect(blocked.isHeld)
-
-        _ = try await guardActor.execute(
-            toolName: regResolve.descriptor.name,
-            allowWhileHeld: regResolve.allowWhileHeld,
-            releasesHoldOnSuccess: regResolve.releasesHoldOnSuccess
-        ) { try await regResolve.handler(.object([:])) }
-        #expect(!(await guardActor.isHeld))
-
-        let allowed = try await guardActor.execute(toolName: regFollow.descriptor.name) { try await regFollow.handler(.object([:])) }
-        #expect(!allowed.isHeld)
-        #expect(allowed.result.content == [.text("followed")])
-    }
-
-    @Test("RuntimeToolBridge filters built-in coding tools and preserves image + held details")
-    func toolBridgeFilteringAndHoldDetection() async throws {
+    @Test("RuntimeToolBridge filters built-in coding tools, preserves image + structured details, and honors RuntimeToolPolicy")
+    func toolBridgeFilteringAndPolicy() async throws {
         let bash = AgentTool(name: "bash", label: "bash", description: "shell", parameters: .object(["type": "object"])) { _, _, _, _ in
             AgentToolResult(content: [.text(TextContent(text: "sh"))])
         }
         let read = AgentTool(name: "read", label: "read", description: "read", parameters: .object(["type": "object"])) { _, _, _, _ in
             AgentToolResult(content: [.text(TextContent(text: "rd"))])
         }
-        let custom = AgentTool(name: "send_draft", label: "Send Draft", description: "Draft reply", parameters: .object(["type": "object"])) { _, _, _, _ in
+        let custom = AgentTool(name: "send_item", label: "Send Item", description: "Send outbound item", parameters: .object(["type": "object"])) { _, _, _, _ in
             AgentToolResult(
                 content: [
-                    .text(TextContent(text: "draft held")),
+                    .text(TextContent(text: "item sent")),
                     .image(ImageContent(data: "iVBORw0KGgo=", mimeType: "image/png")),
                 ],
-                details: .object(["held": .bool(true), "heldReason": .string("needs approval")])
+                details: .object(["status": .string("queued")])
             )
         }
 
         let filtered = RuntimeToolBridge.filterForExternalRuntime([bash, read, custom])
-        #expect(filtered.map(\.name) == ["send_draft"])
+        #expect(filtered.map(\.name) == ["send_item"])
 
-        let registered = RuntimeToolBridge.makeRegisteredTool(from: custom)
-        let outcome = try await registered.handler(.object([:]))
-        #expect(outcome.isHeld)
-        #expect(outcome.interruptsDeferredTools)
-        #expect(outcome.heldReason == "needs approval")
-        #expect(outcome.result.content == [
-            .text("draft held"),
+        let policy = RuntimeToolPolicy(lane: .serial(laneKey: "outbound"), priority: 50, pinDirect: true)
+        let registered = RuntimeToolBridge.makeRegisteredTool(from: custom, policy: policy)
+        #expect(registered.lane == .serial(laneKey: "outbound"))
+        #expect(registered.priority == 50)
+        #expect(registered.pinDirect)
+
+        let result = try await registered.handler(.object([:]))
+        #expect(!result.isError)
+        #expect(result.structuredContent == .object(["status": .string("queued")]))
+        #expect(result.content == [
+            .text("item sent"),
             .image(data: "iVBORw0KGgo=", mimeType: "image/png"),
         ])
+    }
+
+    @Test("NativeAgentSession invokes onTurnStart at the beginning of every turn")
+    func nativeSessionOnTurnStart() async throws {
+        let turnStartCount = NIOLockedValueBox(0)
+        let mockStreamFn: StreamFn = { model, _, _ in
+            let stream = AssistantMessageStream()
+            Task {
+                let msg = AssistantMessage(
+                    content: [.text(TextContent(text: "ok"))],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id,
+                    usage: Usage(input: 1, output: 1, totalTokens: 2),
+                    stopReason: .stop
+                )
+                stream.push(.start(partial: msg))
+                stream.push(.textStart(contentIndex: 0, partial: msg))
+                stream.push(.textDelta(contentIndex: 0, delta: "ok", partial: msg))
+                stream.push(.textEnd(contentIndex: 0, content: "ok", partial: msg))
+                stream.push(.done(reason: .stop, message: msg))
+                stream.end(msg)
+            }
+            return stream
+        }
+
+        let driver = NativeAgentDriver(
+            modelResolver: { id in makeTestModel(id: id) },
+            agentFactory: { config, model in
+                Agent(options: AgentOptions(
+                    initialState: AgentInitialState(model: model, tools: config.tools),
+                    streamFn: mockStreamFn,
+                    sessionId: config.sessionId,
+                    cwd: config.cwd
+                ))
+            }
+        )
+
+        let session = try await driver.openSession(RuntimeSessionConfig(
+            sessionId: "native-turn-hook",
+            model: "mock-v1",
+            onTurnStart: {
+                turnStartCount.withLockedValue { $0 += 1 }
+            }
+        ))
+        try await session.sendPrompt("turn 1")
+        try await session.sendPrompt("turn 2")
+        await session.close()
+
+        #expect(turnStartCount.withLockedValue({ $0 }) == 2)
     }
 
     @Test("Ordinary .native session has zero extra tools and writes zero .kept.jsonl / .chain.json files")

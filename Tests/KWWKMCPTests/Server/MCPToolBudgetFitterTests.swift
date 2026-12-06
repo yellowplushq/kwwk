@@ -97,7 +97,7 @@ struct MCPToolBudgetFitterTests {
                 priority: idx == 11 ? -10 : (idx < 2 ? 10 : 0)
             ) { args in
                 let title: String = if case .string(let s)? = args["title"] { s } else { "untitled" }
-                return .completed(MCPCallToolResult(content: [.text("executed:\(name):\(title)")]))
+                return MCPCallToolResult(content: [.text("executed:\(name):\(title)")])
             })
         }
 

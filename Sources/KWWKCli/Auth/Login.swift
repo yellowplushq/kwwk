@@ -1,5 +1,6 @@
 import Foundation
 import KWWKAI
+import KWWKRuntime
 #if canImport(Darwin)
 import Darwin
 #endif
@@ -11,6 +12,7 @@ import Darwin
 /// credentials shape (`refresh=""`, `expires=Int64.max`).
 enum LoginFlow {
     case oauth
+    case agy
     case apiKey(fields: [APIKeyFormField], extrasKeys: [String])
 }
 
@@ -26,6 +28,11 @@ let loginProviders: [LoginEntry] = [
         id: "openai-codex",
         display: "ChatGPT Codex (OpenAI Plus/Pro subscription)",
         flow: .oauth
+    ),
+    LoginEntry(
+        id: "agy",
+        display: "Antigravity CLI (agy — Google Antigravity subscription)",
+        flow: .agy
     ),
     LoginEntry(
         id: "anthropic",
@@ -483,6 +490,49 @@ func runOAuthFlow(providerId: String) async throws {
     if providerId == "github-copilot" {
         await runCopilotPolicyEnable()
     }
+}
+
+/// Desktop browser sign-in for official standalone `agy` CLI (`agy acp`
+/// `authenticate`). Runs with the coding TUI suspended so the authorize URL
+/// is printed clearly and Esc / Ctrl-C cancels cleanly. Credentials are written
+/// directly on disk by official `agy` under `managedPaths` (never extracted).
+func runAgyBrowserLoginFlow(
+    binary: String,
+    managedPaths: AgyAuthPaths = .defaultManaged()
+) async throws {
+    FileHandle.standardError.write(Data(
+        "starting Antigravity CLI (agy) login…  (Esc/Ctrl-C to cancel)\n".utf8
+    ))
+    let authManager = AgyAuthManager(binary: binary, managedPaths: managedPaths)
+    let flow = Task {
+        try await authManager.loginWithBrowser { url in
+            FileHandle.standardError.write(Data(
+                "open in your browser:\n  \(url.absoluteString)\n".utf8
+            ))
+            Browser.open(url)
+        }
+    }
+    let watcher = try? RawStdin(cbreak: true) { data in
+        if data.contains(0x1B) || data.contains(0x03) {
+            flow.cancel()
+        }
+    }
+    defer { _ = watcher }
+
+    let result: AgyLoginResult
+    do {
+        result = try await flow.value
+    } catch is CancellationError {
+        throw LoginError.cancelled
+    } catch let error as LoginError {
+        throw error
+    } catch {
+        throw LoginError.oauthFailed(error.localizedDescription)
+    }
+
+    print("")
+    print(Style.prompt("✓ signed in to Antigravity CLI (agy)"))
+    print(Style.dimmed("  → \(result.paths.rootDir.path)"))
 }
 
 /// Resolve a fresh Copilot session token and hit `/models/<id>/policy` for

@@ -6,7 +6,20 @@ import NIOConcurrencyHelpers
 import NIOHTTP1
 
 /// Handler invoked when a loopback MCP client calls a registered tool.
-public typealias MCPServerToolHandler = @Sendable (_ arguments: JSONValue) async throws -> MCPToolCallOutcome
+public typealias MCPServerToolHandler = @Sendable (_ arguments: JSONValue) async throws -> MCPCallToolResult
+
+/// Middleware hook invoked around every loopback MCP tool call (both direct
+/// `tools/call` invocations and calls proxied through `host_tool`).
+///
+/// The interceptor always runs **inside** the target tool's execution lane
+/// (`MCPToolExecutionGuard.withLane`), so queued calls on a `.serial(laneKey:)`
+/// lane run the interceptor only after waking from the FIFO queue and immediately
+/// observe state updated by earlier calls in the same lane.
+public typealias MCPToolCallInterceptor = @Sendable (
+    _ toolName: String,
+    _ arguments: JSONValue,
+    _ next: @Sendable () async throws -> MCPCallToolResult
+) async throws -> MCPCallToolResult
 
 /// Neutral tool registration for `MCPLoopbackServer`.
 public struct MCPRegisteredTool: Sendable {
@@ -14,11 +27,6 @@ public struct MCPRegisteredTool: Sendable {
     public var priority: Int
     public var pinDirect: Bool
     public var lane: MCPToolExecutionLane
-    public var allowWhileHeld: Bool
-    /// When true, a successful non-held execution of this tool releases an
-    /// active hold in the same hold generation so subsequent tools in the same
-    /// turn proceed cleanly.
-    public var releasesHoldOnSuccess: Bool
     public var handler: MCPServerToolHandler
 
     public init(
@@ -26,16 +34,12 @@ public struct MCPRegisteredTool: Sendable {
         priority: Int = 0,
         pinDirect: Bool = false,
         lane: MCPToolExecutionLane = .concurrent,
-        allowWhileHeld: Bool = false,
-        releasesHoldOnSuccess: Bool = false,
         handler: @escaping MCPServerToolHandler
     ) {
         self.descriptor = descriptor
         self.priority = priority
         self.pinDirect = pinDirect
         self.lane = lane
-        self.allowWhileHeld = allowWhileHeld
-        self.releasesHoldOnSuccess = releasesHoldOnSuccess
         self.handler = handler
     }
 }
@@ -106,8 +110,8 @@ public typealias MCPLoopbackRouteHandler = @Sendable (MCPLoopbackHTTPRequest) as
 ///   standard `GET /mcp` and `DELETE /mcp` handling.
 /// - Automatic budget fitting via `MCPToolBudgetFitter` (`host_tool` and
 ///   `tool_search` meta-tools when the tool set exceeds the configured limits).
-/// - Serial execution lanes and held-draft short-circuiting via
-///   `MCPToolExecutionGuard`.
+/// - Serial execution lanes via `MCPToolExecutionGuard` and generic
+///   in-lane `MCPToolCallInterceptor` middleware.
 /// - Authenticated auxiliary HTTP routes (e.g. for external CLI Stop hooks).
 public final class MCPLoopbackServer: Sendable {
     /// Maximum accepted HTTP request body size (16 MiB).
@@ -140,6 +144,7 @@ public final class MCPLoopbackServer: Sendable {
         )
         var auxiliaryRoutes: [String: MCPLoopbackRouteHandler] = [:]
         var activeSessions: Set<String> = []
+        var interceptor: MCPToolCallInterceptor?
     }
 
     public init(
@@ -148,6 +153,7 @@ public final class MCPLoopbackServer: Sendable {
         bearerToken: String? = nil,
         budgetConfig: MCPToolBudgetConfig? = MCPToolBudgetConfig(),
         executionGuard: MCPToolExecutionGuard = MCPToolExecutionGuard(),
+        interceptor: MCPToolCallInterceptor? = nil,
         tools: [MCPRegisteredTool] = []
     ) {
         self.requestedPort = port
@@ -156,7 +162,9 @@ public final class MCPLoopbackServer: Sendable {
         self.budgetConfig = budgetConfig
         self.executionGuard = executionGuard
         self.group = MultiThreadedEventLoopGroup(numberOfThreads: 1)
-        self.state = NIOLockedValueBox(State())
+        var initialState = State()
+        initialState.interceptor = interceptor
+        self.state = NIOLockedValueBox(initialState)
         if !tools.isEmpty {
             setTools(tools)
         }
@@ -357,9 +365,11 @@ public final class MCPLoopbackServer: Sendable {
         }
     }
 
-    /// Reset any held state in the underlying execution guard.
-    public func resetHold() async {
-        await executionGuard.resetHold()
+    /// Install or clear the generic middleware interceptor invoked inside the
+    /// target tool's execution lane for every `tools/call` (direct or proxied
+    /// through `host_tool`).
+    public func setInterceptor(_ interceptor: MCPToolCallInterceptor?) {
+        state.withLockedValue { $0.interceptor = interceptor }
     }
 
     // MARK: - Auth & security helpers
@@ -670,15 +680,19 @@ public final class MCPLoopbackServer: Sendable {
         arguments: JSONValue
     ) async -> JSONRPCMessage {
         do {
-            let outcome = try await executionGuard.execute(
-                toolName: tool.descriptor.name,
-                lane: tool.lane,
-                allowWhileHeld: tool.allowWhileHeld,
-                releasesHoldOnSuccess: tool.releasesHoldOnSuccess
-            ) {
-                try await tool.handler(arguments)
+            // Acquire the execution lane FIRST, then read and invoke the
+            // interceptor inside the lane so queued serial waiters observe any
+            // host state mutated by earlier calls in the same lane.
+            let result = try await executionGuard.withLane(tool.lane) { [self] in
+                let interceptor = self.state.withLockedValue { $0.interceptor }
+                if let interceptor {
+                    return try await interceptor(tool.descriptor.name, arguments) {
+                        try await tool.handler(arguments)
+                    }
+                }
+                return try await tool.handler(arguments)
             }
-            return .response(id: id, result: outcome.result.json)
+            return .response(id: id, result: result.json)
         } catch {
             let errResult = MCPCallToolResult(
                 content: [.text(error.localizedDescription)],

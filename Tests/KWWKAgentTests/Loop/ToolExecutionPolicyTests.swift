@@ -14,10 +14,10 @@ struct ToolExecutionPolicyTests {
         faux.setResponses([
             .message(fauxAssistantMessage(
                 blocks: [
-                    fauxToolCall(name: "bot_resolve_draft", arguments: [:], id: "draft-1"),
-                    fauxToolCall(name: "bot_send_message", arguments: [:], id: "send-2"),
+                    fauxToolCall(name: "confirm_action", arguments: [:], id: "draft-1"),
+                    fauxToolCall(name: "send_message", arguments: [:], id: "send-2"),
                     fauxToolCall(name: "read_file", arguments: [:], id: "read-3"),
-                    fauxToolCall(name: "bot_set_status", arguments: [:], id: "status-4"),
+                    fauxToolCall(name: "set_status", arguments: [:], id: "status-4"),
                 ],
                 stopReason: .toolUse
             )),
@@ -26,11 +26,11 @@ struct ToolExecutionPolicyTests {
 
         let tracker = ExecutionOverlapTracker()
         let resolveDraft = AgentTool(
-            name: "bot_resolve_draft",
+            name: "confirm_action",
             label: "resolve draft",
             description: "resolve draft",
             parameters: ["type": "object"],
-            executionPolicy: .serial(lane: "bot.im.outbound"),
+            executionPolicy: .serial(lane: "outbound"),
             execute: { id, _, _, _ in
                 await tracker.enter(id, lane: "outbound")
                 try await Task.sleep(nanoseconds: 140_000_000)
@@ -39,11 +39,11 @@ struct ToolExecutionPolicyTests {
             }
         )
         let sendMessage = AgentTool(
-            name: "bot_send_message",
+            name: "send_message",
             label: "send message",
             description: "send message",
             parameters: ["type": "object"],
-            executionPolicy: .serial(lane: "bot.im.outbound"),
+            executionPolicy: .serial(lane: "outbound"),
             execute: { id, _, _, _ in
                 await tracker.enter(id, lane: "outbound")
                 try await Task.sleep(nanoseconds: 20_000_000)
@@ -64,11 +64,11 @@ struct ToolExecutionPolicyTests {
             }
         )
         let setStatus = AgentTool(
-            name: "bot_set_status",
+            name: "set_status",
             label: "set status",
             description: "distinct serial lane",
             parameters: ["type": "object"],
-            executionPolicy: .serial(lane: "bot.im.status"),
+            executionPolicy: .serial(lane: "status"),
             execute: { id, _, _, _ in
                 await tracker.enter(id, lane: "status")
                 try await Task.sleep(nanoseconds: 40_000_000)
@@ -242,7 +242,7 @@ struct ToolExecutionPolicyTests {
     }
 
     @Test("deferred task_poll skips waiting when an earlier sibling sets interruptsDeferredTools")
-    func deferredTaskPollSkipsOnHeldDraftInterruption() async throws {
+    func deferredTaskPollSkipsOnInterruption() async throws {
         let faux = await registerFauxProvider()
         defer { faux.unregister() }
 
@@ -253,7 +253,7 @@ struct ToolExecutionPolicyTests {
         faux.setResponses([
             .message(fauxAssistantMessage(
                 blocks: [
-                    fauxToolCall(name: "bot_send_message", arguments: [:], id: "held-send"),
+                    fauxToolCall(name: "send_message", arguments: [:], id: "held-send"),
                     fauxToolCall(
                         name: "task_poll",
                         arguments: .object([
@@ -265,15 +265,15 @@ struct ToolExecutionPolicyTests {
                 ],
                 stopReason: .toolUse
             )),
-            .message(fauxAssistantMessage("handled held draft")),
+            .message(fauxAssistantMessage("handled approval gate")),
         ])
 
         let heldSend = AgentTool(
-            name: "bot_send_message",
+            name: "send_message",
             label: "send message",
             description: "holds draft on unread",
             parameters: ["type": "object"],
-            executionPolicy: .serial(lane: "bot.im.outbound"),
+            executionPolicy: .serial(lane: "outbound"),
             execute: { _, _, _, _ in
                 AgentToolResult(
                     content: [.text(TextContent(text: "Message held as draft due to unread messages."))],
@@ -502,8 +502,8 @@ struct ToolExecutionPolicyTests {
 
         let tracker = ExecutionOverlapTracker()
         let calls = [
-            ToolCall(id: "c1", name: "bot_send_message", arguments: [:], cursorExecResolved: true),
-            ToolCall(id: "c2", name: "bot_send_message", arguments: [:], cursorExecResolved: true),
+            ToolCall(id: "c1", name: "send_message", arguments: [:], cursorExecResolved: true),
+            ToolCall(id: "c2", name: "send_message", arguments: [:], cursorExecResolved: true),
         ]
         let streamFn: StreamFn = { model, _, options in
             guard let bridge = options?.cursorExecBridge else {
@@ -529,11 +529,11 @@ struct ToolExecutionPolicyTests {
         }
 
         let send = AgentTool(
-            name: "bot_send_message",
+            name: "send_message",
             label: "send message",
             description: "serial lane",
             parameters: ["type": "object"],
-            executionPolicy: .serial(lane: "bot.im.outbound"),
+            executionPolicy: .serial(lane: "outbound"),
             execute: { id, _, _, _ in
                 await tracker.enter(id, lane: "outbound")
                 try await Task.sleep(nanoseconds: 80_000_000)

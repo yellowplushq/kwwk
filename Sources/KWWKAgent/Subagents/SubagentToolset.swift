@@ -2,7 +2,7 @@ import Foundation
 import KWWKAI
 
 /// The subagent (`agent`) toolset for agents assembled outside
-/// `makeCodingAgent` — e.g. kwwk-bot bots, which build their own `Agent`
+/// `makeCodingAgent` — e.g. host applications that build their own `Agent`
 /// with a custom system prompt and tool mix but still want to delegate work
 /// to child agents.
 ///

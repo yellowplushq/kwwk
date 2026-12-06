@@ -562,8 +562,8 @@ struct CrossProviderSwitchTests {
         let model = Model(
             id: "anthropic/claude-opus-5.5",
             name: "Claude Opus 5.5",
-            api: "airbuild-anthropic-messages-test",
-            provider: "airbuild",
+            api: "custom-relay-anthropic-messages-test",
+            provider: "custom-relay",
             baseURL: "https://relay.example.com",
             reasoning: true,
             input: [.text],

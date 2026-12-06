@@ -67,11 +67,10 @@ public enum SessionHistoryTool {
             descriptor: descriptor,
             priority: priority,
             pinDirect: pinDirect,
-            lane: .concurrent,
-            allowWhileHeld: true
+            lane: .concurrent
         ) { args in
             let text = try await executeText(arguments: args, transcript: transcript, chain: chain)
-            return .completed(MCPCallToolResult(content: [.text(text)], isError: false))
+            return MCPCallToolResult(content: [.text(text)], isError: false)
         }
     }
 

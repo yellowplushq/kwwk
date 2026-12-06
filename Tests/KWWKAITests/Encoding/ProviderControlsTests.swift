@@ -273,8 +273,8 @@ struct ProviderControlsTests {
     func completionsEquivalence(id: String) async throws {
         let named = Self.model("openrouter", id: id)
         let variants = [
-            Self.model("airbuild", id: id, Self.openRouterControls(id: id)),
-            Self.model("airbuild", id: id) { $0.behavesLikeProvider = "openrouter" },
+            Self.model("custom-relay", id: id, Self.openRouterControls(id: id)),
+            Self.model("custom-relay", id: id) { $0.behavesLikeProvider = "openrouter" },
         ]
         for relay in variants {
             for images in [6, 91] {
@@ -297,7 +297,7 @@ struct ProviderControlsTests {
             #expect(actualUsage.cost.billed == true)
         }
         // Without the controls the relay's name falls to the defaults.
-        let bare = try await Self.request(Self.model("airbuild", id: id), images: 6) {
+        let bare = try await Self.request(Self.model("custom-relay", id: id), images: 6) {
             OpenAICompletionsProvider(client: $0, defaultAPIKey: "k")
         }
         #expect(bare.imageCount == 5)
@@ -310,8 +310,8 @@ struct ProviderControlsTests {
         let id = "claude-sonnet-5"
         let named = Self.model("anthropic", api: "anthropic-messages", id: id)
         let variants = [
-            Self.model("airbuild", api: "anthropic-messages", id: id) { $0.maxImagesPerRequest = 90 },
-            Self.model("airbuild", api: "anthropic-messages", id: id) { $0.behavesLikeProvider = "anthropic" },
+            Self.model("custom-relay", api: "anthropic-messages", id: id) { $0.maxImagesPerRequest = 90 },
+            Self.model("custom-relay", api: "anthropic-messages", id: id) { $0.behavesLikeProvider = "anthropic" },
         ]
         for relay in variants {
             for images in [6, 91] {
@@ -328,7 +328,7 @@ struct ProviderControlsTests {
             }
         }
         let bare = try await Self.request(
-            Self.model("airbuild", api: "anthropic-messages", id: id), images: 6
+            Self.model("custom-relay", api: "anthropic-messages", id: id), images: 6
         ) { AnthropicProvider(client: $0, defaultAPIKey: "k") }
         #expect(bare.imageCount == 5)
     }
@@ -338,11 +338,11 @@ struct ProviderControlsTests {
         let id = "gpt-6"
         let named = Self.model("openai", api: "openai-responses", id: id)
         let variants = [
-            Self.model("airbuild", api: "openai-responses", id: id) {
+            Self.model("custom-relay", api: "openai-responses", id: id) {
                 $0.maxImagesPerRequest = 200
                 $0.maxToolCallIdLength = 40
             },
-            Self.model("airbuild", api: "openai-responses", id: id) { $0.behavesLikeProvider = "openai" },
+            Self.model("custom-relay", api: "openai-responses", id: id) { $0.behavesLikeProvider = "openai" },
         ]
         for relay in variants {
             for images in [6, 91] {
@@ -361,7 +361,7 @@ struct ProviderControlsTests {
         // Without the controls the relay's name keeps 5 images and lets the
         // other model's 50-character tool-call id through whole.
         let bare = try await Self.request(
-            Self.model("airbuild", api: "openai-responses", id: id), images: 6
+            Self.model("custom-relay", api: "openai-responses", id: id), images: 6
         ) { OpenAIResponsesProvider(client: $0, webSocketClient: nil, defaultAPIKey: "k") }
         #expect(bare.imageCount == 5)
         let expected = try await Self.request(named, images: 6) {

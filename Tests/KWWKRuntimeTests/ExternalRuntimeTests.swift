@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import KWWKAgent
 import KWWKAI
@@ -11,9 +12,6 @@ import Darwin
 import Musl
 #elseif canImport(Glibc)
 import Glibc
-#endif
-#if canImport(SQLite3)
-import SQLite3
 #endif
 
 @Suite("RuntimeNoticeFailureClassifier")
@@ -325,11 +323,20 @@ struct ExternalRuntimeTests {
         ))
         #expect(await driver.isAvailable())
 
+        let turnStartCount = NIOLockedValueBox(0)
+        let interceptedTools = NIOLockedValueBox<[String]>([])
         let session = try await driver.openSession(RuntimeSessionConfig(
             cwd: tmp.path,
             model: "gemini-3.5-pro",
             systemPromptAppend: "Always be concise.",
-            tools: [bashTool, hostPing]
+            tools: [bashTool, hostPing],
+            toolCallInterceptor: { toolName, _, next in
+                interceptedTools.withLockedValue { $0.append(toolName) }
+                return try await next()
+            },
+            onTurnStart: {
+                turnStartCount.withLockedValue { $0 += 1 }
+            }
         ))
 
         let eventsBox = NIOLockedValueBox<[RuntimeEvent]>([])
@@ -403,6 +410,10 @@ struct ExternalRuntimeTests {
             if case .noticeFailure(let f) = $0 { return f.category == .quota }
             return false
         }))
+        #expect(interceptedTools.withLockedValue({ $0 }) == ["host_ping"])
+        // Initial CHECK_MCP (1) + SLOW_STEERABLE (2) + STEERED_NOW takeover (3)
+        // + TRIGGER_STALL initial attempt (4) + stall-recovery retry (5) + TRIGGER_QUOTA (6)
+        #expect(turnStartCount.withLockedValue({ $0 }) == 6)
     }
 
     // MARK: - AgySkillsMaterializer
@@ -531,71 +542,146 @@ struct ExternalRuntimeTests {
         }
     }
 
-    // MARK: - AgySessionRebaser
+    // MARK: - AgyBinaryManager (resolution + SHA-256 verification & tamper rejection)
 
-    @Test("AgySessionRebaser updates SQLite cwd safely and refuses active WAL")
-    func agySessionRebaser() throws {
-        guard let python = Self.pythonPath else { return }
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kwwk-rebase-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: tmp) }
+    @Test("AgyBinaryManager resolves binary in strict precedence order and verifies SHA-256 before extraction")
+    func agyBinaryManagerResolutionAndSHA256() async throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-agy-bin-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
 
-        let dbURL = tmp.appendingPathComponent("sessions.db")
-        // Seed a SQLite database via python3 (works identically on Darwin & Linux).
-        let seed = Process()
-        seed.executableURL = URL(fileURLWithPath: python)
-        seed.arguments = [
-            "-c",
-            """
-            import sqlite3, sys
-            conn = sqlite3.connect(sys.argv[1])
-            conn.execute('CREATE TABLE sessions (id TEXT PRIMARY KEY, cwd TEXT)')
-            conn.execute('INSERT INTO sessions (id, cwd) VALUES (?, ?)', ('s1', '/old/path'))
-            conn.execute('INSERT INTO sessions (id, cwd) VALUES (?, ?)', ('s2', '/other/path'))
-            conn.commit()
-            conn.close()
-            """,
-            dbURL.path,
-        ]
-        try seed.run()
-        seed.waitUntilExit()
-        #expect(seed.terminationStatus == 0)
-
-        let rebaser = AgySessionRebaser()
-
-        // Active non-empty WAL and rollback journal files must be refused by default.
-        let walURL = URL(fileURLWithPath: dbURL.path + "-wal")
-        try Data("active-wal-bytes".utf8).write(to: walURL)
-        #expect(throws: AgySessionRebaseError.activeWALPresent(walURL.path)) {
-            try rebaser.rebaseSQLiteDatabase(at: dbURL, oldCwd: "/old/path", newCwd: "/new/path")
+        // 1. Precedence resolution test.
+        let fakeHome = tmp.appendingPathComponent("home", isDirectory: true)
+        let pathDir = tmp.appendingPathComponent("path-bin", isDirectory: true)
+        let agyHomeBinDir = fakeHome.appendingPathComponent(".antigravity-cli/bin", isDirectory: true)
+        let localBinDir = fakeHome.appendingPathComponent(".local/bin", isDirectory: true)
+        let kwwkBinDir = fakeHome.appendingPathComponent(".kwwk/bin", isDirectory: true)
+        for dir in [pathDir, agyHomeBinDir, localBinDir, kwwkBinDir] {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        try FileManager.default.removeItem(at: walURL)
+        let explicitExe = try writeExecutableScript("#!/bin/sh\necho explicit\n", name: "custom-agy", in: tmp)
+        let envExe = try writeExecutableScript("#!/bin/sh\necho env\n", name: "env-agy", in: tmp)
+        let pathExe = try writeExecutableScript("#!/bin/sh\necho path\n", name: "agy", in: pathDir)
+        let agyHomeExe = try writeExecutableScript("#!/bin/sh\necho agyhome\n", name: "agy", in: agyHomeBinDir)
+        let kwwkExe = try writeExecutableScript("#!/bin/sh\necho kwwk\n", name: "agy", in: kwwkBinDir)
 
-        let journalURL = URL(fileURLWithPath: dbURL.path + "-journal")
-        try Data("active-journal-bytes".utf8).write(to: journalURL)
-        #expect(throws: AgySessionRebaseError.activeWALPresent(journalURL.path)) {
-            try rebaser.rebaseSQLiteDatabase(at: dbURL, oldCwd: "/old/path", newCwd: "/new/path")
+        #expect(
+            AgyBinaryManager.resolveBinary(
+                explicit: explicitExe.path,
+                environment: ["HOME": fakeHome.path, "PATH": pathDir.path, "KWWK_AGY_BINARY": envExe.path]
+            ) == explicitExe.path
+        )
+        #expect(
+            AgyBinaryManager.resolveBinary(
+                explicit: "agy",
+                environment: ["HOME": fakeHome.path, "PATH": pathDir.path, "KWWK_AGY_BINARY": envExe.path]
+            ) == envExe.path
+        )
+        #expect(
+            AgyBinaryManager.resolveBinary(
+                explicit: "agy",
+                environment: ["HOME": fakeHome.path, "PATH": pathDir.path]
+            ) == pathExe.path
+        )
+        #expect(
+            AgyBinaryManager.resolveBinary(
+                explicit: "agy",
+                environment: ["HOME": fakeHome.path, "PATH": "/nonexistent"]
+            ) == agyHomeExe.path
+        )
+        try fm.removeItem(at: agyHomeExe)
+        #expect(
+            AgyBinaryManager.resolveBinary(
+                explicit: "agy",
+                environment: ["HOME": fakeHome.path, "PATH": "/nonexistent"]
+            ) == kwwkExe.path
+        )
+
+        // 2. Build a real .tar.gz archive containing `antigravity` executable.
+        let payloadDir = tmp.appendingPathComponent("payload", isDirectory: true)
+        try fm.createDirectory(at: payloadDir, withIntermediateDirectories: true)
+        _ = try writeExecutableScript("#!/bin/sh\necho agy-mock-1.5.25\n", name: "antigravity", in: payloadDir)
+        let archiveURL = tmp.appendingPathComponent("mock-agy.tar.gz")
+
+        let tarPath = try #require(StdioProcessSupervisor.findExecutable("tar"))
+        let pack = Process()
+        pack.executableURL = URL(fileURLWithPath: tarPath)
+        pack.arguments = ["-czf", archiveURL.path, "-C", payloadDir.path, "antigravity"]
+        try pack.run()
+        pack.waitUntilExit()
+        #expect(pack.terminationStatus == 0)
+
+        let digests = try AgyBinaryManager.computeDigests(of: archiveURL)
+        #expect(digests.sha256.count == 64)
+        #expect(digests.sha512.count == 128)
+
+        let installDir = tmp.appendingPathComponent("installed-bin", isDirectory: true)
+        let platform = AgyPlatform.current ?? .darwinArm64
+
+        // 3. Tampered archive MUST fail SHA-256 verification BEFORE extraction (nothing written).
+        let tamperedArtifact = AgyReleaseArtifact(
+            version: "1.5.25",
+            releaseTag: "1.5.25-test",
+            platform: platform,
+            url: URL(string: "https://example.invalid/mock-agy.tar.gz")!,
+            sha256: String(repeating: "0", count: 64)
+        )
+        await #expect(throws: AgyBinaryInstallError.checksumMismatch(
+            algorithm: "SHA-256",
+            expected: String(repeating: "0", count: 64),
+            actual: digests.sha256
+        )) {
+            _ = try await AgyBinaryManager.install(
+                artifact: tamperedArtifact,
+                installDir: installDir,
+                downloader: { _, dest in
+                    try FileManager.default.copyItem(at: archiveURL, to: dest)
+                }
+            )
         }
-        try FileManager.default.removeItem(at: journalURL)
+        #expect(!fm.fileExists(atPath: installDir.appendingPathComponent("agy").path))
+        #expect(AgyBinaryManager.readStamp(installDir: installDir) == nil)
 
-        // Clean rebase updates only the matching row.
-        let res = try rebaser.rebaseSQLiteDatabase(at: dbURL, sessionId: "s1", oldCwd: "/old/path", newCwd: "/new/path")
-        #expect(res.rowsUpdated == 1)
+        // 4. Valid digest installs binary atomically and writes agy.stamp.json.
+        let validArtifact = AgyReleaseArtifact(
+            version: "1.5.25",
+            releaseTag: "1.5.25-test",
+            platform: platform,
+            url: URL(string: "https://example.invalid/mock-agy.tar.gz")!,
+            sha256: digests.sha256,
+            sha512: digests.sha512
+        )
+        let installedBinary = try await AgyBinaryManager.install(
+            artifact: validArtifact,
+            installDir: installDir,
+            downloader: { _, dest in
+                try FileManager.default.copyItem(at: archiveURL, to: dest)
+            }
+        )
+        #expect(fm.isExecutableFile(atPath: installedBinary.path))
+        let stamp = try #require(AgyBinaryManager.readStamp(installDir: installDir))
+        #expect(stamp.version == "1.5.25")
+        #expect(stamp.sha256 == digests.sha256)
+        #expect(stamp.binaryPath == installedBinary.path)
 
-        // Also verify JSON metadata rebase.
-        let metaURL = tmp.appendingPathComponent("meta.json")
-        try Data(#"{"cwd":"/old/path","id":"s1"}"#.utf8).write(to: metaURL)
-        let jsonRes = try rebaser.rebaseJSONMetadata(in: tmp, oldCwd: "/old/path", newCwd: "/new/path")
-        #expect(jsonRes.jsonFilesUpdated == 1)
-        let updatedMeta = try String(contentsOf: metaURL, encoding: .utf8)
-        #expect(updatedMeta.contains("/new/path"))
+        // 5. All pinned official release artifacts carry real hex SHA-256 & SHA-512 digests.
+        let hexChars = CharacterSet(charactersIn: "0123456789abcdef")
+        for candidatePlatform in AgyPlatform.allCases {
+            let artifact = try #require(AgyBinaryManager.pinnedArtifacts[candidatePlatform])
+            #expect(artifact.sha256.count == 64)
+            #expect(artifact.sha256.unicodeScalars.allSatisfy { hexChars.contains($0) })
+            let sha512 = try #require(artifact.sha512)
+            #expect(sha512.count == 128)
+            #expect(sha512.unicodeScalars.allSatisfy { hexChars.contains($0) })
+        }
     }
 
-    // MARK: - AgyAuthManager & AgyTokenRenewer
+    // MARK: - AgyAuthManager (standalone local CLI auth, OOB, models, usage, logout)
 
-    @Test("AgyAuthManager captures authorizeURL via open shim, completes loopback callback, queries usage, and AgyTokenRenewer refreshes token")
-    func agyAuthAndTokenRenewer() async throws {
+    @Test("AgyAuthManager runs standalone browser login, OOB login, model listing, usage query, and logout without extracting raw token bytes")
+    func agyStandaloneAuthFlows() async throws {
         guard let python = Self.pythonPath else { return }
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("kwwk-agy-auth-\(UUID().uuidString.lowercased())", isDirectory: true)
@@ -608,25 +694,33 @@ struct ExternalRuntimeTests {
 
         args = sys.argv[1:]
 
+        # Verify conflicting env vars are stripped by AgyAuthManager
+        assert "GEMINI_API_KEY" not in os.environ, "GEMINI_API_KEY must be stripped"
+
         # Mode 1: `agy -p /usage --output-format json`
         if "-p" in args and "/usage" in args:
             print(json.dumps({"plan": "pro", "remainingPercent": 87}))
             sys.exit(0)
 
-        # Mode 2: `agy models --gemini-dir <dir>` (token renewer)
+        # Mode 2: `agy models`
         if args and args[0] == "models":
-            gdir = args[args.index("--gemini-dir") + 1]
-            tok_path = os.path.join(gdir, "antigravity-oauth-token")
-            with open(tok_path, "rb") as f:
-                old = json.loads(f.read().decode())
-            old["access_token"] = "refreshed-by-official-agy"
-            old["refreshed"] = True
-            with open(tok_path, "wb") as f:
-                f.write(json.dumps(old).encode())
-            print("gemini-3.5-pro")
+            print("Fetching available models...")
+            print("gemini-4-neon-high\\tGemini 4 Neon (High)")
+            print("claude-opus-5-5-high\\tClaude Opus 5.5 (High)")
             sys.exit(0)
 
-        # Mode 3: `agy acp` (authenticate flow)
+        # Mode 3: `SSH_CONNECTION=1 agy acp --login` (OOB flow)
+        if "--login" in args:
+            app_data_dir = args[args.index("--app-data-dir") + 1]
+            print("Visit https://accounts.example.test/oob?flow=ssh and paste code:", flush=True)
+            code = sys.stdin.readline().strip()
+            assert code == "oob-code-999", f"unexpected code {code}"
+            tok_path = os.path.join(app_data_dir, "antigravity-oauth-token")
+            with open(tok_path, "wb") as f:
+                f.write(b'{"oauth":"written-by-agy-oob"}')
+            sys.exit(0)
+
+        # Mode 4: `agy acp` (desktop browser authenticate flow)
         app_data_dir = args[args.index("--app-data-dir") + 1] if "--app-data-dir" in args else os.environ.get("AGY_APP_DATA_DIR", ".")
 
         def send(obj):
@@ -643,16 +737,10 @@ struct ExternalRuntimeTests {
             if method == "initialize":
                 send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
             elif method == "authenticate":
-                assert os.environ.get("DISPLAY") == ":0", "DISPLAY=:0 must be set"
-                got_code = {}
                 done = threading.Event()
 
                 class Handler(http.server.BaseHTTPRequestHandler):
                     def do_GET(self):
-                        parsed = urllib.parse.urlparse(self.path)
-                        qs = urllib.parse.parse_qs(parsed.query)
-                        got_code["code"] = (qs.get("code") or [""])[0]
-                        got_code["state"] = (qs.get("state") or [""])[0]
                         self.send_response(200)
                         self.end_headers()
                         self.wfile.write(b"ok")
@@ -675,36 +763,66 @@ struct ExternalRuntimeTests {
 
                 tok_path = os.path.join(app_data_dir, "antigravity-oauth-token")
                 with open(tok_path, "wb") as f:
-                    f.write(json.dumps({"access_token": "tok-" + got_code.get("code", ""), "state": got_code.get("state", "")}).encode())
+                    f.write(b'{"oauth":"written-by-agy-browser"}')
                 send({"jsonrpc": "2.0", "id": mid, "result": {"authenticated": True}})
         """
         let fakeAgy = try writeExecutableScript(fakeAgyAuthScript, name: "fake-agy-auth", in: tmp)
+        let managedRoot = tmp.appendingPathComponent("managed-agy", isDirectory: true)
+        let managedPaths = AgyAuthPaths(rootDir: managedRoot)
+        let authManager = AgyAuthManager(binary: fakeAgy.path, managedPaths: managedPaths)
 
-        let authManager = AgyAuthManager(binary: fakeAgy.path)
+        // 1. Desktop browser login: onAuthorizeURL simulates the user's browser completing loopback callback.
+        let capturedURLBox = NIOLockedValueBox<URL?>(nil)
+        let browserResult = try await authManager.loginWithBrowser(
+            authorizeURLTimeoutMs: 10_000,
+            completionTimeoutMs: 15_000
+        ) { url in
+            capturedURLBox.withLockedValue { $0 = url }
+            // Simulate browser finishing OAuth redirect to agy's own loopback listener.
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let redirectRaw = comps.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
+               let cbURL = URL(string: redirectRaw + "?code=ok&state=xyz") {
+                if let (_, stream) = try? await URLSessionHTTPClient().stream(
+                    url: cbURL,
+                    method: "GET",
+                    headers: [:],
+                    body: nil,
+                    cancellation: nil,
+                    timeoutSeconds: 10
+                ) {
+                    do {
+                        for try await _ in stream {}
+                    } catch {}
+                }
+            }
+        }
+        #expect(capturedURLBox.withLockedValue({ $0 })?.absoluteString.contains("accounts.example.test/oauth") == true)
+        #expect(browserResult.method == "oauth-personal")
+        #expect(managedPaths.hasStoredCredentials())
+        #expect(await authManager.authStatus(environment: ["HOME": tmp.path]).isAuthenticated)
 
-        // 1. startLogin + completeLogin via open shim & local loopback forwarding
-        let pending = try await authManager.startLogin(timeoutMs: 10_000)
-        #expect(pending.callbackPort > 0)
-        #expect(pending.callbackPath == "/auth/callback")
-        #expect(pending.authorizeURL.absoluteString.contains("accounts.example.test/oauth"))
+        // 2. listModels via `agy models`
+        let models = await authManager.listModels(timeoutMs: 10_000)
+        #expect(models.map(\.id) == ["gemini-4-neon-high", "claude-opus-5-5-high"])
+        #expect(models.first?.displayName == "Gemini 4 Neon (High)")
 
-        let callbackURL = try #require(URL(string: "http://127.0.0.1:\(pending.callbackPort)/auth/callback?code=pkce-123&state=xyz"))
-        let completion = try await authManager.completeLogin(loginId: pending.loginId, callbackURL: callbackURL)
-        let tokenJSON = try JSONDecoder().decode(JSONValue.self, from: completion.tokenData)
-        #expect(tokenJSON["access_token"] == .string("tok-pkce-123"))
-        #expect(tokenJSON["state"] == .string("xyz"))
-
-        // 2. queryUsage via `agy -p /usage --output-format json`
+        // 3. queryUsage via `agy -p /usage --output-format json`
         let usage = try await authManager.queryUsage(timeoutMs: 10_000)
         #expect(usage.rawJSON["plan"] == .string("pro"))
         #expect(usage.rawJSON["remainingPercent"] == .int(87))
 
-        // 3. AgyTokenRenewer via `agy models --gemini-dir <temp>`
-        let renewer = AgyTokenRenewer(binary: fakeAgy.path)
-        let renewedData = try await renewer.renew(tokenData: completion.tokenData, timeoutMs: 10_000)
-        let renewedJSON = try JSONDecoder().decode(JSONValue.self, from: renewedData)
-        #expect(renewedJSON["access_token"] == .string("refreshed-by-official-agy"))
-        #expect(renewedJSON["refreshed"] == .bool(true))
+        // 4. logout wipes managed directory cleanly
+        let removed = try await authManager.logout()
+        #expect(removed)
+        #expect(!managedPaths.hasStoredCredentials())
+
+        // 5. OOB login fallback (`SSH_CONNECTION=1 agy acp --login`)
+        #expect(AgyAuthManager.shouldUseOOBLogin(environment: ["SSH_CONNECTION": "1.2.3.4 1234 5.6.7.8 22"]))
+        let pendingOOB = try await authManager.startOOBLogin(timeoutMs: 10_000)
+        #expect(pendingOOB.authorizeURL.absoluteString.contains("accounts.example.test/oob"))
+        let oobResult = try await authManager.submitOOBCode(loginId: pendingOOB.loginId, code: "oob-code-999", timeoutMs: 10_000)
+        #expect(oobResult.method == "oob")
+        #expect(managedPaths.hasStoredCredentials())
     }
 
     // MARK: - ClaudeCodeDriver & CodexDriver

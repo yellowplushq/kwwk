@@ -1,6 +1,7 @@
 import Foundation
 import KWWKAI
 import KWWKAgent
+import KWWKRuntime
 
 /// Parsed result of whatever the user typed at the prompt. Leading `/` →
 /// treated as a slash-command invocation; anything else → an LLM prompt.
@@ -125,6 +126,13 @@ final class SlashContext {
     /// transcript. Nil in headless / test contexts, where
     /// `notifyTransient` falls back to a dimmed transcript line.
     var flashNotice: (@MainActor (String) -> Void)?
+    /// External runtime bridge when the TUI supports `/runtime` switching.
+    var externalRuntime: ExternalRuntimeController?
+    /// Switch the live TUI runtime (`native`, `agy`, `claude-code`, `codex`).
+    var switchRuntime: (@MainActor (_ target: RuntimeIdentifier, _ model: String?) async -> Void)?
+    /// Hook invoked after standalone `agy` `/login` succeeds so an awaiting
+    /// `--runtime agy` session connects automatically.
+    var onAgyLoggedIn: (@MainActor () async -> Void)?
 
     convenience init(
         agent: Agent,

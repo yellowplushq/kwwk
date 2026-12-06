@@ -1,37 +1,128 @@
+import Dispatch
 import Foundation
 import KWWKAI
-import KWWKAuth
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 import NIOConcurrencyHelpers
 
-/// Active non-interactive `agy` OAuth login flow captured via the `open` /
-/// `xdg-open` PATH shim while official `agy acp` awaits its loopback callback.
-public struct AgyPendingLogin: Sendable, Hashable {
-    public var loginId: String
-    public var authorizeURL: URL
-    public var callbackPort: Int
-    public var callbackPath: String
+/// Local on-disk state directories managed by `kwwk` for standalone `agy` auth.
+public struct AgyAuthPaths: Sendable, Hashable {
+    public var rootDir: URL
+    public var appDataDir: URL
+    public var geminiDir: URL
+    public var markerFile: URL
 
-    public init(loginId: String, authorizeURL: URL, callbackPort: Int, callbackPath: String) {
-        self.loginId = loginId
-        self.authorizeURL = authorizeURL
-        self.callbackPort = callbackPort
-        self.callbackPath = callbackPath
+    public init(rootDir: URL) {
+        self.rootDir = rootDir
+        self.appDataDir = rootDir.appendingPathComponent("app-data", isDirectory: true)
+        self.geminiDir = rootDir.appendingPathComponent("gemini", isDirectory: true)
+        self.markerFile = rootDir.appendingPathComponent("auth.json")
+    }
+
+    /// Default standalone root (`~/.kwwk/runtimes/agy`, overridable via `KWWK_AGY_HOME`).
+    public static func defaultRoot(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> URL {
+        if let override = environment["KWWK_AGY_HOME"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !override.isEmpty {
+            return URL(fileURLWithPath: (override as NSString).expandingTildeInPath, isDirectory: true)
+        }
+        let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        return URL(fileURLWithPath: home, isDirectory: true)
+            .appendingPathComponent(".kwwk", isDirectory: true)
+            .appendingPathComponent("runtimes", isDirectory: true)
+            .appendingPathComponent("agy", isDirectory: true)
+    }
+
+    public static func defaultManaged(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> AgyAuthPaths {
+        AgyAuthPaths(rootDir: defaultRoot(environment: environment))
+    }
+
+    /// Create the managed directory tree with restrictive `0o700` permissions.
+    public func ensureDirectories() throws {
+        let fm = FileManager.default
+        for dir in [rootDir, appDataDir, geminiDir] {
+            try fm.createDirectory(
+                at: dir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        }
+    }
+
+    /// Candidate credential file paths written by official `agy` inside `rootDir`.
+    public var credentialSearchPaths: [URL] {
+        [
+            appDataDir.appendingPathComponent("antigravity-oauth-token"),
+            geminiDir.appendingPathComponent("antigravity-oauth-token"),
+            geminiDir.appendingPathComponent(".gemini/antigravity-oauth-token"),
+            geminiDir.appendingPathComponent("oauth_creds.json"),
+            geminiDir.appendingPathComponent(".gemini/oauth_creds.json"),
+        ]
+    }
+
+    /// True when `kwwk`-managed standalone `agy` credentials exist on disk.
+    public func hasStoredCredentials() -> Bool {
+        let fm = FileManager.default
+        if fm.fileExists(atPath: markerFile.path) {
+            return true
+        }
+        for candidate in credentialSearchPaths {
+            if let attrs = try? fm.attributesOfItem(atPath: candidate.path),
+               let size = attrs[.size] as? NSNumber,
+               size.intValue > 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Restrict permissions on any credential files written inside `rootDir` to `0o600`.
+    public func tightenCredentialPermissions() {
+        let fm = FileManager.default
+        for candidate in credentialSearchPaths where fm.fileExists(atPath: candidate.path) {
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: candidate.path)
+        }
+        if fm.fileExists(atPath: markerFile.path) {
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: markerFile.path)
+        }
     }
 }
 
-/// Completed `agy` login returning the raw `antigravity-oauth-token` bytes
-/// written by the official `agy` CLI binary.
-public struct AgyLoginCompletion: Sendable, Hashable {
-    public var tokenData: Data
-    public var tokenPath: URL
-    public var authenticateResult: JSONValue
+/// Where standalone `agy` credentials are sourced from.
+public enum AgyAuthSource: Sendable, Hashable {
+    /// Isolated credentials managed by `kwwk` under `~/.kwwk/runtimes/agy/`.
+    case kwwkManaged(AgyAuthPaths)
+    /// Existing host `agy` credentials (e.g. `~/.gemini/`).
+    case hostDefault
+    /// No local `agy` credentials detected.
+    case unauthenticated
+}
 
-    public init(tokenData: Data, tokenPath: URL, authenticateResult: JSONValue) {
-        self.tokenData = tokenData
-        self.tokenPath = tokenPath
+/// Snapshot of standalone `agy` authentication state on this machine.
+public struct AgyAuthStatus: Sendable, Hashable {
+    public var source: AgyAuthSource
+
+    public init(source: AgyAuthSource) {
+        self.source = source
+    }
+
+    public var isAuthenticated: Bool {
+        if case .unauthenticated = source { return false }
+        return true
+    }
+}
+
+/// Completed standalone `agy` login result (credentials stay strictly on disk).
+public struct AgyLoginResult: Sendable, Hashable {
+    public var paths: AgyAuthPaths
+    public var method: String
+    public var authenticateResult: JSONValue?
+
+    public init(paths: AgyAuthPaths, method: String, authenticateResult: JSONValue? = nil) {
+        self.paths = paths
+        self.method = method
         self.authenticateResult = authenticateResult
     }
 }
@@ -40,10 +131,23 @@ public struct AgyLoginCompletion: Sendable, Hashable {
 public struct AgyPendingOOBLogin: Sendable, Hashable {
     public var loginId: String
     public var authorizeURL: URL
+    public var paths: AgyAuthPaths
 
-    public init(loginId: String, authorizeURL: URL) {
+    public init(loginId: String, authorizeURL: URL, paths: AgyAuthPaths) {
         self.loginId = loginId
         self.authorizeURL = authorizeURL
+        self.paths = paths
+    }
+}
+
+/// Model advertised by `agy models` (or curated defaults when offline).
+public struct AgyModelDescriptor: Sendable, Hashable {
+    public var id: String
+    public var displayName: String
+
+    public init(id: String, displayName: String) {
+        self.id = id
+        self.displayName = displayName
     }
 }
 
@@ -58,136 +162,237 @@ public struct AgyUsageReport: Sendable, Hashable {
     }
 }
 
-/// Drives official unmodified `agy` authentication and usage flows without
-/// ever storing Google OAuth client secrets or calling Google OAuth / Code
-/// Assist HTTP endpoints directly.
+/// Drives official unmodified `agy` standalone local authentication, model
+/// discovery, and usage queries without ever storing Google OAuth client
+/// secrets, extracting raw token bytes, or calling Google OAuth / Code Assist
+/// HTTP endpoints directly.
 ///
 /// Login flows:
-/// 1. Primary (`startLogin` + `completeLogin`): launches `agy acp`, invokes
-///    ACP `authenticate` (`oauth-personal`) with `DISPLAY=:0` and a temporary
-///    `open` / `xdg-open` shim prepended to `PATH` to capture `authorizeURL`
-///    and `agy`'s internal `127.0.0.1:<port>/auth/callback` listener, then
-///    forwards the host's callback URL/query to `127.0.0.1:<port>/auth/callback`
-///    so official `agy` finishes PKCE and writes `antigravity-oauth-token`.
-/// 2. OOB fallback (`startOOBLogin` + `submitOOBCode`): launches
-///    `SSH_CONNECTION=1 agy acp --login --app-data-dir <dir>` and feeds the
-///    user's pasted authorization code over stdin.
-/// 3. Passive usage (`queryUsage`): executes `agy -p /usage --output-format json`
-///    with a strict timeout.
+/// 1. Desktop browser login (`loginWithBrowser`): launches `agy acp`, invokes
+///    ACP `authenticate` (`oauth-personal`) with a temporary `open` / `xdg-open`
+///    PATH shim that captures `authorizeURL` for display + browser launch while
+///    `agy` itself listens on its local loopback port to complete PKCE directly
+///    on disk inside `managedPaths`.
+/// 2. SSH / headless OOB fallback (`startOOBLogin` + `submitOOBCode`): launches
+///    `SSH_CONNECTION=1 agy acp --login` writing credentials directly into
+///    `managedPaths` when the user pastes the authorization code.
+/// 3. Passive usage (`queryUsage`): executes `agy -p /usage --output-format json`.
 public actor AgyAuthManager {
+    /// Environment variables stripped from `agy` subprocesses so ambient Gemini
+    /// API keys or ADC credentials do not interfere with `agy`'s own OAuth auth.
+    public static let conflictingAuthEnvKeys: Set<String> = [
+        "GEMINI_API_KEY",
+        "GOOGLE_APPLICATION_CREDENTIALS",
+        "AGY_ADC_AUTH",
+    ]
+
+    /// Sensible fallback models shown when `agy models` cannot be queried.
+    public static let defaultModels: [AgyModelDescriptor] = [
+        AgyModelDescriptor(id: "gemini-4-neon-high", displayName: "Gemini 4 Neon (High)"),
+        AgyModelDescriptor(id: "gemini-4-neon-medium", displayName: "Gemini 4 Neon (Medium)"),
+        AgyModelDescriptor(id: "gemini-4-carbon-high", displayName: "Gemini 4 Carbon (High)"),
+        AgyModelDescriptor(id: "gemini-4-hydrogen-high", displayName: "Gemini 4 Hydrogen (High)"),
+        AgyModelDescriptor(id: "claude-opus-5-5-high", displayName: "Claude Opus 5.5 (High)"),
+        AgyModelDescriptor(id: "claude-sonnet-5-5-high", displayName: "Claude Sonnet 5.5 (High)"),
+    ]
+
     public let binary: String
+    public let managedPaths: AgyAuthPaths
 
     #if os(macOS) || os(Linux)
-    /// Process-lifetime HTTP client with redirects disabled so local loopback
-    /// callback forwarding never follows 3xx redirects and avoids Linux
-    /// swift-corelibs-foundation `URLSession` EPOLLOUT busy-spin.
-    private static let loopbackHTTPClient = URLSessionHTTPClient(redirects: .never)
-
-    private struct ActiveLoopbackLogin {
-        let client: ACPClient
-        let authTask: Task<JSONValue, Error>
-        let tempRoot: URL
-        let tokenSearchPaths: [URL]
-        let callbackPort: Int
-        let callbackPath: String
-    }
-
     private struct ActiveOOBLogin {
         let supervisor: StdioProcessSupervisor
-        let tempRoot: URL?
-        let tokenSearchPaths: [URL]
+        let paths: AgyAuthPaths
     }
 
-    private var activeLogins: [String: ActiveLoopbackLogin] = [:]
     private var activeOOBLogins: [String: ActiveOOBLogin] = [:]
     #endif
 
-    public init(binary: String = "agy") {
+    public init(
+        binary: String = "agy",
+        managedPaths: AgyAuthPaths = .defaultManaged()
+    ) {
         self.binary = binary
+        self.managedPaths = managedPaths
     }
 
-    /// Start a non-interactive `agy acp` `authenticate` login and capture its
-    /// `authorizeURL` and loopback callback port via a temporary `open` /
-    /// `xdg-open` shim prepended to `PATH`.
-    public func startLogin(
+    /// True when the current environment looks like an SSH or headless terminal
+    /// where opening a local desktop browser is unavailable.
+    public static func shouldUseOOBLogin(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if let conn = environment["SSH_CONNECTION"], !conn.trimmingCharacters(in: .whitespaces).isEmpty {
+            return true
+        }
+        if let tty = environment["SSH_TTY"], !tty.trimmingCharacters(in: .whitespaces).isEmpty {
+            return true
+        }
+        #if os(Linux)
+        let hasDisplay = !(environment["DISPLAY"] ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+        let hasWayland = !(environment["WAYLAND_DISPLAY"] ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+        if !hasDisplay && !hasWayland {
+            return true
+        }
+        #endif
+        return false
+    }
+
+    /// True when existing host `agy` credentials/state are present outside
+    /// `~/.kwwk/runtimes/agy/`, allowing `AgyDriver` to work with zero setup.
+    public static func hasHostDefaultCredentials(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        let home = environment["HOME"] ?? FileManager.default.homeDirectoryForCurrentUser.path
+        let homeURL = URL(fileURLWithPath: home, isDirectory: true)
+        let candidates = [
+            homeURL.appendingPathComponent(".gemini/antigravity-oauth-token"),
+            homeURL.appendingPathComponent(".gemini/oauth_creds.json"),
+            homeURL.appendingPathComponent(".gemini/antigravity-cli/antigravity-oauth-token"),
+            homeURL.appendingPathComponent(".gemini/antigravity-cli/installation_id"),
+            homeURL.appendingPathComponent(".gemini/antigravity-cli/jetski_state.pbtxt"),
+        ]
+        let fm = FileManager.default
+        for candidate in candidates {
+            if let attrs = try? fm.attributesOfItem(atPath: candidate.path),
+               let size = attrs[.size] as? NSNumber,
+               size.intValue > 0 {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Inspect current standalone `agy` auth state on disk.
+    public func authStatus(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> AgyAuthStatus {
+        if managedPaths.hasStoredCredentials() {
+            return AgyAuthStatus(source: .kwwkManaged(managedPaths))
+        }
+        if Self.hasHostDefaultCredentials(environment: environment) {
+            return AgyAuthStatus(source: .hostDefault)
+        }
+        return AgyAuthStatus(source: .unauthenticated)
+    }
+
+    /// Resolve the `--app-data-dir` and `--gemini-dir` arguments that `AgyDriver`
+    /// should pass:
+    /// 1. Explicit caller overrides win.
+    /// 2. If `kwwk`-managed `~/.kwwk/runtimes/agy/` has stored credentials, use it.
+    /// 3. Otherwise return `(nil, nil)` so `agy` uses existing host credentials seamlessly.
+    public static func resolveEffectiveStatePaths(
+        configuredAppDataDir: String?,
+        configuredGeminiDir: String?,
+        managedPaths: AgyAuthPaths = .defaultManaged()
+    ) -> (appDataDir: String?, geminiDir: String?) {
+        if configuredAppDataDir != nil || configuredGeminiDir != nil {
+            return (configuredAppDataDir, configuredGeminiDir)
+        }
+        if managedPaths.hasStoredCredentials() {
+            return (managedPaths.appDataDir.path, managedPaths.geminiDir.path)
+        }
+        return (nil, nil)
+    }
+
+    /// Desktop browser login via official `agy acp` `authenticate`.
+    ///
+    /// Captures the `authorizeURL` via a temporary `open` / `xdg-open` shim so
+    /// the caller can display it and open the system browser, while `agy` itself
+    /// listens on its local loopback port and writes credentials directly to
+    /// `managedPaths` on disk.
+    public func loginWithBrowser(
         methodId: String = "oauth-personal",
-        appDataDir: String? = nil,
-        geminiDir: String? = nil,
         extraArgs: [String] = [],
-        timeoutMs: Int = 20_000
-    ) async throws -> AgyPendingLogin {
+        authorizeURLTimeoutMs: Int = 20_000,
+        completionTimeoutMs: Int = 300_000,
+        onAuthorizeURL: @escaping @Sendable (URL) async -> Void
+    ) async throws -> AgyLoginResult {
         #if os(macOS) || os(Linux)
+        let executable = AgyBinaryManager.resolveBinary(explicit: binary) ?? binary
+        try managedPaths.ensureDirectories()
+
         let loginId = UUID().uuidString.lowercased()
         let tempRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kwwk-agy-auth-\(loginId)", isDirectory: true)
+            .appendingPathComponent("kwwk-agy-shim-\(loginId)", isDirectory: true)
         let shimDir = tempRoot.appendingPathComponent("bin", isDirectory: true)
         let captureFile = tempRoot.appendingPathComponent("authorize_url.txt")
-        let effectiveAppDataDir = appDataDir ?? tempRoot.appendingPathComponent("app-data", isDirectory: true).path
-        let effectiveGeminiDir = geminiDir ?? tempRoot.appendingPathComponent("gemini", isDirectory: true).path
 
         try FileManager.default.createDirectory(
-            at: tempRoot,
+            at: shimDir,
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        try FileManager.default.createDirectory(at: shimDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(atPath: effectiveAppDataDir, withIntermediateDirectories: true)
-        try FileManager.default.createDirectory(atPath: effectiveGeminiDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempRoot) }
 
         try Self.installBrowserShim(in: shimDir, captureFile: captureFile)
 
         let existingPath = ProcessInfo.processInfo.environment["PATH"] ?? "/usr/local/bin:/usr/bin:/bin"
         let shimPath = "\(shimDir.path):\(existingPath)"
 
-        var args = ["acp", "--app-data-dir", effectiveAppDataDir]
-        if let geminiDir, !geminiDir.isEmpty {
-            args.append(contentsOf: ["--gemini-dir", geminiDir])
-        }
+        var args = [
+            "acp",
+            "--app-data-dir", managedPaths.appDataDir.path,
+            "--gemini-dir", managedPaths.geminiDir.path,
+        ]
         args.append(contentsOf: extraArgs)
 
         let env: [String: String] = [
             "PATH": shimPath,
             "DISPLAY": ":0",
             "BROWSER": shimDir.appendingPathComponent("xdg-open").path,
-            "AGY_APP_DATA_DIR": effectiveAppDataDir,
-            "GEMINI_CLI_HOME": effectiveGeminiDir,
+            "AGY_APP_DATA_DIR": managedPaths.appDataDir.path,
+            "GEMINI_CLI_HOME": managedPaths.geminiDir.path,
         ]
 
         let client = ACPClient(config: ACPClientConfig(
             process: StdioProcessConfig(
-                command: binary,
+                command: executable,
                 args: args,
-                environment: env
+                environment: env,
+                envRemovals: Self.conflictingAuthEnvKeys
             ),
-            requestTimeoutMs: max(5_000, timeoutMs)
+            requestTimeoutMs: max(5_000, authorizeURLTimeoutMs)
         ))
 
-        do {
-            try client.start()
-            _ = try await client.initialize()
-        } catch {
-            await client.close()
-            try? FileManager.default.removeItem(at: tempRoot)
-            throw error
-        }
+        try client.start()
 
         let authTask = Task<JSONValue, Error> {
-            try await client.authenticate(methodId: methodId, timeoutMs: max(30_000, timeoutMs * 3))
+            _ = try await client.initialize()
+            return try await client.authenticate(methodId: methodId, timeoutMs: max(30_000, completionTimeoutMs))
         }
 
-        // Poll captureFile until the shim writes the authorize URL or timeout expires.
-        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(500, timeoutMs)) * 1_000_000
-        var capturedURLString: String?
+        // Poll for authorizeURL while also detecting early completion (e.g. cached auth) or cancellation.
+        let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(500, authorizeURLTimeoutMs)) * 1_000_000
+        var capturedURL: URL?
+        let authFinishedBox = NIOLockedValueBox<Result<JSONValue, Error>?>(nil)
+        let watcher = Task {
+            do {
+                let res = try await authTask.value
+                authFinishedBox.withLockedValue { $0 = .success(res) }
+            } catch {
+                authFinishedBox.withLockedValue { $0 = .failure(error) }
+            }
+        }
+
         while DispatchTime.now().uptimeNanoseconds < deadline {
+            if Task.isCancelled {
+                authTask.cancel()
+                watcher.cancel()
+                await client.close()
+                throw CancellationError()
+            }
             if let content = try? String(contentsOf: captureFile, encoding: .utf8) {
                 let firstLine = content
                     .split(whereSeparator: \.isNewline)
                     .map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
                     .first { !$0.isEmpty }
-                if let firstLine {
-                    capturedURLString = firstLine
+                if let firstLine, let url = URL(string: firstLine) {
+                    capturedURL = url
                     break
                 }
+            }
+            if authFinishedBox.withLockedValue({ $0 != nil }) {
+                break
             }
             if !client.isRunning {
                 break
@@ -195,184 +400,68 @@ public actor AgyAuthManager {
             try? await Task.sleep(nanoseconds: 25_000_000)
         }
 
-        guard let capturedURLString,
-              let authorizeURL = URL(string: capturedURLString),
-              let callback = Self.extractLoopbackCallback(from: authorizeURL) else {
+        if let capturedURL {
+            await onAuthorizeURL(capturedURL)
+        } else if authFinishedBox.withLockedValue({ $0 == nil }) {
             authTask.cancel()
+            watcher.cancel()
             await client.close()
-            try? FileManager.default.removeItem(at: tempRoot)
             throw RuntimeError.authFailed(
-                "Failed to capture Antigravity authorize URL and loopback callback port within \(timeoutMs)ms"
+                "Failed to capture Antigravity sign-in URL within \(authorizeURLTimeoutMs)ms"
             )
-        }
-
-        let tokenPaths = [
-            URL(fileURLWithPath: effectiveAppDataDir).appendingPathComponent("antigravity-oauth-token"),
-            URL(fileURLWithPath: effectiveGeminiDir).appendingPathComponent("antigravity-oauth-token"),
-            URL(fileURLWithPath: effectiveGeminiDir).appendingPathComponent(".gemini/antigravity-oauth-token"),
-        ]
-        activeLogins[loginId] = ActiveLoopbackLogin(
-            client: client,
-            authTask: authTask,
-            tempRoot: tempRoot,
-            tokenSearchPaths: tokenPaths,
-            callbackPort: callback.port,
-            callbackPath: callback.path
-        )
-
-        return AgyPendingLogin(
-            loginId: loginId,
-            authorizeURL: authorizeURL,
-            callbackPort: callback.port,
-            callbackPath: callback.path
-        )
-        #else
-        throw RuntimeError.unsupportedPlatform(runtime: "agy-auth")
-        #endif
-    }
-
-    /// Forward the OAuth callback query parameters to `agy`'s own local
-    /// `127.0.0.1:<port><callbackPath>` listener, await `agy`'s `authenticate`
-    /// completion, and return the raw `antigravity-oauth-token` bytes.
-    public func completeLogin(
-        loginId: String,
-        callbackURL: URL,
-        timeoutMs: Int = 20_000
-    ) async throws -> AgyLoginCompletion {
-        #if os(macOS) || os(Linux)
-        guard let active = activeLogins.removeValue(forKey: loginId) else {
-            throw RuntimeError.authFailed("No pending Antigravity login for id '\(loginId)'")
-        }
-
-        func cleanupActive(cancelAuthTask: Bool) async {
-            if cancelAuthTask {
-                active.authTask.cancel()
-            }
-            await active.client.close()
-            try? FileManager.default.removeItem(at: active.tempRoot)
-        }
-
-        guard let incomingComponents = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false) else {
-            await cleanupActive(cancelAuthTask: true)
-            throw RuntimeError.authFailed("Invalid callback URL")
-        }
-        var targetComponents = URLComponents()
-        targetComponents.scheme = "http"
-        targetComponents.host = "127.0.0.1"
-        targetComponents.port = active.callbackPort
-        targetComponents.path = active.callbackPath
-        targetComponents.percentEncodedQuery = incomingComponents.percentEncodedQuery
-
-        guard let localCallbackURL = targetComponents.url else {
-            await cleanupActive(cancelAuthTask: true)
-            throw RuntimeError.authFailed("Failed to construct local loopback callback URL")
         }
 
         let authResult: JSONValue
         do {
-            let (httpResponse, bodyStream) = try await Self.loopbackHTTPClient.stream(
-                url: localCallbackURL,
-                method: "GET",
-                headers: [:],
-                body: nil,
-                cancellation: nil,
-                timeoutSeconds: Double(max(1_000, timeoutMs)) / 1000.0
-            )
-            // Drain loopback response body cleanly.
-            do {
-                for try await _ in bodyStream {}
-            } catch {}
-
-            guard (200..<300).contains(httpResponse.statusCode) else {
-                await cleanupActive(cancelAuthTask: true)
-                throw RuntimeError.authFailed("Local agy callback listener returned HTTP \(httpResponse.statusCode)")
+            authResult = try await withTaskCancellationHandler {
+                try await authTask.value
+            } onCancel: {
+                authTask.cancel()
+                Task { await client.close() }
             }
-
-            authResult = try await active.authTask.value
         } catch {
-            await cleanupActive(cancelAuthTask: true)
+            watcher.cancel()
+            await client.close()
             throw error
         }
 
-        // Read the raw token file written by official `agy` BEFORE removing tempRoot.
-        guard let tokenPath = active.tokenSearchPaths.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
-              let tokenData = try? Data(contentsOf: tokenPath),
-              !tokenData.isEmpty else {
-            await cleanupActive(cancelAuthTask: false)
-            throw RuntimeError.authFailed("agy authenticate succeeded but antigravity-oauth-token was not found")
-        }
-
-        await cleanupActive(cancelAuthTask: false)
-
-        return AgyLoginCompletion(
-            tokenData: tokenData,
-            tokenPath: tokenPath,
-            authenticateResult: authResult
-        )
+        watcher.cancel()
+        await client.close()
+        try Self.writeAuthMarker(at: managedPaths, method: methodId)
+        managedPaths.tightenCredentialPermissions()
+        return AgyLoginResult(paths: managedPaths, method: methodId, authenticateResult: authResult)
         #else
         throw RuntimeError.unsupportedPlatform(runtime: "agy-auth")
         #endif
     }
 
-    /// Cancel an in-flight login and clean up its child process and temp files.
-    public func cancelLogin(loginId: String) async {
-        #if os(macOS) || os(Linux)
-        if let active = activeLogins.removeValue(forKey: loginId) {
-            active.authTask.cancel()
-            await active.client.close()
-            try? FileManager.default.removeItem(at: active.tempRoot)
-        }
-        if let oob = activeOOBLogins.removeValue(forKey: loginId) {
-            await oob.supervisor.terminate()
-            if let tempRoot = oob.tempRoot {
-                try? FileManager.default.removeItem(at: tempRoot)
-            }
-        }
-        #endif
-    }
-
-    /// Out-of-band login fallback using official
-    /// `SSH_CONNECTION=1 agy acp --login --app-data-dir <dir>`.
+    /// Out-of-band login fallback for SSH / headless terminals using official
+    /// `SSH_CONNECTION=1 agy acp --login`.
     public func startOOBLogin(
-        appDataDir: String = "antigravity-cli",
-        geminiDir: String? = nil,
         timeoutMs: Int = 20_000
     ) async throws -> AgyPendingOOBLogin {
         #if os(macOS) || os(Linux)
+        let executable = AgyBinaryManager.resolveBinary(explicit: binary) ?? binary
+        try managedPaths.ensureDirectories()
         let loginId = UUID().uuidString.lowercased()
-        let tempRoot: URL? = appDataDir.hasPrefix("/") ? nil : FileManager.default.temporaryDirectory
-            .appendingPathComponent("kwwk-agy-oob-\(loginId)", isDirectory: true)
-        let effectiveAppDataDir: String
-        if let tempRoot {
-            try FileManager.default.createDirectory(
-                at: tempRoot,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            let resolvedURL = tempRoot.appendingPathComponent(appDataDir, isDirectory: true)
-            try FileManager.default.createDirectory(
-                at: resolvedURL,
-                withIntermediateDirectories: true,
-                attributes: [.posixPermissions: 0o700]
-            )
-            effectiveAppDataDir = resolvedURL.path
-        } else {
-            effectiveAppDataDir = appDataDir
-        }
 
-        var args = ["acp", "--login", "--app-data-dir", effectiveAppDataDir]
-        if let geminiDir, !geminiDir.isEmpty {
-            args.append(contentsOf: ["--gemini-dir", geminiDir])
-        }
-        var env: [String: String] = ["SSH_CONNECTION": "1"]
-        if let geminiDir, !geminiDir.isEmpty {
-            env["GEMINI_CLI_HOME"] = geminiDir
-        }
+        let args = [
+            "acp",
+            "--login",
+            "--app-data-dir", managedPaths.appDataDir.path,
+            "--gemini-dir", managedPaths.geminiDir.path,
+        ]
+        let env: [String: String] = [
+            "SSH_CONNECTION": "1",
+            "AGY_APP_DATA_DIR": managedPaths.appDataDir.path,
+            "GEMINI_CLI_HOME": managedPaths.geminiDir.path,
+        ]
 
         let supervisor = StdioProcessSupervisor(config: StdioProcessConfig(
-            command: binary,
+            command: executable,
             args: args,
-            environment: env
+            environment: env,
+            envRemovals: Self.conflictingAuthEnvKeys
         ))
         let lines = try supervisor.start()
 
@@ -391,6 +480,11 @@ public actor AgyAuthManager {
 
         let deadline = DispatchTime.now().uptimeNanoseconds + UInt64(max(500, timeoutMs)) * 1_000_000
         while DispatchTime.now().uptimeNanoseconds < deadline {
+            if Task.isCancelled {
+                readerTask.cancel()
+                await supervisor.terminate()
+                throw CancellationError()
+            }
             if urlBox.withLockedValue({ $0 != nil }) { break }
             if let stderrURL = Self.extractFirstHTTPURL(in: supervisor.stderrTail) {
                 urlBox.withLockedValue { if $0 == nil { $0 = stderrURL } }
@@ -403,49 +497,32 @@ public actor AgyAuthManager {
 
         guard let authorizeURL = urlBox.withLockedValue({ $0 }) else {
             await supervisor.terminate()
-            if let tempRoot { try? FileManager.default.removeItem(at: tempRoot) }
-            throw RuntimeError.authFailed("Failed to capture OOB authorize URL from agy --login")
+            throw RuntimeError.authFailed("Failed to capture OOB authorize URL from agy acp --login")
         }
 
-        var tokenPaths: [URL] = [
-            URL(fileURLWithPath: effectiveAppDataDir).appendingPathComponent("antigravity-oauth-token"),
-        ]
-        if let geminiDir {
-            tokenPaths.append(URL(fileURLWithPath: geminiDir).appendingPathComponent("antigravity-oauth-token"))
-        }
-        activeOOBLogins[loginId] = ActiveOOBLogin(
-            supervisor: supervisor,
-            tempRoot: tempRoot,
-            tokenSearchPaths: tokenPaths
-        )
-        return AgyPendingOOBLogin(loginId: loginId, authorizeURL: authorizeURL)
+        activeOOBLogins[loginId] = ActiveOOBLogin(supervisor: supervisor, paths: managedPaths)
+        return AgyPendingOOBLogin(loginId: loginId, authorizeURL: authorizeURL, paths: managedPaths)
         #else
         throw RuntimeError.unsupportedPlatform(runtime: "agy-auth")
         #endif
     }
 
-    /// Submit a pasted authorization code to an active OOB login process.
+    /// Submit a pasted authorization code to an active OOB login process so
+    /// official `agy` finishes authentication and writes credentials to disk.
     public func submitOOBCode(
         loginId: String,
         code: String,
-        timeoutMs: Int = 20_000
-    ) async throws -> Data {
+        timeoutMs: Int = 30_000
+    ) async throws -> AgyLoginResult {
         #if os(macOS) || os(Linux)
         guard let active = activeOOBLogins.removeValue(forKey: loginId) else {
             throw RuntimeError.authFailed("No pending OOB Antigravity login for id '\(loginId)'")
         }
 
-        func cleanupOOB() async {
-            await active.supervisor.terminate()
-            if let tempRoot = active.tempRoot {
-                try? FileManager.default.removeItem(at: tempRoot)
-            }
-        }
-
         do {
             try active.supervisor.writeLine(Data(code.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
         } catch {
-            await cleanupOOB()
+            await active.supervisor.terminate()
             throw error
         }
 
@@ -461,28 +538,43 @@ public actor AgyAuthManager {
         }
 
         guard let exitStatus else {
-            await cleanupOOB()
+            await active.supervisor.terminate()
             throw RuntimeError.timeout("agy OOB login timed out after \(timeoutMs)ms")
         }
         guard exitStatus.code == 0 && !exitStatus.signaled else {
             let errTail = active.supervisor.stderrTail
-            await cleanupOOB()
+            await active.supervisor.terminate()
             throw RuntimeError.authFailed("agy OOB login exited with status \(exitStatus.code): \(errTail)")
         }
 
-        let tokenData: Data
-        if let tokenPath = active.tokenSearchPaths.first(where: { FileManager.default.fileExists(atPath: $0.path) }),
-           let data = try? Data(contentsOf: tokenPath),
-           !data.isEmpty {
-            tokenData = data
-        } else {
-            tokenData = Data()
-        }
-        await cleanupOOB()
-        return tokenData
+        await active.supervisor.terminate()
+        try Self.writeAuthMarker(at: active.paths, method: "oob")
+        active.paths.tightenCredentialPermissions()
+        return AgyLoginResult(paths: active.paths, method: "oob", authenticateResult: nil)
         #else
         throw RuntimeError.unsupportedPlatform(runtime: "agy-auth")
         #endif
+    }
+
+    /// Cancel an active OOB login and terminate its child process.
+    public func cancelOOBLogin(loginId: String) async {
+        #if os(macOS) || os(Linux)
+        if let oob = activeOOBLogins.removeValue(forKey: loginId) {
+            await oob.supervisor.terminate()
+        }
+        #endif
+    }
+
+    /// Wipe `kwwk`-managed standalone `agy` credentials (`~/.kwwk/runtimes/agy/`).
+    /// Returns `true` if the managed directory existed and was removed.
+    @discardableResult
+    public func logout() throws -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: managedPaths.rootDir.path) else {
+            return false
+        }
+        try fm.removeItem(at: managedPaths.rootDir)
+        return true
     }
 
     /// Query Antigravity subscription usage exclusively by running official
@@ -493,17 +585,28 @@ public actor AgyAuthManager {
         timeoutMs: Int = 15_000
     ) async throws -> AgyUsageReport {
         #if os(macOS) || os(Linux)
+        let executable = AgyBinaryManager.resolveBinary(explicit: binary) ?? binary
+        let effective = Self.resolveEffectiveStatePaths(
+            configuredAppDataDir: appDataDir,
+            configuredGeminiDir: geminiDir,
+            managedPaths: managedPaths
+        )
         var args = ["-p", "/usage", "--output-format", "json"]
-        if let appDataDir, !appDataDir.isEmpty {
-            args.append(contentsOf: ["--app-data-dir", appDataDir])
+        var env: [String: String] = [:]
+        if let dir = effective.appDataDir, !dir.isEmpty {
+            args.append(contentsOf: ["--app-data-dir", dir])
+            env["AGY_APP_DATA_DIR"] = dir
         }
-        if let geminiDir, !geminiDir.isEmpty {
-            args.append(contentsOf: ["--gemini-dir", geminiDir])
+        if let dir = effective.geminiDir, !dir.isEmpty {
+            args.append(contentsOf: ["--gemini-dir", dir])
+            env["GEMINI_CLI_HOME"] = dir
         }
 
         let supervisor = StdioProcessSupervisor(config: StdioProcessConfig(
-            command: binary,
-            args: args
+            command: executable,
+            args: args,
+            environment: env,
+            envRemovals: Self.conflictingAuthEnvKeys
         ))
         let lines = try supervisor.start()
         supervisor.closeStdin()
@@ -547,7 +650,6 @@ public actor AgyAuthManager {
            let parsed = try? JSONDecoder().decode(JSONValue.self, from: data) {
             return AgyUsageReport(rawJSON: parsed, rawOutput: rawOutput)
         }
-        // Fallback: look for the last JSON object line in stdout.
         for line in rawOutput.split(whereSeparator: \.isNewline).reversed() {
             if let data = String(line).data(using: .utf8),
                let parsed = try? JSONDecoder().decode(JSONValue.self, from: data) {
@@ -560,7 +662,112 @@ public actor AgyAuthManager {
         #endif
     }
 
+    /// Discover available Antigravity models via official `agy models`,
+    /// falling back to `defaultModels` if the command fails or returns none.
+    public func listModels(
+        appDataDir: String? = nil,
+        geminiDir: String? = nil,
+        timeoutMs: Int = 10_000
+    ) async -> [AgyModelDescriptor] {
+        #if os(macOS) || os(Linux)
+        guard let executable = AgyBinaryManager.resolveBinary(explicit: binary) else {
+            return Self.defaultModels
+        }
+        let effective = Self.resolveEffectiveStatePaths(
+            configuredAppDataDir: appDataDir,
+            configuredGeminiDir: geminiDir,
+            managedPaths: managedPaths
+        )
+        var env: [String: String] = [:]
+        if let dir = effective.appDataDir, !dir.isEmpty {
+            env["AGY_APP_DATA_DIR"] = dir
+        }
+        if let dir = effective.geminiDir, !dir.isEmpty {
+            env["GEMINI_CLI_HOME"] = dir
+        }
+
+        let supervisor = StdioProcessSupervisor(config: StdioProcessConfig(
+            command: executable,
+            args: ["models"],
+            environment: env,
+            envRemovals: Self.conflictingAuthEnvKeys
+        ))
+        guard let lines = try? supervisor.start() else {
+            return Self.defaultModels
+        }
+        supervisor.closeStdin()
+
+        let outputBox = NIOLockedValueBox<[String]>([])
+        let collectorTask = Task {
+            do {
+                for try await line in lines {
+                    outputBox.withLockedValue { $0.append(String(decoding: line, as: UTF8.self)) }
+                }
+            } catch {}
+        }
+
+        let exitStatus = await withTaskGroup(of: StdioProcessExitStatus?.self) { group in
+            group.addTask { await supervisor.waitForExit() }
+            group.addTask {
+                try? await Task.sleep(nanoseconds: UInt64(max(500, timeoutMs)) * 1_000_000)
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+
+        guard let exitStatus, exitStatus.code == 0, !exitStatus.signaled else {
+            await supervisor.terminate(graceMs: 300)
+            collectorTask.cancel()
+            return Self.defaultModels
+        }
+        await collectorTask.value
+        let parsed = Self.parseModelsOutput(outputBox.withLockedValue { $0 })
+        return parsed.isEmpty ? Self.defaultModels : parsed
+        #else
+        return Self.defaultModels
+        #endif
+    }
+
+    /// Parse `agy models` stdout (`<model-id>\t<display-name>` or bare `<model-id>`).
+    public static func parseModelsOutput(_ lines: [String]) -> [AgyModelDescriptor] {
+        var result: [AgyModelDescriptor] = []
+        var seen: Set<String> = []
+        for rawLine in lines {
+            let trimmed = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { continue }
+            let lower = trimmed.lowercased()
+            if lower.hasPrefix("fetching ") || lower.hasPrefix("available models") {
+                continue
+            }
+            let parts = trimmed.split(separator: "\t", maxSplits: 1, omittingEmptySubsequences: true)
+            guard let first = parts.first else { continue }
+            let id = String(first).trimmingCharacters(in: .whitespaces)
+            // Model IDs never contain spaces.
+            guard !id.isEmpty, !id.contains(" "), seen.insert(id).inserted else { continue }
+            let display = parts.count > 1
+                ? String(parts[1]).trimmingCharacters(in: .whitespaces)
+                : id
+            result.append(AgyModelDescriptor(id: id, displayName: display.isEmpty ? id : display))
+        }
+        return result
+    }
+
     // MARK: - Helpers
+
+    private static func writeAuthMarker(at paths: AgyAuthPaths, method: String) throws {
+        try paths.ensureDirectories()
+        let payload: JSONValue = .object([
+            "authenticatedAt": .int(Int(Timestamp.now())),
+            "method": .string(method),
+        ])
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(payload)
+        try data.write(to: paths.markerFile, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.markerFile.path)
+    }
 
     /// Install executable `open` and `xdg-open` shim scripts that capture `$1`
     /// atomically to `captureFile` without launching a real browser.
@@ -577,23 +784,6 @@ public actor AgyAuthManager {
             try script.write(to: shimURL, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: shimURL.path)
         }
-    }
-
-    /// Parse `redirect_uri` from `authorizeURL` and verify it points to a local
-    /// loopback callback (`127.0.0.1` or `localhost`).
-    public static func extractLoopbackCallback(from authorizeURL: URL) -> (port: Int, path: String)? {
-        guard let comps = URLComponents(url: authorizeURL, resolvingAgainstBaseURL: false),
-              let redirectRaw = comps.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
-              let redirectURL = URL(string: redirectRaw),
-              let redirectComps = URLComponents(url: redirectURL, resolvingAgainstBaseURL: false),
-              let host = redirectComps.host?.lowercased(),
-              (host == "127.0.0.1" || host == "localhost"),
-              let port = redirectComps.port,
-              port > 0 else {
-            return nil
-        }
-        let path = redirectComps.path.isEmpty ? "/auth/callback" : redirectComps.path
-        return (port: port, path: path)
     }
 
     private static func extractFirstHTTPURL(in text: String) -> URL? {

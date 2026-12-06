@@ -111,7 +111,8 @@ public final class CodexRuntimeSession: RuntimeSession {
         self.sessionConfig = sessionConfig
         let server = MCPLoopbackServer(
             serverInfo: MCPServerInfo(name: "kwwk-runtime-codex", version: "1.0.0"),
-            budgetConfig: sessionConfig.mcpBudget
+            budgetConfig: sessionConfig.mcpBudget,
+            interceptor: sessionConfig.toolCallInterceptor
         )
         let bridged = driverConfig.filterBuiltinCodingTools
             ? RuntimeToolBridge.filterForExternalRuntime(sessionConfig.tools)
@@ -169,7 +170,9 @@ public final class CodexRuntimeSession: RuntimeSession {
                 state.isStreaming = false
             }
         }
-        await loopbackServer.resetHold()
+        if let onTurnStart = sessionConfig.onTurnStart {
+            await onTurnStart()
+        }
 
         var tempImageFiles: [URL] = []
         defer {

@@ -92,7 +92,7 @@ public final class AgyDriver: RuntimeDriver {
 
     public func isAvailable() async -> Bool {
         #if os(macOS) || os(Linux)
-        StdioProcessSupervisor.findExecutable(driverConfig.binary) != nil
+        AgyBinaryManager.resolveBinary(explicit: driverConfig.binary) != nil
         #else
         false
         #endif
@@ -175,19 +175,29 @@ public final class AgyDriver: RuntimeDriver {
             }
         }
 
+        let resolvedBinary = AgyBinaryManager.resolveBinary(explicit: driverConfig.binary) ?? driverConfig.binary
+        let effectiveStatePaths = AgyAuthManager.resolveEffectiveStatePaths(
+            configuredAppDataDir: driverConfig.appDataDir,
+            configuredGeminiDir: driverConfig.geminiDir
+        )
+
         var args = ["acp"]
-        if let appDataDir = driverConfig.appDataDir, !appDataDir.isEmpty {
+        var isolatedEnv: [String: String] = [:]
+        if let appDataDir = effectiveStatePaths.appDataDir, !appDataDir.isEmpty {
             args.append(contentsOf: ["--app-data-dir", appDataDir])
+            isolatedEnv["AGY_APP_DATA_DIR"] = appDataDir
         }
-        if let geminiDir = driverConfig.geminiDir, !geminiDir.isEmpty {
+        if let geminiDir = effectiveStatePaths.geminiDir, !geminiDir.isEmpty {
             args.append(contentsOf: ["--gemini-dir", geminiDir])
+            isolatedEnv["GEMINI_CLI_HOME"] = geminiDir
         }
         args.append(contentsOf: driverConfig.extraArgs)
 
         let acpConfig = ACPDriverConfig(
             runtimeId: .agy,
-            command: driverConfig.binary,
+            command: resolvedBinary,
             args: args,
+            envRemovals: AgyAuthManager.conflictingAuthEnvKeys,
             capabilities: capabilities,
             defaultStallTimeoutMs: driverConfig.defaultStallTimeoutMs,
             maxStallRecoveries: driverConfig.maxStallRecoveries,
@@ -207,13 +217,15 @@ public final class AgyDriver: RuntimeDriver {
         // Build the session first so the Stop route can reference it weakly.
         let sessionBox = AgySessionWeakBox()
 
+        let capturedIsolatedEnv = isolatedEnv
         let session = ACPRuntimeSession(
             driverConfig: acpConfig,
             sessionConfig: config,
             resumeSessionId: resumeSessionId,
             stopHookEnabled: wireStopHook,
             onBeforeConnect: { server in
-                guard wireStopHook, let baseURL = server.baseURL else { return [:] }
+                var env = capturedIsolatedEnv
+                guard wireStopHook, let baseURL = server.baseURL else { return env }
                 let stopPath = "/hooks/stop"
                 server.registerRoute(path: stopPath) { _ in
                     sessionBox.markStopHookIdle(true)
@@ -241,16 +253,15 @@ public final class AgyDriver: RuntimeDriver {
                     )
                     targetPath = tempHooksDir.appendingPathComponent("hooks.json")
                 } else {
-                    return [:]
+                    return env
                 }
                 try data.write(to: targetPath, options: .atomic)
                 try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetPath.path)
 
-                return [
-                    "KWWK_AGY_HOOKS_FILE": targetPath.path,
-                    "KWWK_AGY_STOP_CALLBACK_URL": callbackURL,
-                    "KWWK_AGY_STOP_CALLBACK_TOKEN": server.bearerToken,
-                ]
+                env["KWWK_AGY_HOOKS_FILE"] = targetPath.path
+                env["KWWK_AGY_STOP_CALLBACK_URL"] = callbackURL
+                env["KWWK_AGY_STOP_CALLBACK_TOKEN"] = server.bearerToken
+                return env
             },
             onCleanup: {
                 if let tempHooksDir {

@@ -568,7 +568,7 @@ struct OpenAIResponsesTests {
         let catalogMeta = try #require(ModelsCatalog.models(for: "meta").first { $0.api == "openai-responses" })
         let catalogOpenCode = try #require(ModelsCatalog.models(for: "opencode").first { $0.api == "openai-responses" })
         var customRelay = Self.model
-        customRelay.provider = "airbuild"
+        customRelay.provider = "custom-relay"
         customRelay.baseURL = "https://relay.example.com/v1"
 
         for model in [Self.model, catalogXai, catalogMeta, catalogOpenCode, customRelay] {

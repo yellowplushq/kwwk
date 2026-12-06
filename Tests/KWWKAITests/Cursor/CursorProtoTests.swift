@@ -509,7 +509,7 @@ struct CursorExecDecodeTests {
     @Test("mcp_state result lists every advertised tool under one connected server")
     func mcpStateResult() {
         let defs = CursorAgentProvider.mcpToolDefinitions([
-            Tool(name: "bot_send_message", description: "Send.", parameters: .object(["type": .string("object")])),
+            Tool(name: "send_message", description: "Send.", parameters: .object(["type": .string("object")])),
             Tool(name: "bash", description: "Native.", parameters: .object(["type": .string("object")])),
         ])
         let result = CursorProto.encodeMcpStateResult(
@@ -538,7 +538,7 @@ struct CursorExecDecodeTests {
     @Test("mcp_state result for another server keeps success set with no servers")
     func mcpStateResultFiltered() {
         let defs = CursorAgentProvider.mcpToolDefinitions([
-            Tool(name: "bot_send_message", description: "Send.", parameters: .object(["type": .string("object")])),
+            Tool(name: "send_message", description: "Send.", parameters: .object(["type": .string("object")])),
         ])
         for result in [
             CursorProto.encodeMcpStateResult(toolDefs: defs, providerIdentifier: "kwwk", serverIdentifiers: ["other"]),

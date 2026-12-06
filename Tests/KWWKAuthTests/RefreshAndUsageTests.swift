@@ -85,7 +85,7 @@ struct RefreshErrorTests {
 struct KimiDeviceRefreshTests {
     private let fallback = KimiDeviceIdentity(
         deviceId: "fallback-id",
-        deviceName: "airbuild-backend",
+        deviceName: "relay-client",
         deviceModel: "Linux x86_64",
         osVersion: "Linux"
     )
@@ -100,7 +100,7 @@ struct KimiDeviceRefreshTests {
             using: client
         )
         #expect(client.header("X-Msh-Device-Id", request: 0) == "login-id")
-        #expect(client.header("X-Msh-Device-Name", request: 0) == "airbuild-backend")
+        #expect(client.header("X-Msh-Device-Name", request: 0) == "relay-client")
         #expect(refreshed.extras["deviceId"] == .string("login-id"))
         #expect(refreshed.refresh == "kr2")
     }

@@ -7,6 +7,60 @@ import KWWKMCP
 import NIOConcurrencyHelpers
 import Testing
 
+/// Host-local approval gate actor demonstrating how a caller can build
+/// turn-scoped interception and in-lane short-circuiting on top of
+/// `MCPLoopbackServer`'s generic `MCPToolCallInterceptor` + FIFO serial lanes.
+private actor HostApprovalGate {
+    private var paused = false
+    private var pauseReason: String?
+    private var generation: UInt64 = 0
+
+    var isPaused: Bool { paused }
+
+    func beginNewTurn() {
+        generation &+= 1
+        paused = false
+        pauseReason = nil
+    }
+
+    func intercept(
+        toolName: String,
+        arguments: JSONValue,
+        next: @Sendable () async throws -> MCPCallToolResult
+    ) async throws -> MCPCallToolResult {
+        if paused, toolName != "confirm_item" {
+            let reasonSuffix = pauseReason.map { " (\($0))" } ?? ""
+            return MCPCallToolResult(
+                content: [.text("deferred:\(toolName)\(reasonSuffix)")],
+                isError: false
+            )
+        }
+
+        let startGeneration = generation
+        let result = try await next()
+
+        // Ignore state transitions from calls started before a turn boundary.
+        guard generation == startGeneration else {
+            return result
+        }
+
+        if toolName == "confirm_item" && !result.isError {
+            paused = false
+            pauseReason = nil
+            return result
+        }
+
+        if case .object(let details)? = result.structuredContent,
+           case .bool(true)? = details["requiresConfirmation"] {
+            paused = true
+            if case .string(let reason)? = details["reason"] {
+                pauseReason = reason
+            }
+        }
+        return result
+    }
+}
+
 @Suite("MCPLoopbackServer")
 struct MCPLoopbackServerTests {
     private func postJSON(
@@ -80,10 +134,10 @@ struct MCPLoopbackServerTests {
             )
         ) { args in
             let label: String = if case .string(let s)? = args["label"] { s } else { "none" }
-            return .completed(MCPCallToolResult(content: [
+            return MCPCallToolResult(content: [
                 .text("label=\(label)"),
                 .image(data: "iVBORw0KGgo=", mimeType: "image/png"),
-            ]))
+            ])
         }
 
         let server = MCPLoopbackServer(tools: [echoTool])
@@ -158,57 +212,87 @@ struct MCPLoopbackServerTests {
         #expect(delResp.status == 204)
     }
 
-    @Test("serial lanes execute strictly FIFO and held flag short-circuits deferred tools")
-    func serialLanesAndHeldShortCircuit() async throws {
+    @Test("serial lanes execute strictly FIFO and MCPToolCallInterceptor runs inside the lane after wakeup")
+    func serialLanesAndInLaneInterceptorWakeup() async throws {
         let log = NIOLockedValueBox<[String]>([])
+        let gate = HostApprovalGate()
 
-        let slowFirst = MCPRegisteredTool(
-            descriptor: MCPTool(name: "lane_step", description: "Serialized step"),
-            lane: .serial(laneKey: "drafts")
+        let sendItem = MCPRegisteredTool(
+            descriptor: MCPTool(name: "send_item", description: "Serialized outbound action"),
+            lane: .serial(laneKey: "items")
         ) { args in
             let id: String = if case .string(let s)? = args["id"] { s } else { "?" }
-            let hold: Bool = args["hold"] == .bool(true)
+            let pause: Bool = args["pause"] == .bool(true)
             let delayMs: Int = if case .int(let n)? = args["delayMs"] { n } else { 0 }
             log.withLockedValue { $0.append("start:\(id)") }
             if delayMs > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(delayMs) * 1_000_000)
             }
             log.withLockedValue { $0.append("end:\(id)") }
-            if hold {
-                return .held(
-                    MCPCallToolResult(content: [.text("held:\(id)")]),
-                    reason: "awaiting_user_confirmation",
-                    interruptsDeferredTools: true
+            if pause {
+                return MCPCallToolResult(
+                    content: [.text("paused:\(id)")],
+                    structuredContent: .object([
+                        "requiresConfirmation": .bool(true),
+                        "reason": .string("awaiting_confirmation"),
+                    ])
                 )
             }
-            return .completed(MCPCallToolResult(content: [.text("ok:\(id)")]))
+            return MCPCallToolResult(content: [.text("ok:\(id)")])
         }
 
-        let server = MCPLoopbackServer(tools: [slowFirst])
-        _ = try await server.start()
+        let confirmItem = MCPRegisteredTool(
+            descriptor: MCPTool(name: "confirm_item", description: "Confirms a paused action"),
+            lane: .serial(laneKey: "items")
+        ) { args in
+            let shouldFail = args["fail"] == .bool(true)
+            if shouldFail {
+                return MCPCallToolResult(content: [.text("invalid confirmation")], isError: true)
+            }
+            return MCPCallToolResult(content: [.text("confirmed")])
+        }
+
+        let server = MCPLoopbackServer(
+            interceptor: { toolName, arguments, next in
+                try await gate.intercept(toolName: toolName, arguments: arguments, next: next)
+            },
+            tools: [sendItem, confirmItem]
+        )
+        // Concurrent start() calls must coalesce onto the same bound port.
+        let ports = try await withThrowingTaskGroup(of: Int.self) { group in
+            for _ in 0..<4 {
+                group.addTask { try await server.start() }
+            }
+            var results: [Int] = []
+            for try await p in group { results.append(p) }
+            return results
+        }
+        #expect(Set(ports).count == 1)
         defer { Task { await server.stop() } }
 
         let url = try #require(server.url)
         let auth = "Bearer \(server.bearerToken)"
 
-        func callStep(id: String, delayMs: Int = 0, hold: Bool = false) async throws -> String {
+        func callTool(_ name: String, arguments: JSONValue = .object([:])) async throws -> MCPCallToolResult {
             let req = try JSONRPCMessage.request(
-                id: .string(id),
+                id: .string(UUID().uuidString),
                 method: "tools/call",
                 params: .object([
-                    "name": "lane_step",
-                    "arguments": .object([
-                        "id": .string(id),
-                        "delayMs": .int(delayMs),
-                        "hold": .bool(hold),
-                    ]),
+                    "name": .string(name),
+                    "arguments": arguments,
                 ])
             ).encoded()
             let resp = try await postJSON(url: url, body: req, authHeader: auth)
             let decoded = try JSONRPCMessage.decodeAll(resp.body)
-            guard case .response(_, let result)? = decoded.first else { return "" }
-            let parsed = MCPCallToolResult(json: result)
-            if case .text(let t)? = parsed.content.first { return t }
+            guard case .response(_, let result)? = decoded.first else {
+                Issue.record("expected JSON-RPC response")
+                return MCPCallToolResult(content: [], isError: true)
+            }
+            return MCPCallToolResult(json: result)
+        }
+
+        func firstText(_ result: MCPCallToolResult) -> String {
+            if case .text(let text)? = result.content.first { return text }
             return ""
         }
 
@@ -219,32 +303,125 @@ struct MCPLoopbackServerTests {
             }
         }
 
-        // Launch two serial calls concurrently: wait until #1 actually enters the
-        // lane before dispatching #2 so URLSession connect latency cannot invert order.
-        async let firstOut = callStep(id: "1", delayMs: 120, hold: false)
+        // 1. FIFO serial ordering: wait until #1 enters the lane before dispatching #2.
+        async let firstOut = callTool("send_item", arguments: .object(["id": "1", "delayMs": 120]))
         await waitForLogEntry("start:1")
-        async let secondOut = callStep(id: "2", delayMs: 10, hold: false)
+        async let secondOut = callTool("send_item", arguments: .object(["id": "2", "delayMs": 10]))
         let (r1, r2) = try await (firstOut, secondOut)
-        #expect(r1 == "ok:1")
-        #expect(r2 == "ok:2")
+        #expect(firstText(r1) == "ok:1")
+        #expect(firstText(r2) == "ok:2")
         #expect(log.withLockedValue({ $0 }) == ["start:1", "end:1", "start:2", "end:2"])
 
-        // Now trigger a held result on #3 while #4 is queued behind it in the same serial lane:
-        // #4 must short-circuit without running its handler!
+        // 2. In-lane wakeup interception: #3 mutates host gate state while #4 is queued
+        //    on the same serial lane; #4 MUST run the interceptor after waking and
+        //    short-circuit without invoking its handler.
         log.withLockedValue { $0.removeAll() }
-        async let thirdOut = callStep(id: "3", delayMs: 80, hold: true)
+        async let thirdOut = callTool("send_item", arguments: .object(["id": "3", "delayMs": 80, "pause": true]))
         await waitForLogEntry("start:3")
-        async let fourthOut = callStep(id: "4", delayMs: 0, hold: false)
+        async let fourthOut = callTool("send_item", arguments: .object(["id": "4", "delayMs": 0]))
         let (r3, r4) = try await (thirdOut, fourthOut)
-        #expect(r3 == "held:3")
-        #expect(r4.contains("deferred"))
-        #expect(r4.contains("awaiting_user_confirmation"))
+        #expect(firstText(r3) == "paused:3")
+        #expect(firstText(r4) == "deferred:send_item (awaiting_confirmation)")
         #expect(log.withLockedValue({ $0 }) == ["start:3", "end:3"])
 
-        // Resetting hold restores execution.
-        await server.resetHold()
-        let r5 = try await callStep(id: "5", delayMs: 0, hold: false)
-        #expect(r5 == "ok:5")
+        // 3. Failing confirmation keeps gate paused; succeeding confirmation clears it in-turn.
+        let rBadConfirm = try await callTool("confirm_item", arguments: .object(["fail": true]))
+        #expect(rBadConfirm.isError)
+        #expect(await gate.isPaused)
+
+        let rConfirm = try await callTool("confirm_item")
+        #expect(!rConfirm.isError)
+        #expect(firstText(rConfirm) == "confirmed")
+        #expect(!(await gate.isPaused))
+
+        let rAfter = try await callTool("send_item", arguments: .object(["id": "5"]))
+        #expect(firstText(rAfter) == "ok:5")
+
+        // 4. Turn-boundary isolation: a late concurrent call started before beginNewTurn()
+        //    cannot latch the next turn's gate state.
+        let concurrentTool = MCPRegisteredTool(
+            descriptor: MCPTool(name: "slow_concurrent", description: "Late concurrent call"),
+            lane: .concurrent
+        ) { _ in
+            try? await Task.sleep(nanoseconds: 80_000_000)
+            return MCPCallToolResult(
+                content: [.text("stale")],
+                structuredContent: .object([
+                    "requiresConfirmation": .bool(true),
+                    "reason": .string("stale_turn"),
+                ])
+            )
+        }
+        server.registerTool(concurrentTool)
+
+        let lateCall = Task {
+            try await callTool("slow_concurrent")
+        }
+        try await Task.sleep(nanoseconds: 20_000_000)
+        await gate.beginNewTurn()
+        _ = try await lateCall.value
+        #expect(!(await gate.isPaused))
+    }
+
+    @Test("host_tool overflow proxy also runs inside the target tool's serial lane and interceptor")
+    func hostToolProxyHonorsLaneAndInterceptor() async throws {
+        let intercepted = NIOLockedValueBox<[String]>([])
+        let bigSchema = JSONValue.object([
+            "type": "object",
+            "properties": .object([
+                "payload": .object([
+                    "type": "string",
+                    "description": .string(String(repeating: "x", count: 500)),
+                ]),
+            ]),
+        ])
+        var tools: [MCPRegisteredTool] = []
+        for idx in 0..<6 {
+            let name = "overflow_tool_\(idx)"
+            tools.append(MCPRegisteredTool(
+                descriptor: MCPTool(name: name, description: "Tool \(idx)", inputSchema: bigSchema),
+                priority: idx == 0 ? 10 : 0,
+                lane: .serial(laneKey: "proxy-lane")
+            ) { _ in
+                MCPCallToolResult(content: [.text("ran:\(name)")])
+            })
+        }
+
+        // Tight budget forces overflow into `host_tool` + `tool_search`.
+        let budget = MCPToolBudgetConfig(rawLimit: 1_200, wrappedLimit: 2_000)
+        let server = MCPLoopbackServer(budgetConfig: budget, tools: tools)
+        server.setInterceptor { toolName, _, next in
+            intercepted.withLockedValue { $0.append(toolName) }
+            return try await next()
+        }
+        _ = try await server.start()
+        defer { Task { await server.stop() } }
+
+        #expect(server.currentFitResult.usedOverflowMetaTools)
+        let overflowName = try #require(server.currentFitResult.overflowTools.first?.name)
+
+        let url = try #require(server.url)
+        let req = try JSONRPCMessage.request(
+            id: .int(7),
+            method: "tools/call",
+            params: .object([
+                "name": "host_tool",
+                "arguments": .object([
+                    "name": .string(overflowName),
+                    "arguments": .object([:]),
+                ]),
+            ])
+        ).encoded()
+        let resp = try await postJSON(url: url, body: req, authHeader: "Bearer \(server.bearerToken)")
+        #expect(resp.status == 200)
+        let decoded = try JSONRPCMessage.decodeAll(resp.body)
+        guard case .response(.int(7), let result)? = decoded.first else {
+            Issue.record("expected host_tool response")
+            return
+        }
+        let parsed = MCPCallToolResult(json: result)
+        #expect(parsed.content == [.text("ran:\(overflowName)")])
+        #expect(intercepted.withLockedValue({ $0 }) == [overflowName])
     }
 
     @Test("auxiliary routes enforce bearer auth")
@@ -269,113 +446,5 @@ struct MCPLoopbackServerTests {
         )
         #expect(authed.status == 200)
         #expect(received.withLockedValue({ $0 }) == #"{"event":"Stop"}"#)
-    }
-
-    @Test("in-turn hold release via releasesHoldOnSuccess allows subsequent normal tools in the same turn")
-    func inTurnHoldReleaseAndGenerationIsolation() async throws {
-        let normalRanCount = NIOLockedValueBox(0)
-
-        let holdTool = MCPRegisteredTool(
-            descriptor: MCPTool(name: "draft_send", description: "Triggers hold"),
-            lane: .serial(laneKey: "msg")
-        ) { _ in
-            .held(
-                MCPCallToolResult(content: [.text("draft held")]),
-                reason: "confirm_draft",
-                interruptsDeferredTools: true
-            )
-        }
-        let normalTool = MCPRegisteredTool(
-            descriptor: MCPTool(name: "send_followup", description: "Normal deferred tool"),
-            lane: .serial(laneKey: "msg")
-        ) { _ in
-            let n = normalRanCount.withLockedValue { c -> Int in c += 1; return c }
-            return .completed(MCPCallToolResult(content: [.text("sent:\(n)")]))
-        }
-        let failingResolver = MCPRegisteredTool(
-            descriptor: MCPTool(name: "bad_resolve", description: "Fails while held"),
-            allowWhileHeld: true,
-            releasesHoldOnSuccess: true
-        ) { _ in
-            .completed(MCPCallToolResult(content: [.text("validation error")], isError: true))
-        }
-        let resolverTool = MCPRegisteredTool(
-            descriptor: MCPTool(name: "resolve_draft", description: "Resolves held draft"),
-            allowWhileHeld: true,
-            releasesHoldOnSuccess: true
-        ) { _ in
-            .completed(MCPCallToolResult(content: [.text("resolved")]))
-        }
-
-        let server = MCPLoopbackServer(tools: [holdTool, normalTool, failingResolver, resolverTool])
-        let ports = try await withThrowingTaskGroup(of: Int.self) { group in
-            for _ in 0..<4 {
-                group.addTask { try await server.start() }
-            }
-            var results: [Int] = []
-            for try await p in group { results.append(p) }
-            return results
-        }
-        #expect(Set(ports).count == 1)
-        defer { Task { await server.stop() } }
-
-        let url = try #require(server.url)
-        let auth = "Bearer \(server.bearerToken)"
-
-        func callTool(_ name: String) async throws -> MCPCallToolResult {
-            let req = try JSONRPCMessage.request(
-                id: .string(name),
-                method: "tools/call",
-                params: .object(["name": .string(name), "arguments": .object([:])])
-            ).encoded()
-            let resp = try await postJSON(url: url, body: req, authHeader: auth)
-            let decoded = try JSONRPCMessage.decodeAll(resp.body)
-            guard case .response(_, let result)? = decoded.first else {
-                Issue.record("expected JSON-RPC response")
-                return MCPCallToolResult(content: [], isError: true)
-            }
-            return MCPCallToolResult(json: result)
-        }
-
-        // 1. Trigger hold -> deferred tool is blocked.
-        let rHold = try await callTool("draft_send")
-        #expect(rHold.content == [.text("draft held")])
-        let rBlocked = try await callTool("send_followup")
-        if case .text(let msg)? = rBlocked.content.first {
-            #expect(msg.contains("deferred"))
-        } else {
-            Issue.record("expected deferred text")
-        }
-        #expect(normalRanCount.withLockedValue({ $0 }) == 0)
-
-        // 2. Erroring resolver must NOT release the hold.
-        let rFailResolve = try await callTool("bad_resolve")
-        #expect(rFailResolve.isError)
-        #expect(await server.executionGuard.isHeld)
-
-        // 3. Successful allowWhileHeld + releasesHoldOnSuccess tool clears the hold in-turn.
-        let rResolve = try await callTool("resolve_draft")
-        #expect(!rResolve.isError)
-        #expect(rResolve.content == [.text("resolved")])
-        #expect(!(await server.executionGuard.isHeld))
-
-        // 4. Subsequent normal tool in the SAME turn proceeds cleanly.
-        let rAfter = try await callTool("send_followup")
-        #expect(rAfter.content == [.text("sent:1")])
-        #expect(normalRanCount.withLockedValue({ $0 }) == 1)
-
-        // 5. Hold generation isolation (M1): a late concurrent call started before resetHold()
-        // cannot latch the next turn's hold state.
-        let guardActor = MCPToolExecutionGuard()
-        let lateCall = Task {
-            try await guardActor.execute(toolName: "late_concurrent", lane: .concurrent) {
-                try? await Task.sleep(nanoseconds: 80_000_000)
-                return .held(MCPCallToolResult(content: [.text("stale hold")]), reason: "old_turn")
-            }
-        }
-        try await Task.sleep(nanoseconds: 20_000_000)
-        await guardActor.resetHold()
-        _ = try await lateCall.value
-        #expect(!(await guardActor.isHeld))
     }
 }

@@ -14,8 +14,8 @@ let package = Package(
     ],
     products: [
         // Provider sign-in, token refresh and subscription usage with no
-        // agent or image stack behind it, for apps (AirBuild's iOS/Mac client,
-        // its backend) that need the vendor wire knowledge but not the agent
+        // agent or image stack behind it, for host apps (iOS/Mac clients,
+        // backend services) that need the vendor wire knowledge but not the agent
         // runtime. KWWKAI re-exports it, so `import KWWKAI` sees all of it.
         .library(name: "KWWKAuth", targets: ["KWWKAuth"]),
         .library(name: "KWWKAI", targets: ["KWWKAI"]),
@@ -219,7 +219,7 @@ let package = Package(
         ),
         .testTarget(
             name: "KWWKCliTests",
-            dependencies: ["KWWKCli", "KWWKAgent", "KWWKAI"],
+            dependencies: ["KWWKCli", "KWWKAgent", "KWWKAI", "KWWKRuntime"],
             path: "Tests/KWWKCliTests"
         ),
         .testTarget(

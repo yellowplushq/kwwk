@@ -1,6 +1,7 @@
 import Foundation
 import KWWKAI
 import KWWKAgent
+import KWWKRuntime
 
 /// Register the V1 set of builtin slash commands on `registry`. Keep these
 /// focused on things a user actually needs mid-session — including `/login`,
@@ -12,6 +13,11 @@ func registerBuiltinSlashCommands(_ registry: SlashCommandRegistry) {
         name: "model",
         description: "Pick a model for this session (across all logged-in providers)",
         handler: handleModelCommand
+    ))
+    registry.register(SlashCommand(
+        name: "runtime",
+        description: "Switch execution runtime (native, agy, claude-code, codex)",
+        handler: handleRuntimeCommand
     ))
     registry.register(SlashCommand(
         name: "compact-model",
@@ -116,6 +122,58 @@ func registerBuiltinSlashCommands(_ registry: SlashCommandRegistry) {
 /// is session-scoped (restart = back to the launch default).
 @MainActor
 private func handleModelCommand(_ ctx: SlashContext, _ args: String) async {
+    let trimmedArgs = args.trimmingCharacters(in: .whitespacesAndNewlines)
+
+    // External runtime active (agy, claude-code, codex): allow direct `/model <id>`
+    // or a picker populated from the runtime's discovered/default models.
+    if let ext = ctx.externalRuntime, ext.isExternalActive {
+        if !trimmedArgs.isEmpty {
+            do {
+                try await ext.setModel(trimmedArgs)
+                ctx.notify(Style.dimmed("  /model: switched \(ext.activeRuntime.rawValue) model → \(trimmedArgs)"))
+            } catch {
+                ctx.notify(Style.error("  /model: \(error.displayDescription)"))
+            }
+            return
+        }
+
+        let models = await ext.availableModels()
+        if models.isEmpty {
+            ctx.notify(Style.dimmed("  /model: pass a model id directly — e.g. /model gemini-4-neon-high"))
+            return
+        }
+        let currentId = ext.currentModel
+        let currentIdx = models.firstIndex { $0.id == currentId }
+        let items = models.map { m -> ListSelectorModal.Item in
+            let suffix = m.displayName == m.id ? "" : "  (\(m.displayName))"
+            let activeTag = m.id == currentId ? "  · current" : ""
+            return ListSelectorModal.Item(label: m.id + suffix + activeTag)
+        }
+        let picker = ListSelectorModal(
+            title: "Select a model · \(ExternalRuntimeController.displayName(for: ext.activeRuntime))  (or /model <id>)",
+            items: items,
+            selectedIndex: currentIdx ?? 0,
+            onSelect: { [modal = ctx.modal] index in
+                let picked = models[index]
+                modal.close()
+                Task { @MainActor in
+                    do {
+                        try await ext.setModel(picked.id)
+                        ctx.notify(Style.dimmed("  /model: switched \(ext.activeRuntime.rawValue) → \(picked.id)"))
+                    } catch {
+                        ctx.notify(Style.error("  /model: \(error.displayDescription)"))
+                    }
+                }
+            },
+            onCancel: { [modal = ctx.modal] in
+                modal.close()
+                ctx.notifyTransient("/model: cancelled")
+            }
+        )
+        ctx.modal.open(picker)
+        return
+    }
+
     let current = ctx.agent.state.model
 
     // Logged-out session (sentinel model, no slots): the fallback below would
@@ -366,6 +424,11 @@ private func handleLoginCommand(_ ctx: SlashContext, _ args: String) async {
                         authResolvers: authResolvers
                     )
                 }
+            case .agy:
+                modal.close()
+                Task { @MainActor in
+                    await runAgyLoginFlow(ctx: ctx)
+                }
             case .apiKey(let fields, let extrasKeys):
                 let storeId = entry.id
                 // Replace the picker with the credential form (ModalHost.open
@@ -430,6 +493,172 @@ private func runOAuthLoginSuspended(
     }
     guard let storeId = box.storeId else { return }
     await activateFreshLogin(storeId: storeId, ctx: ctx, authResolvers: authResolvers)
+}
+
+/// Standalone `agy` leg of `/login`: ensures the pinned SHA-256 verified `agy`
+/// binary is installed, then runs desktop browser login (suspended TUI with
+/// local loopback callback handled directly by `agy`) or SSH/headless OOB
+/// code-paste login inside a TUI `FormModal`.
+@MainActor
+func runAgyLoginFlow(
+    ctx: SlashContext,
+    managedPaths: AgyAuthPaths = .defaultManaged(),
+    environment: [String: String] = ProcessInfo.processInfo.environment
+) async {
+    let binary: String
+    if let existing = AgyBinaryManager.resolveBinary(environment: environment) {
+        binary = existing
+    } else {
+        ctx.notify(Style.dimmed("  /login: installing official agy v\(AgyBinaryManager.pinnedVersion)…"))
+        do {
+            binary = try await AgyBinaryManager.ensureInstalled(environment: environment, onProgress: { progress in
+                Task { @MainActor in
+                    ctx.notifyTransient(progress)
+                }
+            })
+        } catch {
+            ctx.notify(Style.error("  /login: \(error.localizedDescription)"))
+            return
+        }
+    }
+
+    if AgyAuthManager.shouldUseOOBLogin(environment: environment) {
+        await runAgyOOBLoginInTUI(binary: binary, managedPaths: managedPaths, ctx: ctx)
+        return
+    }
+
+    let box = LoginResultBox()
+    await ctx.withSuspendedTUI {
+        do {
+            try await runAgyBrowserLoginFlow(binary: binary, managedPaths: managedPaths)
+            box.storeId = "agy"
+        } catch {
+            box.error = error.localizedDescription
+        }
+    }
+    if let err = box.error {
+        ctx.notify(Style.dimmed("  /login: \(err)"))
+        return
+    }
+    ctx.notify(Style.dimmed("  /login: Antigravity CLI (agy) ready — switch anytime with /runtime agy"))
+    await ctx.onAgyLoggedIn?()
+}
+
+/// SSH / headless OOB sign-in for `agy`: displays the authorize URL in
+/// scrollback and opens a `FormModal` to accept the pasted authorization code.
+@MainActor
+func runAgyOOBLoginInTUI(
+    binary: String,
+    managedPaths: AgyAuthPaths = .defaultManaged(),
+    ctx: SlashContext
+) async {
+    let authManager = AgyAuthManager(binary: binary, managedPaths: managedPaths)
+    let pending: AgyPendingOOBLogin
+    do {
+        pending = try await authManager.startOOBLogin()
+    } catch {
+        ctx.notify(Style.error("  /login: \(error.localizedDescription)"))
+        return
+    }
+
+    ctx.notifyBlock([
+        Style.dimmed("  /login (agy): open this URL in a browser to sign in:"),
+        "    \(pending.authorizeURL.absoluteString)",
+    ])
+
+    let fields = [
+        APIKeyFormField(
+            key: "code",
+            label: "Authorization code",
+            hint: "paste the code from the browser",
+            placeholder: "4/0A…",
+            required: true
+        ),
+    ]
+    ctx.modal.open(FormModal(
+        title: "Log in — Antigravity CLI (agy)",
+        fields: fields,
+        onSubmit: { [modal = ctx.modal] values in
+            modal.close()
+            let code = values["code"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !code.isEmpty else {
+                Task { @MainActor in
+                    await authManager.cancelOOBLogin(loginId: pending.loginId)
+                    ctx.notify(Style.error("  /login: authorization code required"))
+                }
+                return
+            }
+            Task { @MainActor in
+                do {
+                    let res = try await authManager.submitOOBCode(loginId: pending.loginId, code: code)
+                    ctx.notify(Style.dimmed(
+                        "  /login: Antigravity CLI (agy) ready (\(res.paths.rootDir.path)) — use /runtime agy"
+                    ))
+                    await ctx.onAgyLoggedIn?()
+                } catch {
+                    ctx.notify(Style.error("  /login: \(error.localizedDescription)"))
+                }
+            }
+        },
+        onCancel: { [modal = ctx.modal] in
+            modal.close()
+            Task { @MainActor in
+                await authManager.cancelOOBLogin(loginId: pending.loginId)
+                ctx.notify(Style.dimmed("  /login: login cancelled"))
+            }
+        }
+    ))
+}
+
+// MARK: - /runtime
+
+/// `/runtime [native|agy|claude-code|codex] [model]` — inspect or switch the
+/// live execution runtime while preserving cross-runtime history via
+/// `RuntimeSessionChain`.
+@MainActor
+private func handleRuntimeCommand(_ ctx: SlashContext, _ args: String) async {
+    guard let switchRuntime = ctx.switchRuntime else {
+        ctx.notify(Style.error("  /runtime: not available in this session"))
+        return
+    }
+    let trimmed = args.trimmingCharacters(in: .whitespacesAndNewlines)
+    let allRuntimes: [RuntimeIdentifier] = [.native, .agy, .claudeCode, .codex]
+    let current = ctx.externalRuntime?.activeRuntime ?? .native
+
+    if trimmed.isEmpty {
+        let currentIdx = allRuntimes.firstIndex(of: current) ?? 0
+        let items = allRuntimes.map { rt -> ListSelectorModal.Item in
+            let tag = rt == current ? "  · active" : ""
+            return ListSelectorModal.Item(label: "\(rt.rawValue)  —  \(ExternalRuntimeController.displayName(for: rt))\(tag)")
+        }
+        let picker = ListSelectorModal(
+            title: "Select execution runtime",
+            items: items,
+            selectedIndex: currentIdx,
+            onSelect: { [modal = ctx.modal] index in
+                let target = allRuntimes[index]
+                modal.close()
+                Task { @MainActor in
+                    await switchRuntime(target, nil)
+                }
+            },
+            onCancel: { [modal = ctx.modal] in
+                modal.close()
+                ctx.notifyTransient("/runtime: cancelled")
+            }
+        )
+        ctx.modal.open(picker)
+        return
+    }
+
+    let parts = trimmed.split(maxSplits: 1, omittingEmptySubsequences: true, whereSeparator: \.isWhitespace)
+    guard let rawTarget = parts.first,
+          let target = ExternalRuntimeController.parseRuntime(String(rawTarget)) else {
+        ctx.notify(Style.error("  /runtime: usage: /runtime [native|agy|claude-code|codex] [model]"))
+        return
+    }
+    let modelArg = parts.count > 1 ? String(parts[1]).trimmingCharacters(in: .whitespacesAndNewlines) : nil
+    await switchRuntime(target, (modelArg?.isEmpty == false) ? modelArg : nil)
 }
 
 /// `/logout` — with no argument lists the logged-in providers; with a provider

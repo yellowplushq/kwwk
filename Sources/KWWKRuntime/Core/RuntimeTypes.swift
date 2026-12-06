@@ -118,24 +118,15 @@ public struct RuntimeToolPolicy: Sendable, Hashable {
     public var lane: MCPToolExecutionLane
     public var priority: Int
     public var pinDirect: Bool
-    public var allowWhileHeld: Bool
-    public var interruptsDeferredToolsOnHold: Bool
-    public var releasesHoldOnSuccess: Bool
 
     public init(
         lane: MCPToolExecutionLane = .concurrent,
         priority: Int = 0,
-        pinDirect: Bool = false,
-        allowWhileHeld: Bool = false,
-        interruptsDeferredToolsOnHold: Bool = true,
-        releasesHoldOnSuccess: Bool = false
+        pinDirect: Bool = false
     ) {
         self.lane = lane
         self.priority = priority
         self.pinDirect = pinDirect
-        self.allowWhileHeld = allowWhileHeld
-        self.interruptsDeferredToolsOnHold = interruptsDeferredToolsOnHold
-        self.releasesHoldOnSuccess = releasesHoldOnSuccess
     }
 }
 
@@ -148,6 +139,8 @@ public struct RuntimeSessionConfig: Sendable {
     public var systemPromptAppend: String?
     public var tools: [AgentTool]
     public var toolPolicies: [String: RuntimeToolPolicy]
+    public var toolCallInterceptor: MCPToolCallInterceptor?
+    public var onTurnStart: (@Sendable () async -> Void)?
     public var mcpBudget: MCPToolBudgetConfig?
     public var environment: [String: String]
     public var skillDirectories: [String]
@@ -163,6 +156,8 @@ public struct RuntimeSessionConfig: Sendable {
         systemPromptAppend: String? = nil,
         tools: [AgentTool] = [],
         toolPolicies: [String: RuntimeToolPolicy] = [:],
+        toolCallInterceptor: MCPToolCallInterceptor? = nil,
+        onTurnStart: (@Sendable () async -> Void)? = nil,
         mcpBudget: MCPToolBudgetConfig? = MCPToolBudgetConfig(),
         environment: [String: String] = [:],
         skillDirectories: [String] = [],
@@ -177,6 +172,8 @@ public struct RuntimeSessionConfig: Sendable {
         self.systemPromptAppend = systemPromptAppend
         self.tools = tools
         self.toolPolicies = toolPolicies
+        self.toolCallInterceptor = toolCallInterceptor
+        self.onTurnStart = onTurnStart
         self.mcpBudget = mcpBudget
         self.environment = environment
         self.skillDirectories = skillDirectories

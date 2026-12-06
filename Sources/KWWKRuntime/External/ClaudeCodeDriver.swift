@@ -112,7 +112,8 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         self.sessionConfig = sessionConfig
         let server = MCPLoopbackServer(
             serverInfo: MCPServerInfo(name: "kwwk-runtime-claude-code", version: "1.0.0"),
-            budgetConfig: sessionConfig.mcpBudget
+            budgetConfig: sessionConfig.mcpBudget,
+            interceptor: sessionConfig.toolCallInterceptor
         )
         let bridged = driverConfig.filterBuiltinCodingTools
             ? RuntimeToolBridge.filterForExternalRuntime(sessionConfig.tools)
@@ -194,7 +195,9 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
                 state.isStreaming = false
             }
         }
-        await loopbackServer.resetHold()
+        if let onTurnStart = sessionConfig.onTurnStart {
+            await onTurnStart()
+        }
 
         var args: [String] = [
             "--print",

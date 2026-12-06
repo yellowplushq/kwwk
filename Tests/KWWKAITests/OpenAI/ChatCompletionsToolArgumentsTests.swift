@@ -5,8 +5,8 @@ import Testing
 /// Tool-call arguments a stream breaks up, recorded and made up.
 ///
 /// The fixtures under `Fixtures/ChatCompletionsToolCalls` are OpenRouter
-/// streams of `z-ai/glm-5.3-flash` asked to call a `bot_send_card`-shaped
-/// tool (and, in the two-tool ones, a `bot_set_agent_status`-shaped one),
+/// streams of `z-ai/glm-5.3-flash` asked to call a `send_card`-shaped
+/// tool (and, in the two-tool ones, a `set_status`-shaped one),
 /// recorded 2026-10-21 with the request pinned to one upstream each, the
 /// reasoning chunks after the first two dropped. Z.ai, Novita, Together and
 /// AtlasCloud send one call per index, the id and name on its first
@@ -56,7 +56,7 @@ struct ChatCompletionsToolArgumentsTests {
         let calls = Self.calls(message)
         #expect(calls.count == 1)
         let call = try #require(calls.first)
-        #expect(call.name == "bot_send_card")
+        #expect(call.name == "send_card")
         #expect(call.unparsedArguments == nil)
         #expect(Self.keys(call) == ["action", "channel_id", "card"])
         guard case .object(let arguments) = call.arguments,
@@ -74,7 +74,7 @@ struct ChatCompletionsToolArgumentsTests {
     @Test("Z.ai's two calls in one turn stay two calls")
     func zaiTwoTools() async throws {
         let calls = Self.calls(await Self.decode(try Self.fixture("zai-two-tools")).message)
-        #expect(calls.map(\.name) == ["bot_send_card", "bot_set_agent_status"])
+        #expect(calls.map(\.name) == ["send_card", "set_status"])
         #expect(calls.allSatisfy { $0.unparsedArguments == nil })
         #expect(Self.keys(calls[0]) == ["action", "channel_id", "card"])
         #expect(calls[1].arguments == .object(["emoji": "🚀", "target": "self", "text": "Shipping 1.4.2"]))
@@ -84,7 +84,7 @@ struct ChatCompletionsToolArgumentsTests {
     func inferenceNetSplitCall() async throws {
         let (message, ended) = await Self.decode(try Self.fixture("inferencenet-split-call"))
         let calls = Self.calls(message)
-        #expect(calls.map(\.name) == ["bot_send_card", "bot_send_card"])
+        #expect(calls.map(\.name) == ["send_card", "send_card"])
         #expect(calls.allSatisfy { $0.unparsedArguments != nil })
         #expect(calls[0].unparsedArguments?.hasPrefix(#"{"channel_id": "ch_8f3a9d2e"#) == true)
         #expect(calls[1].unparsedArguments?.hasPrefix(#"{"action": "send", "card": {"}"#) == true)
@@ -94,7 +94,7 @@ struct ChatCompletionsToolArgumentsTests {
     @Test("InferenceNet's broken-up call beside a whole one: only the broken parts are flagged")
     func inferenceNetSplitTwoTools() async throws {
         let calls = Self.calls(await Self.decode(try Self.fixture("inferencenet-split-two-tools")).message)
-        #expect(calls.map(\.name) == ["bot_send_card", "bot_set_agent_status", "bot_send_card"])
+        #expect(calls.map(\.name) == ["send_card", "set_status", "send_card"])
         #expect(calls.map { $0.unparsedArguments != nil } == [true, false, true])
         #expect(calls[1].arguments == .object(["emoji": "🚀", "target": "self", "text": "Shipping 1.4.2"]))
     }
@@ -125,7 +125,7 @@ struct ChatCompletionsToolArgumentsTests {
     @Test("the rest of a call under a fresh id and no name continues it")
     func freshIdWithoutName() async throws {
         let calls = Self.calls(await Self.decode(Self.stream([
-            #"{"index":0,"id":"call_a","type":"function","function":{"name":"bot_send_card","arguments":"{\"action\":\"send\""}}"#,
+            #"{"index":0,"id":"call_a","type":"function","function":{"name":"send_card","arguments":"{\"action\":\"send\""}}"#,
             #"{"index":0,"id":"call_b","type":"function","function":{"arguments":",\"channel_id\":\"ch_1\"}"}}"#,
         ])).message)
         #expect(calls.map(\.id) == ["call_a"])
@@ -135,7 +135,7 @@ struct ChatCompletionsToolArgumentsTests {
     @Test("the rest of a call at a fresh index and no name continues it")
     func freshIndexWithoutName() async throws {
         let calls = Self.calls(await Self.decode(Self.stream([
-            #"{"index":0,"id":"call_a","type":"function","function":{"name":"bot_send_card","arguments":"{\"action\":\"send\"}"}}"#,
+            #"{"index":0,"id":"call_a","type":"function","function":{"name":"send_card","arguments":"{\"action\":\"send\"}"}}"#,
             #"{"index":1,"function":{"arguments":"{\"channel_id\":\"ch_1\",\"card\":{\"title\":\"t\"}}"}}"#,
         ])).message)
         #expect(calls.map(\.id) == ["call_a"])
@@ -148,7 +148,7 @@ struct ChatCompletionsToolArgumentsTests {
     @Test("a closed first object and the rest of its keys after it are merged")
     func closedObjectThenContinuation() async throws {
         let calls = Self.calls(await Self.decode(Self.stream([
-            #"{"index":0,"id":"call_a","type":"function","function":{"name":"bot_send_card","arguments":"{\"action\":\"send\"}"}}"#,
+            #"{"index":0,"id":"call_a","type":"function","function":{"name":"send_card","arguments":"{\"action\":\"send\"}"}}"#,
             #"{"index":0,"function":{"arguments":",\"channel_id\":\"ch_1\"}"}}"#,
         ])).message)
         #expect(calls.first?.arguments == .object(["action": "send", "channel_id": "ch_1"]))
@@ -157,7 +157,7 @@ struct ChatCompletionsToolArgumentsTests {
     @Test("the whole arguments sent again after a first key are kept whole")
     func wholeArgumentsAfterFirstKey() async throws {
         let calls = Self.calls(await Self.decode(Self.stream([
-            #"{"index":0,"id":"call_a","type":"function","function":{"name":"bot_send_card","arguments":"{\"action\":\"send\"}"}}"#,
+            #"{"index":0,"id":"call_a","type":"function","function":{"name":"send_card","arguments":"{\"action\":\"send\"}"}}"#,
             #"{"index":0,"function":{"arguments":"{\"action\":\"send\",\"channel_id\":\"ch_1\"}"}}"#,
         ])).message)
         #expect(calls.count == 1)
@@ -249,7 +249,7 @@ struct ResponsesDoneArgumentsTests {
         let sse = """
         data: {"type":"response.created","response":{"id":"r","status":"in_progress"}}
 
-        data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"bot_send_card","arguments":""}}
+        data: {"type":"response.output_item.added","output_index":0,"item":{"type":"function_call","id":"fc_1","call_id":"call_1","name":"send_card","arguments":""}}
 
         data: {"type":"response.function_call_arguments.delta","output_index":0,"delta":"{\\"action\\":\\"send\\""}
 
@@ -270,7 +270,7 @@ struct ResponsesDoneArgumentsTests {
         }
         let expected: JSONValue = .object(["action": "send", "channel_id": "ch_1"])
         #expect(ended.map(\.arguments) == [expected])
-        #expect(ended.map(\.name) == ["bot_send_card"])
+        #expect(ended.map(\.name) == ["send_card"])
         let result = await s.result()
         let calls = result.content.compactMap { if case .toolCall(let c) = $0 { return c } else { return nil } }
         #expect(calls.map(\.arguments) == [expected])

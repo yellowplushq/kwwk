@@ -108,9 +108,6 @@ struct KwwkCommand: ParsableCommand {
         if !printMode, !selfTest, let first = prompt.first {
             throw ValidationError("unknown subcommand '\(first)'")
         }
-        if !printMode, !selfTest, runtime != .native {
-            throw ValidationError("--runtime \(runtime.rawValue) requires -p / --print mode")
-        }
     }
 
     /// `--subagents` and `--no-subagents` may both appear (an alias plus a
@@ -226,7 +223,8 @@ struct KwwkCLI {
                 thinkingLevel: thinkingLevel,
                 modelOverride: command.model,
                 context1m: command.context1m,
-                resume: resume
+                resume: resume,
+                runtime: command.runtime
             ) }
         }
     }

@@ -69,23 +69,38 @@ struct KwwkCommandTests {
         }
     }
 
-    @Test("--runtime parses supported runtimes and requires -p for external runtimes")
+    @Test("--runtime parses supported runtimes in both interactive TUI and -p modes")
     func runtimeFlag() throws {
         let defaultCmd = try KwwkCommand.parse([])
         #expect(defaultCmd.runtime.rawValue == "native")
 
+        let agyTUI = try KwwkCommand.parse(["--runtime", "agy"])
+        #expect(agyTUI.runtime.rawValue == "agy")
+        #expect(!agyTUI.printMode)
+
+        let agyTUIWithModel = try KwwkCommand.parse(["--runtime=agy", "--model", "gemini-4-neon-high"])
+        #expect(agyTUIWithModel.runtime.rawValue == "agy")
+        #expect(agyTUIWithModel.model == "gemini-4-neon-high")
+        #expect(!agyTUIWithModel.printMode)
+
         let agyPrint = try KwwkCommand.parse(["--runtime", "agy", "-p", "hi"])
         #expect(agyPrint.runtime.rawValue == "agy")
+        #expect(agyPrint.printMode)
         #expect(agyPrint.prompt == ["hi"])
+
+        let ccTUI = try KwwkCommand.parse(["--runtime=claude-code"])
+        #expect(ccTUI.runtime.rawValue == "claude-code")
 
         let ccPrint = try KwwkCommand.parse(["--runtime=claude-code", "-p", "hi"])
         #expect(ccPrint.runtime.rawValue == "claude-code")
 
+        let codexTUI = try KwwkCommand.parse(["--runtime", "codex"])
+        #expect(codexTUI.runtime.rawValue == "codex")
+
         let codexPrint = try KwwkCommand.parse(["--runtime", "codex", "-p", "hi"])
         #expect(codexPrint.runtime.rawValue == "codex")
 
-        // External runtime without -p is a usage error.
-        #expect(throws: (any Error).self) { try KwwkCommand.parse(["--runtime", "agy"]) }
+        #expect(throws: (any Error).self) { try KwwkCommand.parse(["--runtime", "bogus"]) }
         #expect(throws: (any Error).self) { try KwwkCommand.parse(["--runtime", "bogus", "-p", "hi"]) }
     }
 }

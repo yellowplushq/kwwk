@@ -62,7 +62,7 @@ public enum OAuthLogin {
         /// only confirms it. True when the provider names a page that carries
         /// the code (RFC 8628 `verification_uri_complete`: Kimi, xAI). False
         /// for GitHub, which names only its bare page and ignores a code in
-        /// the link (seen in AirBuild's sign-in sheet, 2026-10-14): there the
+        /// the link (seen in embedded sign-in sheets, 2026-10-14): there the
         /// user types or pastes it, and a page that covers the app hides it.
         public let pageHoldsCode: Bool
 
@@ -369,7 +369,7 @@ public enum OAuthLogin {
 
     /// GitHub's answer names the bare page. The code rides along as a
     /// `user_code` query in case GitHub starts reading it; today its page
-    /// ignores it (AirBuild's sign-in sheet, 2026-10-14), which is why the
+    /// ignores it (seen in embedded sign-in sheets, 2026-10-14), which is why the
     /// flow reports `pageHoldsCode: false`.
     static func gitHubVerificationURL(_ url: URL, userCode: String) -> URL {
         guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
@@ -831,7 +831,7 @@ public enum OAuthLogin {
     // opens a flow, the browser signs in to Z.ai and lands on ZCode's own
     // page, and the flow is polled until it hands over Z.ai's access token.
     // No loopback and no custom scheme: Z.ai refuses every loopback redirect
-    // for ZCode's client id now (AirBuild's sheet answered "Redirect URI not
+    // for ZCode's client id now (embedded sign-in sheets answered "Redirect URI not
     // registered for this client", 2026-10-14), and ZCode's server receives
     // the redirect instead. So it finishes the same in a terminal, a phone's
     // sign-in sheet or a remote session. Then a business-API sequence on

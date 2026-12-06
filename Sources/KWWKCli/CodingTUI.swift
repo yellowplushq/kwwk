@@ -1,6 +1,7 @@
 import Foundation
 import KWWKAI
 import KWWKAgent
+import KWWKRuntime
 
 /// Internal implementation of the coding-agent TUI. Public entry points
 /// live on `KWWK` (see KWWK.swift) and resolve credentials before calling
@@ -19,8 +20,10 @@ func runCodingTUIInternal(
     autoCompactThreshold: Double? = 0.75,
     idleCompaction: IdleCompactionSettings = .init(),
     thinkingLevel: ThinkingLevel = .medium,
+    modelOverride: String? = nil,
     context1m: Bool = false,
-    resume: SessionResume = .none
+    resume: SessionResume = .none,
+    runtime: RuntimeIdentifier = .native
 ) async throws {
     // --- agent + background manager -------------------------------------
     let bgManager = BackgroundTaskManager()
@@ -165,14 +168,25 @@ func runCodingTUIInternal(
 
     // Logged-out start: no provider slots and the sentinel model. The welcome
     // card and prompt breadcrumb swap in a "/login to sign in" hint instead
-    // of rendering the sentinel's empty id.
-    let launchedLoggedOut = providerSlots.isEmpty && model.provider.isEmpty
+    // of rendering the sentinel's empty id. When launched directly into an
+    // external runtime (e.g. `kwwk --runtime agy`), display that runtime instead.
+    let externalRuntime = ExternalRuntimeController(
+        cwd: cwd,
+        sessionDirectory: cliSessionDirectory(),
+        sessionId: initialSessionId
+    )
+    let launchedExternal = runtime != .native
+    let launchedLoggedOut = !launchedExternal && providerSlots.isEmpty && model.provider.isEmpty
     let welcomeCtx = WelcomeContext(
         version: KWWKBuild.version,
-        modelId: launchedLoggedOut ? "no provider" : model.id,
-        providerName: launchedLoggedOut
-            ? "not signed in"
-            : ProviderAttribution.getProviderDisplayName(model.provider),
+        modelId: launchedExternal
+            ? (modelOverride ?? runtime.rawValue)
+            : (launchedLoggedOut ? "no provider" : model.id),
+        providerName: launchedExternal
+            ? ExternalRuntimeController.displayName(for: runtime)
+            : (launchedLoggedOut
+                ? "not signed in"
+                : ProviderAttribution.getProviderDisplayName(model.provider)),
         cwd: cwd,
         branch: gitBranch,
         recentSessions: Array(recent),
@@ -228,41 +242,58 @@ func runCodingTUIInternal(
     let frameStatus = FrameStatusState()
 
     let updateFrameStatus: @MainActor @Sendable () -> Void = {
+        let anyStreaming = agent.state.isStreaming || externalRuntime.isStreaming
         frameStatus.reconcileMode(
             messageCount: agent.state.messages.count,
-            isStreaming: agent.state.isStreaming
-        )
-        let capacityHint = formatCapacityHint(
-            usage: AgentContextCompactor.currentUsage(
-                messages: agent.state.messages,
-                model: agent.state.model
-            ),
-            threshold: autoCompactThreshold
+            isStreaming: anyStreaming
         )
         let goalSnap = goalStore.snapshot()
-        frame.breadcrumb = promptBreadcrumb(
-            model: agent.state.model,
-            branch: gitBranch,
-            goalSegment: GoalMode.statusSegment(status: goalSnap.status, tokensUsed: goalSnap.tokensUsed)
-        )
-        frame.metaRight = promptMetaLabel(
-            model: agent.state.model,
-            thinkingLevel: agent.state.thinkingLevel,
-            capacityHint: capacityHint
-        )
+        if externalRuntime.isExternalActive {
+            frame.breadcrumb = externalPromptBreadcrumb(
+                runtime: externalRuntime.activeRuntime,
+                model: externalRuntime.currentModel,
+                branch: gitBranch
+            )
+            frame.metaRight = Theme.faintText(externalRuntime.activeRuntime.rawValue)
+            frame.queuedPrompts = externalRuntime.queuedSteers.map { text in
+                let flat = text.replacingOccurrences(of: "\n", with: " ")
+                return flat.count <= 80 ? flat : String(flat.prefix(80)) + "…"
+            }
+        } else {
+            let capacityHint = formatCapacityHint(
+                usage: AgentContextCompactor.currentUsage(
+                    messages: agent.state.messages,
+                    model: agent.state.model
+                ),
+                threshold: autoCompactThreshold
+            )
+            frame.breadcrumb = promptBreadcrumb(
+                model: agent.state.model,
+                branch: gitBranch,
+                goalSegment: GoalMode.statusSegment(status: goalSnap.status, tokensUsed: goalSnap.tokensUsed)
+            )
+            frame.metaRight = promptMetaLabel(
+                model: agent.state.model,
+                thinkingLevel: agent.state.thinkingLevel,
+                capacityHint: capacityHint
+            )
+            // Surface the pending queue as a live list above the input (omp-style).
+            frame.queuedPrompts = agent.queuedSteeringMessages().map { queuedPromptPreview($0) }
+        }
         frame.stateLine = codingFrameStateLine(
             mode: frameStatus.mode,
-            isStreaming: agent.state.isStreaming,
+            isStreaming: anyStreaming,
             hasDraft: !frame.input.value.isEmpty,
             runningBackgroundTasks: frameStatus.runningBackgroundTasks,
-            queuedPrompts: agent.queuedSteeringCount(),
+            queuedPrompts: externalRuntime.isExternalActive
+                ? externalRuntime.queuedSteers.count
+                : agent.queuedSteeringCount(),
             spinner: frame.spinner,
             notice: frameStatus.notice
         )
-        // Surface the pending queue as a live list above the input (omp-style).
-        frame.queuedPrompts = agent.queuedSteeringMessages().map { queuedPromptPreview($0) }
         // Slash commands are idle-only; mirror that into the popup footer hint.
-        frame.isBusy = agent.state.isStreaming
+        frame.isBusy = anyStreaming
+            || externalRuntime.isSwitching
             || frameStatus.isAutoCompacting
             || frameStatus.isManualCompacting
             || frameStatus.isShaking
@@ -271,14 +302,22 @@ func runCodingTUIInternal(
             || frameStatus.isSessionSwitching
         // Keep the re-renderable welcome header in sync with live login/model
         // state (same composite condition as the launch banner) so a resize
-        // repaint after /login, /logout, or /model reflects the current state.
+        // repaint after /login, /logout, /model, or /runtime reflects the current state.
         var header = welcomeCtx
-        let loggedOut = sessionProviders.isLoggedOut && agent.state.model.provider.isEmpty
-        header.loggedOut = loggedOut
-        header.modelId = loggedOut ? "no provider" : agent.state.model.id
-        header.providerName = loggedOut
-            ? "not signed in"
-            : ProviderAttribution.getProviderDisplayName(agent.state.model.provider)
+        if externalRuntime.isExternalActive {
+            header.loggedOut = false
+            header.modelId = externalRuntime.currentModel.isEmpty
+                ? externalRuntime.activeRuntime.rawValue
+                : externalRuntime.currentModel
+            header.providerName = ExternalRuntimeController.displayName(for: externalRuntime.activeRuntime)
+        } else {
+            let loggedOut = sessionProviders.isLoggedOut && agent.state.model.provider.isEmpty
+            header.loggedOut = loggedOut
+            header.modelId = loggedOut ? "no provider" : agent.state.model.id
+            header.providerName = loggedOut
+                ? "not signed in"
+                : ProviderAttribution.getProviderDisplayName(agent.state.model.provider)
+        }
         welcomeHeader.update(header)
     }
 
@@ -786,6 +825,7 @@ func runCodingTUIInternal(
 
         agentBox.replace(with: replacementCodingAgent)
         agentBox.eventUnsubscribe = subscribeToAgentEvents(replacement)
+        externalRuntime.resetSessionChain(sessionDirectory: cliSessionDirectory(), sessionId: newSessionId)
         renderer.setThinkingDisplay(replacement.state.thinkingDisplay)
         return replacement
     }
@@ -1008,6 +1048,85 @@ func runCodingTUIInternal(
     }
     slashContext.idleCompactVeto = idleCompactVeto
     slashContext.flashNotice = { text in flashNotice(text, transientNoticeSeconds) }
+
+    let handleExternalEvent: @MainActor @Sendable (RuntimeEvent) -> Void = { event in
+        renderer.setThinkingDisplay(agent.state.thinkingDisplay)
+        let isDelta = externalRuntime.applyRuntimeEvent(event, to: renderer)
+        if !modal.isOpen {
+            recomputeTranscript()
+        }
+        let flushedCommits = flushCommits()
+        if isDelta, !flushedCommits {
+            streamCoalescer.schedule()
+            return
+        }
+        if case .turnEnd = event {
+            frameStatus.mode = .idle
+        }
+        updateFrameStatus()
+        runner.tui.requestRender()
+    }
+
+    let performRuntimeSwitch: @MainActor @Sendable (RuntimeIdentifier, String?) async -> Void = { target, modelArg in
+        frameStatus.isSessionSwitching = true
+        updateFrameStatus()
+        runner.tui.requestRender()
+        defer {
+            frameStatus.isSessionSwitching = false
+            updateFrameStatus()
+            runner.tui.requestRender()
+        }
+        do {
+            let switched = try await externalRuntime.switchRuntime(
+                to: target,
+                model: modelArg,
+                nativeAgent: agent,
+                hostTools: [askTool],
+                onEvent: handleExternalEvent,
+                onStatus: { message in
+                    runner.tui.commit(["", Style.dimmed("  runtime: \(message)")])
+                    updateFrameStatus()
+                    runner.tui.requestRender()
+                }
+            )
+            if switched {
+                let label = ExternalRuntimeController.displayName(for: target)
+                let modelSuffix = externalRuntime.currentModel.isEmpty ? "" : " · \(externalRuntime.currentModel)"
+                runner.tui.commit(["", Style.dimmed("  /runtime: switched to \(label)\(modelSuffix)")])
+            } else {
+                runner.tui.commit(["", Style.dimmed("  /runtime: already on \(ExternalRuntimeController.displayName(for: target))")])
+            }
+        } catch {
+            runner.tui.commit(["", Style.error("  /runtime: \(error.displayDescription)")])
+        }
+    }
+
+    slashContext.externalRuntime = externalRuntime
+    slashContext.switchRuntime = performRuntimeSwitch
+    slashContext.onAgyLoggedIn = {
+        guard externalRuntime.activeRuntime == .agy, externalRuntime.activeSession == nil else {
+            return
+        }
+        do {
+            try await externalRuntime.reconnectAfterAgyLogin(
+                nativeAgent: agent,
+                hostTools: [askTool],
+                onEvent: handleExternalEvent,
+                onStatus: { message in
+                    runner.tui.commit(["", Style.dimmed("  runtime: \(message)")])
+                    updateFrameStatus()
+                    runner.tui.requestRender()
+                }
+            )
+            updateFrameStatus()
+            runner.tui.requestRender()
+        } catch {
+            runner.tui.commit(["", Style.error("  runtime: failed to connect agy after login: \(error.displayDescription)")])
+            updateFrameStatus()
+            runner.tui.requestRender()
+        }
+    }
+
     idleCompaction.apply(to: agent, canCompact: idleCompactVeto)
     runner.onInputActivity = { agentBox.agent.noteIdleActivity() }
 
@@ -1069,6 +1188,8 @@ func runCodingTUIInternal(
                 return
             }
             let busy = agent.state.isStreaming
+                || externalRuntime.isStreaming
+                || externalRuntime.isSwitching
                 || frameStatus.isAutoCompacting
                 || frameStatus.isManualCompacting
                 || frameStatus.isShaking
@@ -1076,12 +1197,13 @@ func runCodingTUIInternal(
                 || frameStatus.isSessionSwitching
                 || retry.trackedActive
 
-            // Logged-out gate: with no registered provider a prompt has
+            // Logged-out gate: with no registered provider a native prompt has
             // nowhere to route — surface the /login hint instead of letting
-            // agent.prompt fail on the sentinel model. The typed text stays
-            // in the input so it survives the /login round-trip; slash
-            // commands (notably /login itself) pass through.
+            // agent.prompt fail on the sentinel model. External runtimes manage
+            // their own auth (e.g. `agy`), so bypass the native slot gate when
+            // an external runtime is active.
             if case .prompt = parsed,
+               !externalRuntime.isExternalActive,
                gatePromptWhenLoggedOut(
                    sessionProviders: sessionProviders,
                    commit: { runner.tui.commit($0) }
@@ -1137,10 +1259,13 @@ func runCodingTUIInternal(
 
                 let built: BuiltPrompt
                 do {
+                    let supportsImages = externalRuntime.isExternalActive
+                        ? (externalRuntime.activeRuntime == .agy || externalRuntime.activeRuntime == .codex)
+                        : submittedAgent.state.model.input.contains(.image)
                     built = try await buildPromptWithAttachments(
                         snapshot: attachmentSnapshot,
                         cwd: cwd,
-                        modelSupportsImages: submittedAgent.state.model.input.contains(.image)
+                        modelSupportsImages: supportsImages
                     )
                 } catch {
                     frameStatus.isPreparingAttachments = false
@@ -1183,6 +1308,30 @@ func runCodingTUIInternal(
                     ])
                     updateFrameStatus()
                     runner.tui.requestRender()
+                }
+
+                if externalRuntime.isExternalActive {
+                    externalRuntime.submit(
+                        text: built.text,
+                        images: built.images,
+                        renderer: renderer,
+                        onUpdateUI: {
+                            if !modal.isOpen { recomputeTranscript() }
+                            _ = flushCommits()
+                            updateFrameStatus()
+                            runner.tui.requestRender()
+                        },
+                        onError: { message in
+                            runner.tui.commit(["", Style.error("  error: \(message)")])
+                            updateFrameStatus()
+                            runner.tui.requestRender()
+                        }
+                    )
+                    if !modal.isOpen { recomputeTranscript() }
+                    _ = flushCommits()
+                    updateFrameStatus()
+                    runner.tui.requestRender()
+                    return
                 }
 
                 let shouldSteer = submittedAgent.state.isStreaming
@@ -1292,6 +1441,7 @@ func runCodingTUIInternal(
             let now = Date()
             let armed = ctrlC.lastPress.map { now.timeIntervalSince($0) < CtrlCState.window } ?? false
             if armed {
+                await externalRuntime.close()
                 await agent.abortAndKillBackgroundTasks()
                 runner.exit()
                 return
@@ -1299,6 +1449,15 @@ func runCodingTUIInternal(
             ctrlC.lastPress = now
             if modal.isOpen {
                 modal.routeCancel()
+                return
+            }
+            if externalRuntime.isStreaming {
+                frameStatus.mode = .aborting
+                Task { @MainActor in
+                    await externalRuntime.abort()
+                }
+                updateFrameStatus()
+                runner.tui.requestRender()
                 return
             }
             let wasStreaming = agent.state.isStreaming
@@ -1343,6 +1502,7 @@ func runCodingTUIInternal(
     runner.bind(.ctrl("d")) { _ in
         Task { @MainActor in
             guard !modal.isOpen, frame.input.value.isEmpty else { return }
+            await externalRuntime.close()
             await agent.abortAndKillBackgroundTasks()
             runner.exit()
         }
@@ -1402,6 +1562,16 @@ func runCodingTUIInternal(
                 runner.tui.requestRender()
                 return
             }
+            if externalRuntime.isStreaming {
+                doubleEsc.lastPress = nil
+                frameStatus.mode = .aborting
+                Task { @MainActor in
+                    await externalRuntime.abort()
+                }
+                updateFrameStatus()
+                runner.tui.requestRender()
+                return
+            }
             let wasStreaming = agent.state.isStreaming
             if abortInteractiveAgentWork(
                 agent: agent,
@@ -1442,6 +1612,8 @@ func runCodingTUIInternal(
             // so a stray earlier press can't complete the double-tap.
             guard frame.input.value.isEmpty,
                   !agent.state.isStreaming,
+                  !externalRuntime.isStreaming,
+                  !externalRuntime.isExternalActive,
                   !frameStatus.isAutoCompacting,
                   !frameStatus.isManualCompacting,
                   !frameStatus.isShaking,
@@ -1477,7 +1649,7 @@ func runCodingTUIInternal(
     let spinnerTask = Task { @MainActor in
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: 90_000_000)
-            guard agent.state.isStreaming || frameStatus.isAutoCompacting || frameStatus.mode.isActive else { continue }
+            guard agent.state.isStreaming || externalRuntime.isStreaming || frameStatus.isAutoCompacting || frameStatus.mode.isActive else { continue }
             frame.tick()
             // Advance the collapsed `[thinking Ns…]` elapsed counter between
             // provider deltas — liveLines is cached state, so it must be
@@ -1492,6 +1664,7 @@ func runCodingTUIInternal(
     }
 
     let shutdown: @MainActor @Sendable () async -> Void = {
+        await externalRuntime.close()
         // Detach delivery before silent cancellation. Otherwise a terminal
         // kill notification can win the shutdown race and start a fresh,
         // billable continuation while the process is trying to exit.
@@ -1520,6 +1693,10 @@ func runCodingTUIInternal(
 
     if openResumePickerOnStart, let resumeCmd = slashRegistry.find("resume") {
         await resumeCmd.handler(slashContext, "")
+    }
+
+    if runtime != .native {
+        await performRuntimeSwitch(runtime, modelOverride)
     }
 
     do {
@@ -1741,6 +1918,15 @@ private func promptBreadcrumb(model: Model, branch: String?, goalSegment: String
     }
     if let goalSegment {
         out += "  " + goalSegment
+    }
+    return out
+}
+
+private func externalPromptBreadcrumb(runtime: RuntimeIdentifier, model: String, branch: String?) -> String {
+    let label = model.isEmpty ? runtime.rawValue : "\(runtime.rawValue) · \(model)"
+    var out = Theme.accentText(label, bold: false)
+    if let branch, !branch.isEmpty {
+        out += Theme.faintText("  ⎇ \(branch)")
     }
     return out
 }

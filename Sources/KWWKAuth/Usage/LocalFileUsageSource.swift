@@ -10,8 +10,8 @@ import Glibc
 /// Unified usage provider abstraction so callers never hammer third-party
 /// usage endpoints independently.
 ///
-/// - In AirBuild Environments, usage comes solely from the backend's
-///   `SharedLLMUsageCache` via `MultiAccountCredentialSource` (no direct calls).
+/// - In hosted backend deployments, usage comes solely from the host's
+///   centralized usage cache via `MultiAccountCredentialSource` (no direct calls).
 /// - In standalone `kwwk` CLI / multi-terminal usage, `LocalFileUsageSource`
 ///   coordinates reads across local processes with a shared cache file +
 ///   non-blocking `flock` and stale-while-revalidate fallback.

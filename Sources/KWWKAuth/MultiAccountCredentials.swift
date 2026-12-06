@@ -131,7 +131,7 @@ public struct OAuthAccountRecord: Codable, Sendable, Hashable {
 }
 
 /// Multi-account extension of `OAuthCredentialSource`. Existing single-account
-/// sources keep working unchanged; hosts that support pooling (AirBuild backend,
+/// sources keep working unchanged; hosts that support pooling (host backends,
 /// multi-account `OAuthStore`) conform to this protocol so `OAuthManager` and
 /// `SessionRouteCoordinator` can load-balance, pin sessions, and failover.
 public protocol MultiAccountCredentialSource: OAuthCredentialSource {

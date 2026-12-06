@@ -122,12 +122,12 @@ struct AgentRequestBudgetTests {
     func relayBudgetsAsOpenRouter() {
         for window in [17_000, 32_768, 100_000, 200_000, 1_000_000] {
             var named = model("openrouter")
-            var explicit = model("airbuild") {
+            var explicit = model("custom-relay") {
                 $0.omitsAutomaticOutputLimit = true
                 $0.usesSmallAnswerReserve = true
             }
-            var like = model("airbuild") { $0.behavesLikeProvider = "openrouter" }
-            var bare = model("airbuild")
+            var like = model("custom-relay") { $0.behavesLikeProvider = "openrouter" }
+            var bare = model("custom-relay")
             named.contextWindow = window
             explicit.contextWindow = window
             like.contextWindow = window

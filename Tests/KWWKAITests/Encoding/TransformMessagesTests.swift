@@ -127,8 +127,8 @@ struct TransformMessagesTests {
     func sameModelMatchesCanonicalRelayAndSnapshotIds() {
         let relayModel = Model(
             id: "anthropic/claude-opus-5.5",
-            api: "airbuild-anthropic-messages-abc",
-            provider: "airbuild",
+            api: "custom-relay-anthropic-messages-abc",
+            provider: "custom-relay",
             input: [.text]
         )
         let relayTurn: Message = .assistant(AssistantMessage(
@@ -169,7 +169,7 @@ struct TransformMessagesTests {
     func crossModelTargetingClaudeDropsThinking() {
         let targets = [
             Model(id: "claude-opus-5-5", api: "anthropic-messages", provider: "anthropic", input: [.text]),
-            Model(id: "anthropic/claude-opus-5.5", api: "airbuild-anthropic-messages-abc", provider: "airbuild", input: [.text]),
+            Model(id: "anthropic/claude-opus-5.5", api: "custom-relay-anthropic-messages-abc", provider: "custom-relay", input: [.text]),
             Model(id: "us.anthropic.claude-opus-5-5-v1:0", api: "bedrock-converse-stream", provider: "amazon-bedrock", input: [.text]),
         ]
         let msgs: [Message] = [assistant([

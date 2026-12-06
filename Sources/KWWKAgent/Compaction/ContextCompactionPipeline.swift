@@ -458,7 +458,7 @@ enum ContextCompactionPipeline {
 
     /// Failures a smaller chunk can fix: the provider refusing the input as
     /// too large, and a summary that came back with no text. Kimi For Coding's
-    /// k3 does the latter intermittently on long transcripts: an AirBuild
+    /// k3 does the latter intermittently on long transcripts: a production
     /// agent lost 28 turns to it on 2026-10-05/06, in runs of attempts over
     /// the same history, between successful compactions of similar size.
     /// Retrying a smaller slice changes the request instead of replaying it.

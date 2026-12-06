@@ -187,7 +187,15 @@ func runExternalHeadless(
     let driver: any RuntimeDriver
     switch runtime {
     case .agy:
-        driver = AgyDriver()
+        let binary: String
+        if let existing = AgyBinaryManager.resolveBinary() {
+            binary = existing
+        } else {
+            binary = try await AgyBinaryManager.ensureInstalled(onProgress: { msg in
+                writeStderr("kwwk: \(msg)\n")
+            })
+        }
+        driver = AgyDriver(config: AgyDriverConfig(binary: binary))
     case .claudeCode:
         driver = ClaudeCodeDriver()
     case .codex:

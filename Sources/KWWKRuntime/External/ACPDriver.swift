@@ -9,6 +9,7 @@ public struct ACPDriverConfig: Sendable {
     public var runtimeId: RuntimeIdentifier
     public var command: String
     public var args: [String]
+    public var envRemovals: Set<String>
     public var capabilities: RuntimeCapabilities
     public var requestTimeoutMs: Int
     /// Default stream inactivity watchdog (`ACP_STALL_MS`), in milliseconds.
@@ -28,6 +29,7 @@ public struct ACPDriverConfig: Sendable {
         runtimeId: RuntimeIdentifier,
         command: String,
         args: [String] = [],
+        envRemovals: Set<String> = [],
         capabilities: RuntimeCapabilities = RuntimeCapabilities(
             supportsInTurnSteer: true,
             supportsNativeModelSwitch: true,
@@ -47,6 +49,7 @@ public struct ACPDriverConfig: Sendable {
         self.runtimeId = runtimeId
         self.command = command
         self.args = args
+        self.envRemovals = envRemovals
         self.capabilities = capabilities
         self.requestTimeoutMs = requestTimeoutMs
         self.defaultStallTimeoutMs = max(100, defaultStallTimeoutMs)
@@ -171,7 +174,8 @@ public final class ACPRuntimeSession: RuntimeSession {
 
         let server = MCPLoopbackServer(
             serverInfo: MCPServerInfo(name: "kwwk-runtime-\(driverConfig.runtimeId.rawValue)", version: "1.0.0"),
-            budgetConfig: sessionConfig.mcpBudget
+            budgetConfig: sessionConfig.mcpBudget,
+            interceptor: sessionConfig.toolCallInterceptor
         )
         let bridgedTools = driverConfig.filterBuiltinCodingTools
             ? RuntimeToolBridge.filterForExternalRuntime(sessionConfig.tools)
@@ -254,7 +258,8 @@ public final class ACPRuntimeSession: RuntimeSession {
                 command: driverConfig.command,
                 args: driverConfig.args + sessionConfig.extraArgs,
                 cwd: sessionConfig.cwd,
-                environment: combinedEnv
+                environment: combinedEnv,
+                envRemovals: driverConfig.envRemovals
             ),
             requestTimeoutMs: driverConfig.requestTimeoutMs,
             permissionHandler: driverConfig.permissionHandler
@@ -488,9 +493,11 @@ public final class ACPRuntimeSession: RuntimeSession {
         var recoveriesRemaining = driverConfig.maxStallRecoveries
 
         while true {
-            // Reset hold generation at the start of EVERY turn attempt
+            // Invoke host turn-start hook at the beginning of EVERY turn attempt
             // (initial turn, takeover turn, and stall-recovery retry).
-            await loopbackServer.resetHold()
+            if let onTurnStart = sessionConfig.onTurnStart {
+                await onTurnStart()
+            }
 
             guard let client = state.withLockedValue({ $0.client }) else {
                 throw RuntimeError.notConnected

@@ -62,13 +62,13 @@ public actor OAuthManager {
     public let source: any OAuthCredentialSource
     public let client: HTTPClient
     /// Shared sticky-routing and load-balancing coordinator for multi-account
-    /// pools. Hosts like AirBuildEnvironment inject one process-wide instance
+    /// pools. Host applications inject one process-wide instance
     /// so all workers share session spread and cooldown state.
     public let routeCoordinator: SessionRouteCoordinator
     /// Optional local usage fetcher (e.g. `LocalFileUsageSource` for CLI).
-    /// Nil by default for external sources so AirBuild workers never call
-    /// third-party usage APIs independently and rely solely on the backend's
-    /// unified `SharedLLMUsageCache`.
+    /// Nil by default for external sources so host workers never call
+    /// third-party usage APIs independently and rely solely on the host's
+    /// centralized usage cache.
     public let usageSource: (any AccountUsageSource)?
     private var providers: [String: OAuthProvider]
     /// In-flight refresh per `(providerId, accountId)`. Concurrent callers for
@@ -478,7 +478,7 @@ public actor OAuthManager {
         }
 
         // Enrich descriptors with local file usage snapshots only when a
-        // standalone `usageSource` was explicitly configured (never in AirBuild).
+        // standalone `usageSource` was explicitly configured by the caller.
         let accounts = await attachLocalUsageIfConfigured(rawAccounts, providerId: providerId, multi: multi)
 
         var tried: Set<String> = []

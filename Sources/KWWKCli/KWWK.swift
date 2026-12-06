@@ -47,7 +47,8 @@ public enum KWWK {
         thinkingLevel: ThinkingLevel = .medium,
         modelOverride: String? = nil,
         context1m: Bool = false,
-        resume: SessionResume = .none
+        resume: SessionResume = .none,
+        runtime: RuntimeIdentifier = .native
     ) async throws {
         let workDir = cwd ?? FileManager.default.currentDirectoryPath
         let resolved: ResolvedAuth
@@ -87,8 +88,10 @@ public enum KWWK {
                 delaySeconds: idleCompactDelaySeconds
             ),
             thinkingLevel: thinkingLevel,
+            modelOverride: modelOverride,
             context1m: context1m,
-            resume: resume
+            resume: resume,
+            runtime: runtime
         )
     }
 

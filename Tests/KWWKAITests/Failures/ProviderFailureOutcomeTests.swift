@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import KWWKAI
 
-/// `ProviderFailure.outcome` is what hosts (the AirBuild Environment, the
-/// app) show and act on. The provider quirks behind it live here, once; the
+/// `ProviderFailure.outcome` is what host applications (backends, desktop
+/// and mobile clients) show and act on. The provider quirks behind it live here, once; the
 /// recorded refusals under Fixtures/ProviderErrors pin the rest.
 @Suite("Provider failure outcome")
 struct ProviderFailureOutcomeTests {
@@ -25,7 +25,7 @@ struct ProviderFailureOutcomeTests {
         #expect(failure.outcome == outcome, "\(failure)")
     }
 
-    /// The AirBuild Environment's rules for what a user is told, now kwwk's:
+    /// Host-neutral rules for what a user is told:
     /// prose names no cause, the outer 5xx governs, and transport evidence
     /// alone says only network, timeout or cancelled.
     @Test("prose alone names no cause", arguments: [

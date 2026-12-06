@@ -12,8 +12,7 @@ import KWWKMCP
 ///   natively.
 /// - Preserves multimodal `ToolResultBlock.image` blocks as base64 MCP image
 ///   content blocks.
-/// - Applies per-tool `RuntimeToolPolicy` (serial lanes, priority, pinning,
-///   held-draft interruption signals).
+/// - Applies per-tool `RuntimeToolPolicy` (serial lanes, priority, pinning).
 public enum RuntimeToolBridge {
     /// Built-in coding, background-task, and subagent tool names excluded by
     /// default when exposing host tools to an external coding CLI.
@@ -47,8 +46,7 @@ public enum RuntimeToolBridge {
     /// Convert a single `AgentTool` into a neutral `MCPRegisteredTool`.
     public static func makeRegisteredTool(
         from tool: AgentTool,
-        policy: RuntimeToolPolicy = RuntimeToolPolicy(),
-        holdDetector: (@Sendable (AgentToolResult) -> (held: Bool, interruptsDeferred: Bool, reason: String?)?)? = nil
+        policy: RuntimeToolPolicy = RuntimeToolPolicy()
     ) -> MCPRegisteredTool {
         let descriptor = MCPTool(
             name: tool.name,
@@ -60,32 +58,11 @@ public enum RuntimeToolBridge {
             descriptor: descriptor,
             priority: policy.priority,
             pinDirect: policy.pinDirect,
-            lane: policy.lane,
-            allowWhileHeld: policy.allowWhileHeld,
-            releasesHoldOnSuccess: policy.releasesHoldOnSuccess
+            lane: policy.lane
         ) { arguments in
             let callId = "mcp-\(UUID().uuidString.lowercased())"
             let result = try await tool.execute(callId, arguments, nil, nil)
-            let mcpResult = convertResult(result)
-
-            if let detected = holdDetector?(result), detected.held {
-                return MCPToolCallOutcome(
-                    result: mcpResult,
-                    isHeld: true,
-                    interruptsDeferredTools: detected.interruptsDeferred,
-                    heldReason: detected.reason
-                )
-            }
-            if let detailsHold = extractHoldSignal(from: result.details, defaultInterrupt: policy.interruptsDeferredToolsOnHold) {
-                return MCPToolCallOutcome(
-                    result: mcpResult,
-                    isHeld: true,
-                    interruptsDeferredTools: detailsHold.interruptsDeferred,
-                    heldReason: detailsHold.reason
-                )
-            }
-            let releasesHold = extractReleasesHoldSignal(from: result.details)
-            return .completed(mcpResult, releasesHold: releasesHold)
+            return convertResult(result)
         }
     }
 
@@ -94,15 +71,13 @@ public enum RuntimeToolBridge {
         _ tools: [AgentTool],
         policies: [String: RuntimeToolPolicy] = [:],
         defaultPolicy: RuntimeToolPolicy = RuntimeToolPolicy(),
-        holdDetector: (@Sendable (AgentToolResult) -> (held: Bool, interruptsDeferred: Bool, reason: String?)?)? = nil,
         extraRegisteredTools: [MCPRegisteredTool] = [],
         on server: MCPLoopbackServer
     ) {
         var registered = tools.map { tool in
             makeRegisteredTool(
                 from: tool,
-                policy: policies[tool.name] ?? defaultPolicy,
-                holdDetector: holdDetector
+                policy: policies[tool.name] ?? defaultPolicy
             )
         }
         registered.append(contentsOf: extraRegisteredTools)
@@ -127,47 +102,5 @@ public enum RuntimeToolBridge {
             structuredContent: result.details,
             isError: false
         )
-    }
-
-    /// Detect structured hold signals carried in `AgentToolResult.details`:
-    /// `{"held": true, "interruptsDeferredTools": true, "heldReason": "..."}`.
-    private static func extractHoldSignal(
-        from details: JSONValue?,
-        defaultInterrupt: Bool
-    ) -> (interruptsDeferred: Bool, reason: String?)? {
-        guard case .object(let obj)? = details else { return nil }
-        let isHeld: Bool
-        if case .bool(let flag)? = obj["held"] {
-            isHeld = flag
-        } else if case .bool(let flag)? = obj["isHeld"] {
-            isHeld = flag
-        } else {
-            isHeld = false
-        }
-        guard isHeld else { return nil }
-
-        let interrupt: Bool
-        if case .bool(let flag)? = obj["interruptsDeferredTools"] {
-            interrupt = flag
-        } else if case .bool(let flag)? = obj["interruptDeferred"] {
-            interrupt = flag
-        } else {
-            interrupt = defaultInterrupt
-        }
-        let reason: String?
-        if case .string(let value)? = obj["heldReason"] {
-            reason = value
-        } else if case .string(let value)? = obj["reason"] {
-            reason = value
-        } else {
-            reason = nil
-        }
-        return (interruptsDeferred: interrupt, reason: reason)
-    }
-
-    private static func extractReleasesHoldSignal(from details: JSONValue?) -> Bool {
-        guard case .object(let obj)? = details else { return false }
-        if case .bool(let flag)? = obj["releasesHold"] { return flag }
-        return false
     }
 }

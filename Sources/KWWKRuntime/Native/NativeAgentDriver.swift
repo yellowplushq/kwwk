@@ -53,7 +53,8 @@ public final class NativeAgentDriver: RuntimeDriver {
         return NativeAgentSession(
             agent: agent,
             modelResolver: modelResolver,
-            sessionChain: chain
+            sessionChain: chain,
+            onTurnStart: config.onTurnStart
         )
     }
 
@@ -66,12 +67,14 @@ public final class NativeAgentDriver: RuntimeDriver {
     /// Wrap an already-constructed `Agent` directly without rebuilding it.
     public func wrap(
         agent: Agent,
-        sessionChain: RuntimeSessionChain? = nil
+        sessionChain: RuntimeSessionChain? = nil,
+        onTurnStart: (@Sendable () async -> Void)? = nil
     ) -> NativeAgentSession {
         NativeAgentSession(
             agent: agent,
             modelResolver: modelResolver,
-            sessionChain: sessionChain
+            sessionChain: sessionChain,
+            onTurnStart: onTurnStart
         )
     }
 
@@ -113,6 +116,7 @@ public final class NativeAgentSession: RuntimeSession {
 
     private let modelResolver: NativeModelResolver
     private let sessionChain: RuntimeSessionChain?
+    private let onTurnStart: (@Sendable () async -> Void)?
     private let eventHub = RuntimeEventHub()
     private let state: NIOLockedValueBox<State>
 
@@ -125,11 +129,13 @@ public final class NativeAgentSession: RuntimeSession {
     public init(
         agent: Agent,
         modelResolver: @escaping NativeModelResolver = NativeAgentDriver.defaultModelResolver,
-        sessionChain: RuntimeSessionChain? = nil
+        sessionChain: RuntimeSessionChain? = nil,
+        onTurnStart: (@Sendable () async -> Void)? = nil
     ) {
         self.agent = agent
         self.modelResolver = modelResolver
         self.sessionChain = sessionChain
+        self.onTurnStart = onTurnStart
         self.state = NIOLockedValueBox(State())
 
         let unsubscribe = agent.subscribe { [weak self] event, _ in
@@ -281,6 +287,9 @@ public final class NativeAgentSession: RuntimeSession {
         switch event {
         case .agentStart:
             state.withLockedValue { $0.accumulatedAssistantText = "" }
+            if let onTurnStart {
+                await onTurnStart()
+            }
             await eventHub.emit(.turnStart)
 
         case .messageUpdate(_, let inner):

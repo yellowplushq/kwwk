@@ -39,8 +39,8 @@ public struct SystemPromptOptions: Sendable {
 /// and no provider request disables parallel calls, but models still default
 /// to one call per turn, so every call pays a full model round trip. Anthropic
 /// recommends stating this in the system prompt ("Optimize parallel tool
-/// calling" in its prompting best practices). Exported so harnesses that write
-/// their own system prompt (kwwk-bot) carry the same sentence.
+/// calling" in its prompting best practices). Exported so custom harnesses that
+/// write their own system prompt carry the same sentence.
 public let parallelToolCallsGuideline = """
 When tool calls do not depend on each other, make all of them in the same response instead of one per turn: to read three files, issue three read calls at once. Call tools one after another only when a later call needs an earlier call's result, and never guess a parameter to make calls parallel.
 """
