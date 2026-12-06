@@ -338,12 +338,17 @@ struct MCPLoopbackServerTests {
         #expect(firstText(rAfter) == "ok:5")
 
         // 4. Turn-boundary isolation: a late concurrent call started before beginNewTurn()
-        //    cannot latch the next turn's gate state.
+        //    cannot latch the next turn's gate state. Synchronize deterministically so
+        //    beginNewTurn() always runs strictly while the handler is in-flight.
+        let (startedStream, startedCont) = AsyncStream.makeStream(of: Void.self)
+        let (releaseStream, releaseCont) = AsyncStream.makeStream(of: Void.self)
         let concurrentTool = MCPRegisteredTool(
             descriptor: MCPTool(name: "slow_concurrent", description: "Late concurrent call"),
             lane: .concurrent
         ) { _ in
-            try? await Task.sleep(nanoseconds: 80_000_000)
+            startedCont.yield(())
+            startedCont.finish()
+            for await _ in releaseStream { break }
             return MCPCallToolResult(
                 content: [.text("stale")],
                 structuredContent: .object([
@@ -357,8 +362,10 @@ struct MCPLoopbackServerTests {
         let lateCall = Task {
             try await callTool("slow_concurrent")
         }
-        try await Task.sleep(nanoseconds: 20_000_000)
+        for await _ in startedStream { break }
         await gate.beginNewTurn()
+        releaseCont.yield(())
+        releaseCont.finish()
         _ = try await lateCall.value
         #expect(!(await gate.isPaused))
     }
