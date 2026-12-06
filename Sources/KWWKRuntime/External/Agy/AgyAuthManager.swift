@@ -193,6 +193,7 @@ public actor AgyAuthManager {
     public static let conflictingAuthEnvKeys: Set<String> = [
         "GEMINI_API_KEY",
         "GOOGLE_APPLICATION_CREDENTIALS",
+        "GOOGLE_CLOUD_PROJECT",
         "AGY_ADC_AUTH",
     ]
 
@@ -536,17 +537,16 @@ public actor AgyAuthManager {
             throw error
         }
 
-        let exitStatus = await withTaskGroup(of: StdioProcessExitStatus?.self) { group in
-            group.addTask { await active.supervisor.waitForExit() }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(max(500, timeoutMs)) * 1_000_000)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+        let exitStatus = await Self.waitForExitWithTimeout(
+            active.supervisor,
+            timeoutMs: timeoutMs,
+            graceMs: 500
+        )
 
+        if Task.isCancelled {
+            await active.supervisor.terminate()
+            throw CancellationError()
+        }
         guard let exitStatus else {
             await active.supervisor.terminate()
             throw RuntimeError.timeout("agy OOB login timed out after \(timeoutMs)ms")
@@ -630,17 +630,17 @@ public actor AgyAuthManager {
             } catch {}
         }
 
-        let exitStatus = await withTaskGroup(of: StdioProcessExitStatus?.self) { group in
-            group.addTask { await supervisor.waitForExit() }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(max(500, timeoutMs)) * 1_000_000)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+        let exitStatus = await Self.waitForExitWithTimeout(
+            supervisor,
+            timeoutMs: timeoutMs,
+            graceMs: 500
+        )
 
+        if Task.isCancelled {
+            await supervisor.terminate(graceMs: 500)
+            collectorTask.cancel()
+            throw CancellationError()
+        }
         guard let exitStatus else {
             await supervisor.terminate(graceMs: 500)
             collectorTask.cancel()
@@ -716,16 +716,11 @@ public actor AgyAuthManager {
             } catch {}
         }
 
-        let exitStatus = await withTaskGroup(of: StdioProcessExitStatus?.self) { group in
-            group.addTask { await supervisor.waitForExit() }
-            group.addTask {
-                try? await Task.sleep(nanoseconds: UInt64(max(500, timeoutMs)) * 1_000_000)
-                return nil
-            }
-            let first = await group.next() ?? nil
-            group.cancelAll()
-            return first
-        }
+        let exitStatus = await Self.waitForExitWithTimeout(
+            supervisor,
+            timeoutMs: timeoutMs,
+            graceMs: 300
+        )
 
         guard let exitStatus, exitStatus.code == 0, !exitStatus.signaled else {
             await supervisor.terminate(graceMs: 300)
@@ -766,6 +761,35 @@ public actor AgyAuthManager {
 
     // MARK: - Helpers
 
+    #if os(macOS) || os(Linux)
+    private static func waitForExitWithTimeout(
+        _ supervisor: StdioProcessSupervisor,
+        timeoutMs: Int,
+        graceMs: Int = 500
+    ) async -> StdioProcessExitStatus? {
+        let timedOut = NIOLockedValueBox<Bool>(false)
+        return await withTaskCancellationHandler {
+            let result = await withTaskGroup(of: StdioProcessExitStatus?.self) { group in
+                group.addTask { await supervisor.waitForExit() }
+                group.addTask {
+                    try? await Task.sleep(nanoseconds: UInt64(max(500, timeoutMs)) * 1_000_000)
+                    if !Task.isCancelled {
+                        timedOut.withLockedValue { $0 = true }
+                        await supervisor.terminate(graceMs: graceMs)
+                    }
+                    return nil
+                }
+                let first = await group.next() ?? nil
+                group.cancelAll()
+                return first
+            }
+            return timedOut.withLockedValue({ $0 }) ? nil : result
+        } onCancel: {
+            Task { await supervisor.terminate(graceMs: graceMs) }
+        }
+    }
+    #endif
+
     private static func writeAuthMarker(at paths: AgyAuthPaths, method: String) throws {
         try paths.ensureDirectories()
         let payload: JSONValue = .object([
@@ -779,13 +803,26 @@ public actor AgyAuthManager {
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: paths.markerFile.path)
     }
 
-    /// Install executable `open` and `xdg-open` shim scripts that capture `$1`
-    /// atomically to `captureFile` without launching a real browser.
+    /// Install executable `open` and `xdg-open` shim scripts that capture the
+    /// first `http://` or `https://` argument (falling back to `$1`) atomically
+    /// to `captureFile` without launching a real browser.
     private static func installBrowserShim(in directory: URL, captureFile: URL) throws {
         let escapedTarget = captureFile.path.replacingOccurrences(of: "'", with: "'\\''")
         let script = """
         #!/bin/sh
-        printf '%s\\n' "$1" > '\(escapedTarget).tmp'
+        target=""
+        for arg in "$@"; do
+          case "$arg" in
+            http://*|https://*)
+              target="$arg"
+              break
+              ;;
+          esac
+        done
+        if [ -z "$target" ]; then
+          target="$1"
+        fi
+        printf '%s\\n' "$target" > '\(escapedTarget).tmp'
         mv '\(escapedTarget).tmp' '\(escapedTarget)'
         exit 0
         """

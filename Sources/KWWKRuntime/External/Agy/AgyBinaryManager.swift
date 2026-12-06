@@ -494,9 +494,10 @@ public enum AgyBinaryManager {
             process.executableURL = URL(fileURLWithPath: tarPath)
             process.arguments = ["-xzf", archive.path, "-C", extractDir.path, entry]
             let errPipe = Pipe()
-            process.standardOutput = Pipe()
+            process.standardOutput = FileHandle.nullDevice
             process.standardError = errPipe
             try process.run()
+            let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             if process.terminationStatus == 0 {
                 let candidateURL = extractDir.appendingPathComponent(entry)
@@ -504,8 +505,7 @@ public enum AgyBinaryManager {
                     return candidateURL
                 }
             } else {
-                let data = errPipe.fileHandleForReading.readDataToEndOfFile()
-                lastStderr = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                lastStderr = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             }
         }
         throw AgyBinaryInstallError.extractionFailed(

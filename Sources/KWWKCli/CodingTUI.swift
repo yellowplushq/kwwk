@@ -546,8 +546,12 @@ func runCodingTUIInternal(
                 switch event {
                 case .agentStart:
                     break
-                case let .agentEnd(_, summary):
+                case let .agentEnd(endMessages, summary):
                     frameStatus.mode = .idle
+                    externalRuntime.recordNativeAssistantTurnIfChainActive(
+                        messages: endMessages.isEmpty ? agent.state.messages : endMessages,
+                        fallbackModel: agent.state.model.id
+                    )
                     // A genuine failure (retries exhausted, turn cap, abort) returns
                     // NORMALLY from `agent.prompt()` — the executor error is caught
                     // inside `runLifecycle` and surfaced as a synthetic `.agentEnd`
@@ -732,31 +736,16 @@ func runCodingTUIInternal(
     }
     let askAbortRun: @Sendable () -> Void = {
         Task { @MainActor in
-            let wasStreaming = agent.state.isStreaming
-            guard abortInteractiveAgentWork(
+            await handleAskAbortRun(
+                externalRuntime: externalRuntime,
                 agent: agent,
-                isManualCompacting: frameStatus.isManualCompacting
-            ) else { return }
-            frameStatus.mode = .aborting
-            if wasStreaming {
-                // Same bookkeeping as the Esc abort path: drop queued steers
-                // so they can't double-drain, and arm /retry from the message
-                // actually in flight.
-                agent.clearSteeringQueue()
-                if let t = retryArmTarget(
-                    summary: nil,
-                    aborted: true,
-                    trackedActive: retry.trackedActive,
-                    messages: agent.state.messages
-                ) {
-                    retry.lastText = t.text
-                    retry.lastImages = t.images
-                    retry.failed = true
+                frameStatus: frameStatus,
+                retry: retry,
+                onRefresh: {
+                    updateFrameStatus()
+                    runner.tui.requestRender()
                 }
-                retry.trackedActive = false
-            }
-            updateFrameStatus()
-            runner.tui.requestRender()
+            )
         }
     }
     let askTool = createAskTool(present: presentAsk, abortRun: askAbortRun)
@@ -825,7 +814,6 @@ func runCodingTUIInternal(
 
         agentBox.replace(with: replacementCodingAgent)
         agentBox.eventUnsubscribe = subscribeToAgentEvents(replacement)
-        externalRuntime.resetSessionChain(sessionDirectory: cliSessionDirectory(), sessionId: newSessionId)
         renderer.setThinkingDisplay(replacement.state.thinkingDisplay)
         return replacement
     }
@@ -843,6 +831,10 @@ func runCodingTUIInternal(
         retry.failed = false
         goalStore.resetAutoContinue()
         let submittedAgent = agent
+        externalRuntime.recordNativeUserTurnIfChainActive(
+            text: text,
+            model: submittedAgent.state.model.id
+        )
         Task.detached {
             do {
                 try await promptPreservingContention(
@@ -912,6 +904,24 @@ func runCodingTUIInternal(
     // the invocation args and submit it as an ordinary prompt.
     CustomSlashCommandLoader.register(into: slashRegistry, cwd: cwd)
 
+    let handleExternalEvent: @MainActor @Sendable (RuntimeEvent) -> Void = { event in
+        renderer.setThinkingDisplay(agent.state.thinkingDisplay)
+        let isDelta = externalRuntime.applyRuntimeEvent(event, to: renderer)
+        if !modal.isOpen {
+            recomputeTranscript()
+        }
+        let flushedCommits = flushCommits()
+        if isDelta, !flushedCommits {
+            streamCoalescer.schedule()
+            return
+        }
+        if case .turnEnd = event {
+            frameStatus.mode = .idle
+        }
+        updateFrameStatus()
+        runner.tui.requestRender()
+    }
+
     // `/resume`, `/new`, `/retry`, `/goal` — session-lifecycle commands. Their
     // handlers close over live session state (recorder box, goal store, retry
     // record) and the TUI's repaint closures; see SessionSlashCommands.swift.
@@ -937,7 +947,28 @@ func runCodingTUIInternal(
         applyGoalContext: applyGoalContext,
         kickGoalContinuation: kickGoalContinuation,
         submitBuiltPrompt: submitBuiltPrompt,
-        openRewindSelector: openRewind
+        openRewindSelector: openRewind,
+        resetExternalForResume: { resumedSessionId, currentAgent in
+            await externalRuntime.resetForResumedNativeSession(
+                sessionDirectory: cliSessionDirectory(),
+                sessionId: resumedSessionId,
+                nativeModelId: currentAgent.state.model.id
+            )
+        },
+        resetExternalForNewSession: { newSessionId, newAgent in
+            await externalRuntime.resetForNewSession(
+                sessionDirectory: cliSessionDirectory(),
+                sessionId: newSessionId,
+                nativeAgent: newAgent,
+                hostTools: [askTool],
+                onEvent: handleExternalEvent,
+                onStatus: { message in
+                    runner.tui.commit(["", Style.dimmed("  runtime: \(message)")])
+                    updateFrameStatus()
+                    runner.tui.requestRender()
+                }
+            )
+        }
     ))
 
     let slashCommandInfos = slashRegistry.all.map {
@@ -1048,24 +1079,6 @@ func runCodingTUIInternal(
     }
     slashContext.idleCompactVeto = idleCompactVeto
     slashContext.flashNotice = { text in flashNotice(text, transientNoticeSeconds) }
-
-    let handleExternalEvent: @MainActor @Sendable (RuntimeEvent) -> Void = { event in
-        renderer.setThinkingDisplay(agent.state.thinkingDisplay)
-        let isDelta = externalRuntime.applyRuntimeEvent(event, to: renderer)
-        if !modal.isOpen {
-            recomputeTranscript()
-        }
-        let flushedCommits = flushCommits()
-        if isDelta, !flushedCommits {
-            streamCoalescer.schedule()
-            return
-        }
-        if case .turnEnd = event {
-            frameStatus.mode = .idle
-        }
-        updateFrameStatus()
-        runner.tui.requestRender()
-    }
 
     let performRuntimeSwitch: @MainActor @Sendable (RuntimeIdentifier, String?) async -> Void = { target, modelArg in
         frameStatus.isSessionSwitching = true
@@ -1344,6 +1357,10 @@ func runCodingTUIInternal(
                 if shouldSteer {
                     var blocks: [UserBlock] = [.text(TextContent(text: built.text))]
                     blocks.append(contentsOf: built.images.map(UserBlock.image))
+                    externalRuntime.recordNativeUserTurnIfChainActive(
+                        text: built.text,
+                        model: submittedAgent.state.model.id
+                    )
                     submittedAgent.steer(.user(UserMessage(content: blocks)))
                     submittedAgent.resumeQueuedWork()
                     retry.trackedActive = true
@@ -1735,7 +1752,7 @@ final class CtrlCState {
 /// share one storage without capturing a `var` (rejected under Swift 6 strict
 /// concurrency).
 @MainActor
-private final class FrameStatusState {
+final class FrameStatusState {
     var mode: CodingFrameMode = .idle
     var runningBackgroundTasks = 0
     var isAutoCompacting = false
@@ -2021,4 +2038,47 @@ func codingFrameStateLine(
     }
 
     return parts.joined(separator: Theme.faintText("  ·  "))
+}
+
+/// Abort callback wired into `AskTool`: when an external runtime turn is
+/// streaming, aborts the external session; otherwise delegates to native
+/// interactive abort bookkeeping.
+@MainActor
+func handleAskAbortRun(
+    externalRuntime: ExternalRuntimeController,
+    agent: Agent,
+    frameStatus: FrameStatusState,
+    retry: TurnRetryState,
+    onRefresh: @MainActor () -> Void
+) async {
+    if externalRuntime.isStreaming {
+        frameStatus.mode = .aborting
+        await externalRuntime.abort()
+        onRefresh()
+        return
+    }
+    let wasStreaming = agent.state.isStreaming
+    guard abortInteractiveAgentWork(
+        agent: agent,
+        isManualCompacting: frameStatus.isManualCompacting
+    ) else { return }
+    frameStatus.mode = .aborting
+    if wasStreaming {
+        // Same bookkeeping as the Esc abort path: drop queued steers
+        // so they can't double-drain, and arm /retry from the message
+        // actually in flight.
+        agent.clearSteeringQueue()
+        if let t = retryArmTarget(
+            summary: nil,
+            aborted: true,
+            trackedActive: retry.trackedActive,
+            messages: agent.state.messages
+        ) {
+            retry.lastText = t.text
+            retry.lastImages = t.images
+            retry.failed = true
+        }
+        retry.trackedActive = false
+    }
+    onRefresh()
 }

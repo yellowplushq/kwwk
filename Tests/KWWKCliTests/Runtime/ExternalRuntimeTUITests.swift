@@ -292,5 +292,602 @@ struct ExternalRuntimeTUITests {
         #expect(!managedPaths.hasStoredCredentials())
         #expect(notifications.joined(separator: "\n").contains("removed Antigravity CLI (agy)"))
     }
+
+    @MainActor
+    @Test("/new reopens active external runtime (or falls back to native on reopen failure) and /resume returns to native")
+    func newAndResumeResetExternalRuntime() async throws {
+        guard let python = Self.pythonPath else { return }
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-tui-new-resume-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let sessionCounterFile = tmp.appendingPathComponent("counter.txt")
+        let fakeAgyScript = """
+        #!\(python)
+        import json, os, sys
+
+        counter_path = \(String(reflecting: sessionCounterFile.path))
+        n = 1
+        if os.path.exists(counter_path):
+            with open(counter_path) as f:
+                n = int(f.read().strip()) + 1
+        with open(counter_path, "w") as f:
+            f.write(str(n))
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": f"agy-sess-{n}", "modelId": "gemini-4-neon-high"}})
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-new", in: tmp)
+
+        let nativeAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(model: makeDummyModel(), tools: []),
+            sessionId: "sess-1",
+            cwd: tmp.path
+        ))
+
+        let shouldFailOpen = TestFlagBox()
+        let controller = ExternalRuntimeController(
+            cwd: tmp.path,
+            sessionDirectory: tmp,
+            sessionId: "sess-1",
+            driverFactory: { _, bin in
+                if shouldFailOpen.get() {
+                    return FailingOpenRuntimeDriver(id: .agy)
+                }
+                return AgyDriver(config: AgyDriverConfig(
+                    binary: bin ?? fakeAgy.path,
+                    wireStopHook: false,
+                    materializeSkills: false
+                ))
+            },
+            ensureAgyInstalled: { _ in fakeAgy.path },
+            agyAuthStatus: { AgyAuthStatus(source: .hostDefault) }
+        )
+
+        _ = try await controller.switchRuntime(
+            to: .agy,
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { _ in },
+            onStatus: { _ in }
+        )
+        let firstSid = await controller.activeSession?.runtimeSessionId
+        #expect(firstSid == "agy-sess-1")
+        #expect(controller.activeRuntime == .agy)
+
+        // 1. `/new` while `.agy` is active closes old session, resets chain to sess-2, and reopens fresh `.agy`.
+        let notice1 = await controller.resetForNewSession(
+            sessionDirectory: tmp,
+            sessionId: "sess-2",
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { _ in },
+            onStatus: { _ in }
+        )
+        #expect(notice1 == nil)
+        #expect(controller.activeRuntime == .agy)
+        #expect(controller.sessionChain.sessionId == "sess-2")
+        let secondSid = await controller.activeSession?.runtimeSessionId
+        #expect(secondSid == "agy-sess-2")
+
+        // 2. `/new` when reopening `.agy` fails falls back cleanly to `.native` with a notice.
+        shouldFailOpen.set(true)
+        let notice2 = await controller.resetForNewSession(
+            sessionDirectory: tmp,
+            sessionId: "sess-3",
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { _ in },
+            onStatus: { _ in }
+        )
+        #expect(notice2 != nil)
+        #expect(controller.activeRuntime == .native)
+        #expect(controller.activeSession == nil)
+        #expect(controller.sessionChain.sessionId == "sess-3")
+
+        // 3. `/resume` while `.agy` is active closes `.agy` and switches back to `.native`.
+        shouldFailOpen.set(false)
+        _ = try await controller.switchRuntime(
+            to: .agy,
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { _ in },
+            onStatus: { _ in }
+        )
+        #expect(controller.activeRuntime == .agy)
+        #expect(controller.activeSession != nil)
+
+        await controller.resetForResumedNativeSession(
+            sessionDirectory: tmp,
+            sessionId: "resumed-native-id",
+            nativeModelId: nativeAgent.state.model.id
+        )
+        #expect(controller.activeRuntime == .native)
+        #expect(controller.activeSession == nil)
+        #expect(controller.sessionChain.sessionId == "resumed-native-id")
+
+        await controller.close()
+    }
+
+    @MainActor
+    @Test("Multi-hop native <-> agy records subsequent native TUI turns into RuntimeSessionChain while preserving zero-footprint before first switch")
+    func multiHopNativeTurnRecording() async throws {
+        guard let python = Self.pythonPath else { return }
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-tui-multihop-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let fakeAgyScript = """
+        #!\(python)
+        import json, sys
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "agy-hop-1", "modelId": "gemini-4-neon-high"}})
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-hop", in: tmp)
+
+        let nativeAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(model: makeDummyModel(), tools: []),
+            sessionId: "hop-sess",
+            cwd: tmp.path
+        ))
+        let controller = ExternalRuntimeController(
+            cwd: tmp.path,
+            sessionDirectory: tmp,
+            sessionId: "hop-sess",
+            driverFactory: { _, bin in
+                AgyDriver(config: AgyDriverConfig(
+                    binary: bin ?? fakeAgy.path,
+                    wireStopHook: false,
+                    materializeSkills: false
+                ))
+            },
+            ensureAgyInstalled: { _ in fakeAgy.path },
+            agyAuthStatus: { AgyAuthStatus(source: .hostDefault) }
+        )
+
+        // Before any cross-runtime switch, native recording is a zero-footprint no-op.
+        controller.recordNativeUserTurnIfChainActive(text: "Native-only turn", model: "mock-native")
+        await controller.flushPendingChainRecords()
+        #expect(try await !controller.sessionChain.isActive())
+
+        // Switch native -> agy -> native to activate the chain.
+        _ = try await controller.switchRuntime(
+            to: .agy,
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { _ in },
+            onStatus: { _ in }
+        )
+        _ = try await controller.switchRuntime(
+            to: .native,
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { _ in },
+            onStatus: { _ in }
+        )
+        #expect(try await controller.sessionChain.isActive())
+
+        // Now record a native user turn + steer + assistant reply on `.agentEnd`.
+        controller.recordNativeUserTurnIfChainActive(text: "Second hop native prompt", model: "mock-native")
+        controller.recordNativeUserTurnIfChainActive(text: "Second hop native steer", model: "mock-native")
+        controller.recordNativeAssistantTurnIfChainActive(
+            messages: [
+                .assistant(AssistantMessage(
+                    content: [.text(TextContent(text: "Second hop native answer"))],
+                    api: "anthropic-messages",
+                    provider: "mock",
+                    model: "mock-native",
+                    stopReason: .stop
+                )),
+            ],
+            fallbackModel: "mock-native"
+        )
+        await controller.flushPendingChainRecords()
+
+        let kept = try await controller.sessionChain.keptTranscript.read(offset: 0, limit: 50)
+        let hasPrompt = kept.contains { turn in
+            turn.role == .user && turn.text == "Second hop native prompt" && turn.runtimeId == RuntimeIdentifier.native
+        }
+        let hasSteer = kept.contains { turn in
+            turn.role == .user && turn.text == "Second hop native steer" && turn.runtimeId == RuntimeIdentifier.native
+        }
+        let hasAnswer = kept.contains { turn in
+            turn.role == .assistant && turn.text == "Second hop native answer" && turn.runtimeId == RuntimeIdentifier.native
+        }
+        #expect(hasPrompt)
+        #expect(hasSteer)
+        #expect(hasAnswer)
+
+        await controller.close()
+    }
+
+    @MainActor
+    @Test("Atomic /runtime switch preserves live session on unavailable target and falls back to native when openSession fails")
+    func atomicRuntimeSwitchFailureHandling() async throws {
+        guard let python = Self.pythonPath else { return }
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-tui-atomic-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let fakeAgyScript = """
+        #!\(python)
+        import json, sys
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "agy-live-1", "modelId": "gemini-4-neon-high"}})
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-atomic", in: tmp)
+
+        let nativeAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(model: makeDummyModel(), tools: []),
+            sessionId: "atomic-sess",
+            cwd: tmp.path
+        ))
+        let controller = ExternalRuntimeController(
+            cwd: tmp.path,
+            sessionDirectory: tmp,
+            sessionId: "atomic-sess",
+            driverFactory: { runtime, bin in
+                switch runtime {
+                case .agy:
+                    return AgyDriver(config: AgyDriverConfig(
+                        binary: bin ?? fakeAgy.path,
+                        wireStopHook: false,
+                        materializeSkills: false
+                    ))
+                case .codex:
+                    return UnavailableRuntimeDriver(id: .codex)
+                case .claudeCode:
+                    return FailingOpenRuntimeDriver(id: .claudeCode)
+                default:
+                    return NativeAgentDriver()
+                }
+            },
+            ensureAgyInstalled: { _ in fakeAgy.path },
+            agyAuthStatus: { AgyAuthStatus(source: .hostDefault) }
+        )
+
+        // Start on `.agy`.
+        _ = try await controller.switchRuntime(
+            to: .agy,
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { _ in },
+            onStatus: { _ in }
+        )
+        #expect(controller.activeRuntime == .agy)
+        #expect(await controller.activeSession?.runtimeSessionId == "agy-live-1")
+
+        // 1. Switching to unavailable `.codex` must fail BEFORE closing the live `.agy` session.
+        await #expect(throws: RuntimeError.self) {
+            _ = try await controller.switchRuntime(
+                to: .codex,
+                nativeAgent: nativeAgent,
+                hostTools: [],
+                onEvent: { _ in },
+                onStatus: { _ in }
+            )
+        }
+        #expect(controller.activeRuntime == .agy)
+        #expect(await controller.activeSession?.runtimeSessionId == "agy-live-1")
+
+        // 2. Switching to available `.claudeCode` whose openSession fails must leave `.native` active (never stranded).
+        await #expect(throws: RuntimeError.self) {
+            _ = try await controller.switchRuntime(
+                to: .claudeCode,
+                nativeAgent: nativeAgent,
+                hostTools: [],
+                onEvent: { _ in },
+                onStatus: { _ in }
+            )
+        }
+        #expect(controller.activeRuntime == .native)
+        #expect(controller.activeSession == nil)
+
+        await controller.close()
+    }
+
+    @MainActor
+    @Test("/logout agy closes active agy session and switches back to native")
+    func logoutAgyClosesActiveSession() async throws {
+        guard let python = Self.pythonPath else { return }
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-tui-logout-agy-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let fakeAgyScript = """
+        #!\(python)
+        import json, sys
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "agy-logout-1", "modelId": "gemini-4-neon-high"}})
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-logout", in: tmp)
+        let managedPaths = AgyAuthPaths(rootDir: tmp.appendingPathComponent("runtimes/agy", isDirectory: true))
+        try managedPaths.ensureDirectories()
+        try Data("{\"authenticated\":true}".utf8).write(to: managedPaths.markerFile)
+
+        let nativeAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(model: makeDummyModel(), tools: []),
+            sessionId: "logout-sess",
+            cwd: tmp.path
+        ))
+        let controller = ExternalRuntimeController(
+            cwd: tmp.path,
+            sessionDirectory: tmp,
+            sessionId: "logout-sess",
+            driverFactory: { _, bin in
+                AgyDriver(config: AgyDriverConfig(
+                    binary: bin ?? fakeAgy.path,
+                    wireStopHook: false,
+                    materializeSkills: false
+                ))
+            },
+            ensureAgyInstalled: { _ in fakeAgy.path },
+            agyAuthStatus: { AgyAuthStatus(source: .kwwkManaged(managedPaths)) }
+        )
+
+        _ = try await controller.switchRuntime(
+            to: .agy,
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { _ in },
+            onStatus: { _ in }
+        )
+        #expect(controller.activeRuntime == .agy)
+        #expect(controller.activeSession != nil)
+
+        let modal = ModalHost(renderModalLines: { _ in }, restoreTranscript: {}, requestRender: {})
+        var notifications: [String] = []
+        let ctx = SlashContext(
+            agent: nativeAgent,
+            modal: modal,
+            backgroundManager: BackgroundTaskManager(),
+            sessionId: "logout-sess",
+            notifyBlock: { notifications.append(contentsOf: $0) },
+            commitScrollback: { _ in },
+            refreshTranscript: {}
+        )
+        ctx.externalRuntime = controller
+
+        let store = try OAuthStore(url: tmp.appendingPathComponent("oauth.json"))
+        await performLogout(ctx, "agy", store: store, agyAuthPaths: managedPaths)
+
+        #expect(controller.activeRuntime == .native)
+        #expect(controller.activeSession == nil)
+        #expect(!managedPaths.hasStoredCredentials())
+        #expect(notifications.joined(separator: "\n").contains("switched back to native"))
+
+        await controller.close()
+    }
+
+    @MainActor
+    @Test("Cancelling AskTool aborts an active streaming external runtime turn")
+    func askAbortCancelsExternalStreamingTurn() async throws {
+        guard let python = Self.pythonPath else { return }
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-tui-ask-abort-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let cancelFlagFile = tmp.appendingPathComponent("cancelled.flag")
+        let fakeAgyScript = """
+        #!\(python)
+        import json, sys, threading
+
+        cancel_flag = \(String(reflecting: cancelFlagFile.path))
+        cancelled = threading.Event()
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        def handle_prompt(mid):
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "working..."}}
+            }})
+            cancelled.wait(timeout=10)
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "cancelled"}})
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "agy-abort-1", "modelId": "gemini-4-neon-high"}})
+            elif method == "session/prompt":
+                threading.Thread(target=handle_prompt, args=(mid,), daemon=True).start()
+            elif method == "session/cancel":
+                with open(cancel_flag, "w") as f:
+                    f.write("1")
+                cancelled.set()
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-abort", in: tmp)
+
+        let nativeAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(model: makeDummyModel(), tools: []),
+            sessionId: "abort-sess",
+            cwd: tmp.path
+        ))
+        let controller = ExternalRuntimeController(
+            cwd: tmp.path,
+            sessionDirectory: tmp,
+            sessionId: "abort-sess",
+            driverFactory: { _, bin in
+                AgyDriver(config: AgyDriverConfig(
+                    binary: bin ?? fakeAgy.path,
+                    wireStopHook: false,
+                    materializeSkills: false
+                ))
+            },
+            ensureAgyInstalled: { _ in fakeAgy.path },
+            agyAuthStatus: { AgyAuthStatus(source: .hostDefault) }
+        )
+
+        let renderer = TranscriptRenderer()
+        var turnEnded = false
+        _ = try await controller.switchRuntime(
+            to: .agy,
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { event in
+                controller.applyRuntimeEvent(event, to: renderer)
+                if case .turnEnd = event {
+                    turnEnded = true
+                }
+            },
+            onStatus: { _ in }
+        )
+
+        controller.submit(
+            text: "Start slow turn",
+            images: [],
+            renderer: renderer,
+            onUpdateUI: {},
+            onError: { _ in }
+        )
+
+        let startDeadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while !controller.isStreaming && DispatchTime.now().uptimeNanoseconds < startDeadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(controller.isStreaming)
+
+        let frameStatus = FrameStatusState()
+        let retry = TurnRetryState()
+        var refreshed = false
+        await handleAskAbortRun(
+            externalRuntime: controller,
+            agent: nativeAgent,
+            frameStatus: frameStatus,
+            retry: retry,
+            onRefresh: { refreshed = true }
+        )
+        #expect(refreshed)
+        if case .aborting = frameStatus.mode {
+            // Expected
+        } else {
+            Issue.record("expected frameStatus.mode == .aborting")
+        }
+
+        let endDeadline = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
+        while (!turnEnded || !fm.fileExists(atPath: cancelFlagFile.path)) && DispatchTime.now().uptimeNanoseconds < endDeadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(fm.fileExists(atPath: cancelFlagFile.path))
+        #expect(turnEnded)
+
+        await controller.close()
+    }
+}
+
+private final class TestFlagBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+
+    func get() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return value
+    }
+
+    func set(_ newValue: Bool) {
+        lock.lock()
+        defer { lock.unlock() }
+        value = newValue
+    }
+}
+
+private struct UnavailableRuntimeDriver: RuntimeDriver {
+    let id: RuntimeIdentifier
+    let capabilities = RuntimeCapabilities()
+
+    func isAvailable() async -> Bool { false }
+    func openSession(_ config: RuntimeSessionConfig) async throws -> any RuntimeSession {
+        throw RuntimeError.unavailable(runtime: id.rawValue, reason: "unavailable in test")
+    }
+    func resumeSession(_ resume: RuntimeResumeConfig) async throws -> any RuntimeSession {
+        throw RuntimeError.unavailable(runtime: id.rawValue, reason: "unavailable in test")
+    }
+}
+
+private struct FailingOpenRuntimeDriver: RuntimeDriver {
+    let id: RuntimeIdentifier
+    let capabilities = RuntimeCapabilities()
+
+    func isAvailable() async -> Bool { true }
+    func openSession(_ config: RuntimeSessionConfig) async throws -> any RuntimeSession {
+        throw RuntimeError.processFailed("simulated openSession failure")
+    }
+    func resumeSession(_ resume: RuntimeResumeConfig) async throws -> any RuntimeSession {
+        throw RuntimeError.processFailed("simulated resumeSession failure")
+    }
 }
 #endif

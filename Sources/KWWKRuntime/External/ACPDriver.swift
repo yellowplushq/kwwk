@@ -251,6 +251,9 @@ public final class ACPRuntimeSession: RuntimeSession {
     private func spawnAndOpenACP(preferResume: Bool) async throws {
         let extraEnv = state.withLockedValue { $0.extraEnv }
         var combinedEnv = sessionConfig.environment
+        for removed in driverConfig.envRemovals {
+            combinedEnv.removeValue(forKey: removed)
+        }
         for (k, v) in extraEnv { combinedEnv[k] = v }
 
         let clientConfig = ACPClientConfig(

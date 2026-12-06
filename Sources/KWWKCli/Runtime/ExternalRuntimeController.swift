@@ -27,6 +27,7 @@ final class ExternalRuntimeController {
     private var activeSessionToken: UInt64 = 0
     private var eventUnsubscribe: Unsubscribe?
     private var activePromptTask: Task<Void, Never>?
+    private var pendingChainRecordTask: Task<Void, Never>?
 
     // Per-turn synthetic assistant state for bridging `RuntimeEvent` into `TranscriptRenderer`.
     private var turnText = ""
@@ -70,6 +71,112 @@ final class ExternalRuntimeController {
     /// Rebind the session chain when `/new` or `/resume` rotates the session id.
     func resetSessionChain(sessionDirectory: URL, sessionId: String) {
         sessionChain = RuntimeSessionChain(directory: sessionDirectory, sessionId: sessionId)
+    }
+
+    /// Close any active external session and switch back to `.native` (used by
+    /// `/logout agy` so no live subprocess remains attached to deleted credentials).
+    func disconnectToNative(nativeAgent: Agent) async {
+        await flushPendingChainRecords()
+        await closeOutgoingSession()
+        activeRuntime = .native
+        currentModel = nativeAgent.state.model.id
+        if !nativeAgent.state.tools.contains(where: { $0.name == SessionHistoryTool.toolName }),
+           let historyTool = try? await sessionChain.makeSessionHistoryAgentToolIfNeeded() {
+            var updated = nativeAgent.state.tools
+            updated.append(historyTool)
+            nativeAgent.state.tools = updated
+        }
+        if (try? await sessionChain.isActive()) == true {
+            _ = try? await sessionChain.rollSegment(
+                runtimeId: .native,
+                runtimeSessionId: nativeAgent.sessionId ?? sessionChain.sessionId,
+                model: nativeAgent.state.model.id
+            )
+        }
+    }
+
+    /// Close any active external session and switch back to `.native` before
+    /// `/resume` restores a persisted native transcript.
+    func resetForResumedNativeSession(
+        sessionDirectory: URL,
+        sessionId: String,
+        nativeModelId: String
+    ) async {
+        await flushPendingChainRecords()
+        await closeOutgoingSession()
+        activeRuntime = .native
+        currentModel = nativeModelId
+        sessionChain = RuntimeSessionChain(directory: sessionDirectory, sessionId: sessionId)
+    }
+
+    /// Close any active external session, rebind `sessionChain` to `sessionId`,
+    /// and if an external runtime was active, open a fresh session on that
+    /// runtime. Returns an error notice when reopening fails (leaving `.native`
+    /// active with `activeSession == nil`), or `nil` on success.
+    func resetForNewSession(
+        sessionDirectory: URL,
+        sessionId: String,
+        nativeAgent: Agent,
+        hostTools: [AgentTool],
+        onEvent: @escaping @MainActor (RuntimeEvent) -> Void,
+        onStatus: @escaping @MainActor (String) -> Void
+    ) async -> String? {
+        await flushPendingChainRecords()
+        let wasRuntime = activeRuntime
+        let previousModel = currentModel
+        await closeOutgoingSession()
+        activeRuntime = .native
+        currentModel = nativeAgent.state.model.id
+        sessionChain = RuntimeSessionChain(directory: sessionDirectory, sessionId: sessionId)
+
+        guard wasRuntime != .native else { return nil }
+        do {
+            _ = try await switchRuntime(
+                to: wasRuntime,
+                model: previousModel.isEmpty ? nil : previousModel,
+                nativeAgent: nativeAgent,
+                hostTools: hostTools,
+                onEvent: onEvent,
+                onStatus: onStatus
+            )
+            return nil
+        } catch {
+            activeRuntime = .native
+            activeSession = nil
+            currentModel = nativeAgent.state.model.id
+            return "failed to reopen \(wasRuntime.rawValue) for new session (\(error.displayDescription)) — switched back to native"
+        }
+    }
+
+    /// Record a native TUI user prompt or steer into `sessionChain` when a
+    /// cross-runtime chain is already active (preserving zero-footprint for
+    /// native-only sessions).
+    func recordNativeUserTurnIfChainActive(text: String, model: String) {
+        guard !isExternalActive, !text.isEmpty else { return }
+        enqueueChainRecord(role: .user, text: text, runtimeId: .native, model: model, onlyIfActive: true)
+    }
+
+    /// Record the final native assistant text on `.agentEnd` into `sessionChain`
+    /// when a cross-runtime chain is already active.
+    func recordNativeAssistantTurnIfChainActive(messages: [Message], fallbackModel: String) {
+        guard !isExternalActive else { return }
+        guard let lastAssistant = messages.reversed().compactMap({ msg -> AssistantMessage? in
+            if case .assistant(let assistant) = msg { return assistant }
+            return nil
+        }).first else { return }
+        let finalText = lastAssistant.content.compactMap { block -> String? in
+            if case .text(let t) = block { return t.text }
+            return nil
+        }.joined()
+        guard !finalText.isEmpty else { return }
+        let model = lastAssistant.model.isEmpty ? fallbackModel : lastAssistant.model
+        enqueueChainRecord(role: .assistant, text: finalText, runtimeId: .native, model: model, onlyIfActive: true)
+    }
+
+    /// Wait for any in-flight `RuntimeSessionChain.recordTurn` writes to finish.
+    func flushPendingChainRecords() async {
+        let pending = pendingChainRecordTask
+        await pending?.value
     }
 
     /// Human-friendly display name for a runtime identifier.
@@ -122,16 +229,10 @@ final class ExternalRuntimeController {
         isSwitching = true
         defer { isSwitching = false }
 
-        // Close any outgoing external session cleanly.
-        if let outgoing = activeSession {
-            activeSessionToken &+= 1
-            eventUnsubscribe?()
-            eventUnsubscribe = nil
-            activeSession = nil
-            await outgoing.close()
-        }
+        await flushPendingChainRecords()
 
         if target == .native {
+            await closeOutgoingSession()
             activeRuntime = .native
             currentModel = nativeAgent.state.model.id
             // Expose `session_history` on the native agent if prior cross-runtime
@@ -152,22 +253,9 @@ final class ExternalRuntimeController {
             return true
         }
 
-        // Switching from `.native` (or cold start) to an external runtime:
-        // lazily seed bounded kept turns from native messages if any exist.
-        if activeRuntime == .native {
-            let existingKept = (try? await sessionChain.keptTranscript.count()) ?? 0
-            if existingKept == 0 && !nativeAgent.state.messages.isEmpty {
-                _ = try? await sessionChain.seedFromNativeMessages(
-                    nativeAgent.state.messages,
-                    runtimeSessionId: nativeAgent.sessionId,
-                    model: nativeAgent.state.model.id,
-                    recordNativeSegmentIfEmpty: true
-                )
-            }
-        }
-
-        // For `.agy`, resolve or auto-install the SHA-256 verified binary.
+        // Validate target availability BEFORE tearing down any live outgoing session.
         var binaryOverride: String?
+        var agyUnauthenticated = false
         if target == .agy {
             let resolved = try await ensureAgyInstalled { progress in
                 Task { @MainActor in
@@ -178,12 +266,15 @@ final class ExternalRuntimeController {
             binaryOverride = resolved
 
             let auth = await agyAuthStatus()
-            if !auth.isAuthenticated {
-                activeRuntime = .agy
-                currentModel = model ?? ""
-                onStatus("agy is installed, but not signed in yet — run /login and pick Antigravity CLI (agy)")
-                return true
-            }
+            agyUnauthenticated = !auth.isAuthenticated
+        }
+
+        if agyUnauthenticated {
+            await closeOutgoingSession()
+            activeRuntime = .agy
+            currentModel = model ?? ""
+            onStatus("agy is installed, but not signed in yet — run /login and pick Antigravity CLI (agy)")
+            return true
         }
 
         let driver = driverFactory(target, binaryOverride)
@@ -192,6 +283,29 @@ final class ExternalRuntimeController {
                 runtime: target.rawValue,
                 reason: "CLI executable for '\(target.rawValue)' was not found on PATH"
             )
+        }
+
+        // Switching from `.native` (or cold start) to an external runtime:
+        // lazily seed bounded kept turns from native messages if any exist.
+        let wasNative = activeRuntime == .native
+
+        // Tear down the outgoing session and reset to `.native` before opening
+        // the replacement so an `openSession` failure never leaves a stale
+        // `activeRuntime != .native` with `activeSession == nil`.
+        await closeOutgoingSession()
+        activeRuntime = .native
+        currentModel = nativeAgent.state.model.id
+
+        if wasNative {
+            let existingKept = (try? await sessionChain.keptTranscript.count()) ?? 0
+            if existingKept == 0 && !nativeAgent.state.messages.isEmpty {
+                _ = try? await sessionChain.seedFromNativeMessages(
+                    nativeAgent.state.messages,
+                    runtimeSessionId: nativeAgent.sessionId,
+                    model: nativeAgent.state.model.id,
+                    recordNativeSegmentIfEmpty: true
+                )
+            }
         }
 
         var sessionTools = hostTools
@@ -278,15 +392,14 @@ final class ExternalRuntimeController {
         blocks.append(contentsOf: images.map(UserBlock.image))
         renderer.apply(.messageStart(message: .user(UserMessage(content: blocks))))
 
-        let chain = sessionChain
         let runtime = activeRuntime
         let model = currentModel
 
         if isStreaming {
             queuedSteers.append(text)
             onUpdateUI()
+            enqueueChainRecord(role: .user, text: text, runtimeId: runtime, model: model, onlyIfActive: false)
             Task.detached {
-                _ = try? await chain.recordTurn(role: .user, text: text, runtimeId: runtime, model: model)
                 do {
                     try await session.steer(text)
                 } catch {
@@ -300,13 +413,13 @@ final class ExternalRuntimeController {
 
         isStreaming = true
         onUpdateUI()
+        enqueueChainRecord(role: .user, text: text, runtimeId: runtime, model: model, onlyIfActive: false)
         let handlePromptError: @MainActor @Sendable (String) -> Void = { [weak self] message in
             self?.isStreaming = false
             self?.queuedSteers.removeAll()
             onError(message)
         }
         activePromptTask = Task.detached {
-            _ = try? await chain.recordTurn(role: .user, text: text, runtimeId: runtime, model: model)
             do {
                 try await session.sendPrompt(text, options: RuntimePromptOptions(images: images))
             } catch {
@@ -479,17 +592,13 @@ final class ExternalRuntimeController {
             // so switching back to `.native` (or another runtime) retains context.
             let recordedText = info.finalText ?? turnText
             if !recordedText.isEmpty {
-                let chain = sessionChain
-                let runtime = activeRuntime
-                let model = currentModel
-                Task.detached {
-                    _ = try? await chain.recordTurn(
-                        role: .assistant,
-                        text: recordedText,
-                        runtimeId: runtime,
-                        model: model
-                    )
-                }
+                enqueueChainRecord(
+                    role: .assistant,
+                    text: recordedText,
+                    runtimeId: activeRuntime,
+                    model: currentModel,
+                    onlyIfActive: false
+                )
             }
             return false
         }
@@ -497,6 +606,13 @@ final class ExternalRuntimeController {
 
     /// Tear down any active external session on TUI exit.
     func close() async {
+        await flushPendingChainRecords()
+        await closeOutgoingSession()
+    }
+
+    // MARK: - Private helpers
+
+    private func closeOutgoingSession() async {
         activeSessionToken &+= 1
         activePromptTask?.cancel()
         activePromptTask = nil
@@ -510,7 +626,28 @@ final class ExternalRuntimeController {
         queuedSteers.removeAll()
     }
 
-    // MARK: - Private helpers
+    private func enqueueChainRecord(
+        role: Role,
+        text: String,
+        runtimeId: RuntimeIdentifier,
+        model: String,
+        onlyIfActive: Bool
+    ) {
+        let chain = sessionChain
+        let previous = pendingChainRecordTask
+        pendingChainRecordTask = Task.detached {
+            await previous?.value
+            if onlyIfActive, (try? await chain.isActive()) != true {
+                return
+            }
+            _ = try? await chain.recordTurn(
+                role: role,
+                text: text,
+                runtimeId: runtimeId,
+                model: model
+            )
+        }
+    }
 
     private func ensureAssistantOpen(renderer: TranscriptRenderer) {
         guard !turnAssistantOpen else { return }

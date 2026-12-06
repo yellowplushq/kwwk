@@ -51,6 +51,12 @@ struct SessionCommandContext {
     /// Open the rewind-to-message picker — the same opener double-Esc uses,
     /// so `/rewind` and the key gesture stay behaviorally identical.
     let openRewindSelector: @MainActor @Sendable () -> Void
+    /// Close any active external runtime and return to `.native` before `/resume`
+    /// restores a persisted native transcript.
+    var resetExternalForResume: (@MainActor @Sendable (String, Agent) async -> Void)? = nil
+    /// Close/reset any active external runtime for `/new` (`/clear`) and reopen
+    /// a fresh session on the same external runtime when one was active.
+    var resetExternalForNewSession: (@MainActor @Sendable (String, Agent) async -> String?)? = nil
 }
 
 /// Register the session-lifecycle slash commands. Called from
@@ -108,6 +114,12 @@ func registerSessionSlashCommands(_ registry: SlashCommandRegistry, ctx: Session
                         // into the replacement Agent.
                         goalStore.stop()
                         applyGoalContext()
+
+                        // Close any active external runtime and switch back to `.native`
+                        // before restoring the persisted native transcript.
+                        if let resetExternalForResume = ctx.resetExternalForResume {
+                            await resetExternalForResume(info.id, agent)
+                        }
 
                         // Stop persistence before replacing the Agent so no
                         // outgoing callback can append to the restored file.
@@ -191,6 +203,7 @@ func registerSessionSlashCommands(_ registry: SlashCommandRegistry, ctx: Session
                 sessionStore: sessionStore,
                 agent: agent,
                 replaceSessionAgent: ctx.replaceSessionAgent,
+                resetExternalRuntime: ctx.resetExternalForNewSession,
                 cwd: cwd,
                 attachments: attachments,
                 retry: retry,

@@ -97,12 +97,18 @@ func performLogout(
     let target = args.trimmingCharacters(in: .whitespacesAndNewlines)
     let hasAgyManaged = agyAuthPaths.hasStoredCredentials()
     if target == "agy" {
+        let wasActiveAgy = ctx.externalRuntime?.activeRuntime == .agy
+        if wasActiveAgy, let ext = ctx.externalRuntime {
+            await ext.disconnectToNative(nativeAgent: ctx.agent)
+        }
         do {
             let removed = try await AgyAuthManager(managedPaths: agyAuthPaths).logout()
             if removed {
-                ctx.notify(Style.dimmed("  /logout: removed Antigravity CLI (agy) credentials from \(agyAuthPaths.rootDir.path)"))
+                let suffix = wasActiveAgy ? " and switched back to native" : ""
+                ctx.notify(Style.dimmed("  /logout: removed Antigravity CLI (agy) credentials from \(agyAuthPaths.rootDir.path)\(suffix)"))
             } else {
-                ctx.notify(Style.dimmed("  /logout: no kwwk-managed Antigravity CLI (agy) credentials found"))
+                let suffix = wasActiveAgy ? " (closed active agy session and switched back to native)" : ""
+                ctx.notify(Style.dimmed("  /logout: no kwwk-managed Antigravity CLI (agy) credentials found\(suffix)"))
             }
         } catch {
             ctx.notify(Style.error("  /logout: failed to remove agy credentials: \(error.localizedDescription)"))

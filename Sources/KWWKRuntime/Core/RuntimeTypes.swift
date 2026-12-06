@@ -140,6 +140,13 @@ public struct RuntimeSessionConfig: Sendable {
     public var tools: [AgentTool]
     public var toolPolicies: [String: RuntimeToolPolicy]
     public var toolCallInterceptor: MCPToolCallInterceptor?
+    /// Optional hook invoked 1:1 at the start of every new runtime turn attempt:
+    /// - `NativeAgentSession`: fires on `.agentStart` (mid-turn `steer(_:)` injects
+    ///   into the existing run rather than starting a new `.agentStart`).
+    /// - `ACPRuntimeSession`: fires before the initial prompt, before each mid-turn
+    ///   `steer(_:)` takeover turn, and before each stall-recovery retry.
+    /// - `ClaudeCodeRuntimeSession` and `CodexRuntimeSession`: fires before every
+    ///   `sendPrompt(_:options:)` and `steer(_:)` invocation.
     public var onTurnStart: (@Sendable () async -> Void)?
     public var mcpBudget: MCPToolBudgetConfig?
     public var environment: [String: String]

@@ -110,6 +110,7 @@ func performNewSession(
     sessionStore: SessionStore,
     agent: Agent,
     replaceSessionAgent: (@MainActor @Sendable (String, [Message]) async -> Agent)? = nil,
+    resetExternalRuntime: (@MainActor @Sendable (String, Agent) async -> String?)? = nil,
     cwd: String,
     attachments: AttachmentStore,
     retry: TurnRetryState,
@@ -136,6 +137,7 @@ func performNewSession(
         agent.state.messages = []
         sessionAgent = agent
     }
+    let externalResetNotice = await resetExternalRuntime?(newId, sessionAgent)
     let recorder = SessionRecorder(
         store: sessionStore,
         sessionId: newId,
@@ -163,11 +165,15 @@ func performNewSession(
         frame.input.value = ""
     }
 
-    commit([
+    var lines = [
         "",
         Theme.borderText(String(repeating: "─", count: max(8, width - 2))),
         Theme.accentText("✦ new session \(newId.prefix(8))", bold: false),
-    ])
+    ]
+    if let externalResetNotice, !externalResetNotice.isEmpty {
+        lines.append(Style.error("  /new: \(externalResetNotice)"))
+    }
+    commit(lines)
 
     recompute()
     updateStatus()

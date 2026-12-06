@@ -923,6 +923,182 @@ struct ExternalRuntimeTests {
         #expect(events.contains(where: { if case .thinkingDelta("thinking") = $0 { return true }; return false }))
         #expect(events.contains(where: { if case .textDelta("Codex reply ok") = $0 { return true }; return false }))
     }
+
+    @Test("ACPDriver strips driverConfig.envRemovals even when passed in sessionConfig.environment, including GOOGLE_CLOUD_PROJECT")
+    func acpDriverEnforcesEnvRemovalsOverSessionEnvironment() async throws {
+        guard let python = Self.pythonPath else { return }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-agy-env-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let fakeAgyScript = """
+        #!\(python)
+        import json, os, sys
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "env-check-1", "modelId": "gemini-4-neon-high"}})
+            elif method == "session/prompt":
+                leaked = [k for k in ("GEMINI_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT", "AGY_ADC_AUTH") if k in os.environ]
+                kept = os.environ.get("CUSTOM_SAFE_ENV", "")
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": json.dumps({"leaked": leaked, "kept": kept})}}
+                }})
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-env", in: tmp)
+
+        #expect(AgyAuthManager.conflictingAuthEnvKeys.contains("GOOGLE_CLOUD_PROJECT"))
+        #expect(AgyAuthManager.conflictingAuthEnvKeys.contains("GEMINI_API_KEY"))
+        #expect(AgyAuthManager.conflictingAuthEnvKeys.contains("GOOGLE_APPLICATION_CREDENTIALS"))
+        #expect(AgyAuthManager.conflictingAuthEnvKeys.contains("AGY_ADC_AUTH"))
+
+        let driver = AgyDriver(config: AgyDriverConfig(
+            binary: fakeAgy.path,
+            wireStopHook: false,
+            materializeSkills: false
+        ))
+        let session = try await driver.openSession(RuntimeSessionConfig(
+            cwd: tmp.path,
+            model: "gemini-4-neon-high",
+            environment: [
+                "GEMINI_API_KEY": "should-be-stripped",
+                "GOOGLE_APPLICATION_CREDENTIALS": "/tmp/should-be-stripped.json",
+                "GOOGLE_CLOUD_PROJECT": "should-be-stripped-project",
+                "AGY_ADC_AUTH": "1",
+                "CUSTOM_SAFE_ENV": "preserved-value",
+            ]
+        ))
+
+        let outputBox = NIOLockedValueBox<String>("")
+        let consumer = Task {
+            do {
+                for try await ev in session.events {
+                    if case .textDelta(let d) = ev {
+                        outputBox.withLockedValue { $0 += d }
+                    }
+                }
+            } catch {}
+        }
+
+        try await session.sendPrompt("check env")
+        await session.close()
+        await consumer.value
+
+        let parsed = try JSONDecoder().decode(JSONValue.self, from: Data(outputBox.withLockedValue({ $0 }).utf8))
+        #expect(parsed["leaked"] == .array([]))
+        #expect(parsed["kept"] == .string("preserved-value"))
+    }
+
+    @Test("AgyAuthManager browser shim captures URL past flags and queryUsage surfaces CancellationError when cancelled")
+    func agyBrowserShimFlagsAndQueryUsageCancellation() async throws {
+        guard let python = Self.pythonPath else { return }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-agy-polish-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let fakeAgyScript = """
+        #!\(python)
+        import http.server, json, os, subprocess, sys, threading, time
+
+        args = sys.argv[1:]
+        if "-p" in args and "/usage" in args:
+            time.sleep(30)
+            sys.exit(0)
+
+        app_data_dir = args[args.index("--app-data-dir") + 1]
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "authenticate":
+                done = threading.Event()
+                class Handler(http.server.BaseHTTPRequestHandler):
+                    def do_GET(self):
+                        self.send_response(200)
+                        self.end_headers()
+                        self.wfile.write(b"ok")
+                        done.set()
+                    def log_message(self, *a): pass
+                srv = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+                port = srv.server_address[1]
+                t = threading.Thread(target=srv.handle_request, daemon=True)
+                t.start()
+                auth_url = f"https://accounts.example.test/flags-oauth?redirect_uri=http://127.0.0.1:{port}/cb"
+                # Pass leading flags before URL to verify shim scans "$@" for http(s)://
+                subprocess.Popen(["open", "-g", "--background", auth_url])
+                done.wait(timeout=10)
+                srv.server_close()
+                with open(os.path.join(app_data_dir, "antigravity-oauth-token"), "wb") as f:
+                    f.write(b'{"oauth":"ok"}')
+                send({"jsonrpc": "2.0", "id": mid, "result": {"authenticated": True}})
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-polish", in: tmp)
+        let managedPaths = AgyAuthPaths(rootDir: tmp.appendingPathComponent("managed", isDirectory: true))
+        let authManager = AgyAuthManager(binary: fakeAgy.path, managedPaths: managedPaths)
+
+        let capturedURLBox = NIOLockedValueBox<URL?>(nil)
+        _ = try await authManager.loginWithBrowser(
+            authorizeURLTimeoutMs: 10_000,
+            completionTimeoutMs: 15_000
+        ) { url in
+            capturedURLBox.withLockedValue { $0 = url }
+            if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+               let redirectRaw = comps.queryItems?.first(where: { $0.name == "redirect_uri" })?.value,
+               let cbURL = URL(string: redirectRaw + "?code=ok") {
+                if let (_, stream) = try? await URLSessionHTTPClient().stream(
+                    url: cbURL,
+                    method: "GET",
+                    headers: [:],
+                    body: nil,
+                    cancellation: nil,
+                    timeoutSeconds: 10
+                ) {
+                    do { for try await _ in stream {} } catch {}
+                }
+            }
+        }
+        #expect(capturedURLBox.withLockedValue({ $0 })?.absoluteString.contains("accounts.example.test/flags-oauth") == true)
+
+        // Cancelling queryUsage must throw CancellationError, not RuntimeError.timeout.
+        let usageTask = Task {
+            try await authManager.queryUsage(timeoutMs: 10_000)
+        }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        usageTask.cancel()
+        do {
+            _ = try await usageTask.value
+            Issue.record("expected CancellationError from cancelled queryUsage")
+        } catch is CancellationError {
+            // Expected!
+        } catch {
+            Issue.record("expected CancellationError, got \(error)")
+        }
+    }
 }
 
 #endif
