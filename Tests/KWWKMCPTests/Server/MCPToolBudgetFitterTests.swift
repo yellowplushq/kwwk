@@ -221,4 +221,25 @@ struct MCPToolBudgetFitterTests {
         #expect(exposedNames.contains("pin_two"))
         #expect(fit.overflowTools.map(\.name) == ["extra_unpinned"])
     }
+
+    @Test("searchOverflow defaults to 5 results and filters low-relevance BM25 noise")
+    func searchOverflowDefaultLimitAndThreshold() {
+        let fitter = MCPToolBudgetFitter()
+        let meta = fitter.makeMetaTools()
+        let searchMeta = meta.first { $0.name == "tool_search" }
+        #expect(searchMeta?.inputSchema["properties"]?["limit"]?["description"] == .string("Max tools to return (default 5)"))
+
+        let many = (1...8).map { MCPTool(name: "github_issue_\($0)", description: "Manage GitHub issue \($0)") }
+        #expect(fitter.searchOverflow(query: "github issue", in: many).count == 5)
+
+        let mixed = [
+            MCPTool(name: "list_schedules", description: "List scheduled tasks"),
+            MCPTool(name: "create_schedule", description: "Create a scheduled task"),
+            MCPTool(name: "list_projects", description: "List all projects"),
+            MCPTool(name: "list_models", description: "List available models"),
+            MCPTool(name: "bot_list_channels", description: "List chat channels"),
+        ]
+        let matches = fitter.searchOverflow(query: "list schedules", in: mixed)
+        #expect(Set(matches.map(\.name)) == ["list_schedules", "create_schedule"])
+    }
 }

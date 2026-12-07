@@ -1,5 +1,6 @@
 import Crypto
 import Foundation
+import KWWKAgent
 import KWWKAI
 import NIO
 import NIOConcurrencyHelpers
@@ -630,7 +631,7 @@ public final class MCPLoopbackServer: Sendable {
         if case .int(let n)? = arguments["limit"], n > 0 {
             limit = min(n, 50)
         } else {
-            limit = 10
+            limit = defaultToolSearchLimit
         }
         let fitter = MCPToolBudgetFitter(config: config)
         let matches = fitter.searchOverflow(query: query, in: fitResult.overflowTools, limit: limit)

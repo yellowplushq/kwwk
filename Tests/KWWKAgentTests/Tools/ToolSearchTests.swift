@@ -70,6 +70,93 @@ struct ToolSearchRankingTests {
         )
         #expect(matches.map(\.name) == ["mcp__db__run"])
     }
+
+    @Test("BM25 relative-score threshold drops unrelated generic-verb tail matches")
+    func relativeScoreThresholdFiltersNoise() {
+        let tools = [
+            namedTool("list_schedules", "List scheduled tasks for this project or team"),
+            namedTool("create_schedule", "Create a new scheduled task with cron expression"),
+            namedTool("update_schedule", "Update an existing scheduled task"),
+            namedTool("delete_schedule", "Delete a scheduled task by ID"),
+            namedTool("list_models", "List available AI models for agents"),
+            namedTool("set_model", "Change the AI model used by an agent"),
+            namedTool("list_projects", "List all projects in this workspace"),
+            namedTool("list_team_members", "List all human and agent members in the team"),
+            namedTool("bot_list_channels", "List chat channels the bot can access"),
+            namedTool("list_agent_templates", "List available agent templates"),
+            namedTool("connection", "Manage external MCP server connections and list integrations"),
+            namedTool("update_profile", "Update agent profile settings and list display fields"),
+        ]
+        let documents = tools.map(ToolSearchDocument.init(tool:))
+
+        let scheduleMatches = ToolSearchRanker().rank(query: "list schedules", documents: documents, limit: 10)
+        #expect(Set(scheduleMatches.map(\.name)) == [
+            "list_schedules", "create_schedule", "update_schedule", "delete_schedule",
+        ])
+
+        let modelMatches = ToolSearchRanker().rank(query: "list models", documents: documents, limit: 10)
+        #expect(Set(modelMatches.map(\.name)) == ["list_models", "set_model"])
+
+        // Disabling the threshold restores all positive-score tail hits.
+        let unfiltered = ToolSearchRanker(minRelativeScore: 0).rank(query: "list schedules", documents: documents, limit: 10)
+        #expect(unfiltered.count > scheduleMatches.count)
+    }
+
+    @Test("default tool_search limit is 5 and repeat searches do not slide into unrelated tail tools")
+    func defaultLimitAndRepeatSearchGuard() async throws {
+        #expect(defaultToolSearchLimit == 5)
+
+        let catalog = ToolCatalog()
+        catalog.setTools([
+            namedTool("list_schedules", "List scheduled tasks for this project"),
+            namedTool("create_schedule", "Create a new scheduled task with cron"),
+            namedTool("update_schedule", "Update an existing scheduled task"),
+            namedTool("delete_schedule", "Delete a scheduled task"),
+            namedTool("list_projects", "List all projects in this workspace"),
+            namedTool("list_models", "List available AI models"),
+            namedTool("list_team_members", "List team members"),
+            namedTool("list_agent_templates", "List agent templates"),
+            namedTool("bot_list_channels", "List chat channels"),
+            namedTool("connection", "Manage external connections and list integrations"),
+            namedTool("open_preview", "Open a live preview URL"),
+            namedTool("voice_call_user", "Start a voice call"),
+        ])
+        let search = catalog.searchTool
+
+        // First search loads only the 4 schedule tools, not unrelated list_* tools.
+        let first = try await search.execute("s1", ["query": "list schedules"], nil, nil)
+        guard case .object(let firstDetails)? = first.details,
+              case .array(let firstLoaded)? = firstDetails["loaded"] else {
+            throw TestFailure()
+        }
+        #expect(Set(firstLoaded.compactMap { if case .string(let s) = $0 { return s }; return nil }) == [
+            "list_schedules", "create_schedule", "update_schedule", "delete_schedule",
+        ])
+
+        // Repeating the same query must report already-loaded matches rather than
+        // sliding down into unrelated list_* tools.
+        let second = try await search.execute("s2", ["query": "list schedules"], nil, nil)
+        guard case .object(let secondDetails)? = second.details,
+              case .array(let secondLoaded)? = secondDetails["loaded"],
+              case .array(let alreadyLoaded)? = secondDetails["alreadyLoaded"] else {
+            throw TestFailure()
+        }
+        #expect(secondLoaded.isEmpty)
+        #expect(Set(alreadyLoaded.compactMap { if case .string(let s) = $0 { return s }; return nil }) == [
+            "list_schedules", "create_schedule", "update_schedule", "delete_schedule",
+        ])
+        #expect(catalog.tools.count == 4)
+
+        // With >5 equally relevant tools, default limit caps each load at 5, and a
+        // follow-up search loads the remaining relevant tools cleanly.
+        let manyCatalog = ToolCatalog()
+        manyCatalog.setTools((1...7).map { namedTool("mcp__gh__issue_\($0)", "Manage GitHub issue \($0)") })
+        let manySearch = manyCatalog.searchTool
+        _ = try await manySearch.execute("m1", ["query": "github issue"], nil, nil)
+        #expect(manyCatalog.tools.count == defaultToolSearchLimit)
+        _ = try await manySearch.execute("m2", ["query": "github issue"], nil, nil)
+        #expect(manyCatalog.tools.count == 7)
+    }
 }
 
 @Suite("Tool catalog and transcript tool changes")

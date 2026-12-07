@@ -139,13 +139,23 @@ struct ToolCatalogLifecycleTests {
         }
         #expect(names.count == 2)
 
-        let again = try await search.execute("s2", ["query": "cloudflare docs"], nil, nil)
-        guard case .text(let text)? = again.content.first else { throw CancellationError() }
-        #expect(text.text == "Already loaded (call directly): mcp__cloudflare__docs, mcp__cloudflare__workers_list"
+        let againAll = try await search.execute("s2", ["query": "cloudflare"], nil, nil)
+        guard case .text(let textAll)? = againAll.content.first else { throw CancellationError() }
+        #expect(textAll.text == "Already loaded (call directly): mcp__cloudflare__docs, mcp__cloudflare__workers_list"
             + "\n\nNot connected: linear_work (requires authorization)")
-        #expect(again.details == .object([
+        #expect(againAll.details == .object([
             "loaded": .array([]),
             "alreadyLoaded": .array([.string("mcp__cloudflare__docs"), .string("mcp__cloudflare__workers_list")]),
+        ]))
+
+        // A specific query only reports the high-relevance loaded match.
+        let againDocs = try await search.execute("s2b", ["query": "cloudflare docs"], nil, nil)
+        guard case .text(let textDocs)? = againDocs.content.first else { throw CancellationError() }
+        #expect(textDocs.text == "Already loaded (call directly): mcp__cloudflare__docs"
+            + "\n\nNot connected: linear_work (requires authorization)")
+        #expect(againDocs.details == .object([
+            "loaded": .array([]),
+            "alreadyLoaded": .array([.string("mcp__cloudflare__docs")]),
         ]))
         #expect(catalog.loadedMatches(query: "docs", limit: 1) == ["mcp__cloudflare__docs"])
         // Nothing new was loaded.

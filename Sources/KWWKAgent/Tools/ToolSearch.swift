@@ -47,12 +47,25 @@ public struct ToolSearchDocument: Sendable, Hashable {
 /// Okapi BM25 over tool metadata, ported from pi's tool-search extension.
 /// Ties keep document order.
 public struct ToolSearchRanker: Sendable {
+    /// Default minimum BM25 score relative to the top match (`0...1`).
+    /// Drops weak tail hits (for example, unrelated `list_*` tools that only
+    /// match a generic verb in `"list schedules"`).
+    public static let defaultMinRelativeScore: Double = 0.45
+
     public var k1: Double
     public var b: Double
+    /// Minimum BM25 score relative to the highest-scoring match (`0...1`).
+    /// `0` disables relative-score filtering.
+    public var minRelativeScore: Double
 
-    public init(k1: Double = 1.2, b: Double = 0.75) {
+    public init(
+        k1: Double = 1.2,
+        b: Double = 0.75,
+        minRelativeScore: Double = Self.defaultMinRelativeScore
+    ) {
         self.k1 = k1
         self.b = b
+        self.minRelativeScore = min(max(minRelativeScore, 0), 1)
     }
 
     public struct Match: Sendable, Hashable {
@@ -87,8 +100,13 @@ public struct ToolSearchRanker: Sendable {
             }
             if score > 0 { matches.append((index, Match(name: document.name, score: score))) }
         }
-        return matches
-            .sorted { $0.match.score != $1.match.score ? $0.match.score > $1.match.score : $0.index < $1.index }
+        let sorted = matches.sorted {
+            $0.match.score != $1.match.score ? $0.match.score > $1.match.score : $0.index < $1.index
+        }
+        guard let topScore = sorted.first?.match.score else { return [] }
+        let cutoff = minRelativeScore > 0 ? topScore * minRelativeScore : 0
+        return sorted
+            .filter { $0.match.score >= cutoff }
             .prefix(limit)
             .map(\.match)
     }
@@ -415,18 +433,29 @@ public final class ToolCatalog: Sendable {
         }
     }
 
-    /// Rank the registered tools that are not loaded yet and load the matches.
+    /// Rank the registered tools and load the unloaded matches.
+    /// Ranks across all registered tools (loaded and unloaded) so already-loaded
+    /// strong matches still anchor IDF and the relative-score threshold, preventing
+    /// repeat searches from sliding down into unrelated low-score tail tools.
     public func search(query: String, limit: Int, cancellation: CancellationHandle? = nil) async -> [AgentTool] {
+        guard limit > 0 else { return [] }
         await registry.prepare(cancellation)
         if cancellation?.isCancelled == true { return [] }
         let shared = registryState
         return state.withLockedValue { state in
             state.pruneRemoved(removedAt: shared.removedAt)
             let loadedNames = Set(state.loaded.map(\.name))
-            let candidates = shared.tools.filter { !loadedNames.contains($0.name) }
-            let byName = Dictionary(candidates.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
+            var seenNames = Set<String>()
+            let uniqueTools = shared.tools.filter { seenNames.insert($0.name).inserted }
+            let byName = Dictionary(uniqueTools.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
             let matches = ToolSearchRanker()
-                .rank(query: query, documents: candidates.map(ToolSearchDocument.init(tool:)), limit: limit)
+                .rank(
+                    query: query,
+                    documents: uniqueTools.map(ToolSearchDocument.init(tool:)),
+                    limit: uniqueTools.count
+                )
+                .filter { !loadedNames.contains($0.name) }
+                .prefix(limit)
                 .compactMap { byName[$0.name] }
             state.loaded.append(contentsOf: matches.map { Loaded(name: $0.name, epoch: shared.epoch) })
             return matches
@@ -482,7 +511,7 @@ func unavailableNote(_ sources: [ToolSourceStatus]) -> String? {
 }
 
 public let toolSearchToolName = "tool_search"
-public let defaultToolSearchLimit = 8
+public let defaultToolSearchLimit = 5
 
 /// Description kept static so it never changes as tools are registered,
 /// which would invalidate the prompt cache.
