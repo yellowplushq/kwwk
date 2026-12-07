@@ -58,7 +58,7 @@ struct RuntimeNoticeFailureClassifierTests {
 
 #if os(macOS) || os(Linux)
 
-@Suite("External CLI, ACP, Agy, ClaudeCode, and Codex runtimes")
+@Suite("External CLI, ACP, Agy, ClaudeCode, and Codex runtimes", .serialized)
 struct ExternalRuntimeTests {
     private static var pythonPath: String? {
         for candidate in ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
