@@ -134,22 +134,11 @@ final class ExternalRuntimeController {
         if target == .native {
             activeRuntime = .native
             currentModel = nativeAgent.state.model.id
-            // Automatically merge any cross-runtime turns recorded while on
-            // external runtimes directly into `nativeAgent.state.messages` so
-            // continuity lives in the runtime layer with zero extra tools.
-            if (try? await sessionChain.hasPriorCrossRuntimeHistory()) == true {
-                let deltaOffset = nativeAgent.state.messages.isEmpty
-                    ? nil
-                    : (try? await sessionChain.deltaStartIndexForNativeReturn())
-                if let handoffMessages = try? await sessionChain.buildNativeHandoffMessages(
-                    model: nativeAgent.state.model,
-                    afterIndex: deltaOffset
-                ), !handoffMessages.isEmpty {
-                    nativeAgent.state.messages = RuntimeContextHandoff.mergeNativeMessages(
-                        existing: nativeAgent.state.messages,
-                        handoff: handoffMessages
-                    )
-                }
+            // Reload the canonical `SessionStore` transcript directly into
+            // `nativeAgent.state.messages` — zero synthetic handoff, zero extra tools.
+            if let canonicalMessages = try? await sessionChain.loadNativeContextMessages(),
+               !canonicalMessages.isEmpty {
+                nativeAgent.state.messages = canonicalMessages
             }
             if (try? await sessionChain.isActive()) == true {
                 _ = try? await sessionChain.rollSegment(
@@ -162,17 +151,17 @@ final class ExternalRuntimeController {
         }
 
         // Switching from `.native` (or cold start) to an external runtime:
-        // lazily seed bounded kept turns from native messages if any exist.
-        if activeRuntime == .native {
-            let existingKept = (try? await sessionChain.keptTranscript.count()) ?? 0
-            if existingKept == 0 && !nativeAgent.state.messages.isEmpty {
-                _ = try? await sessionChain.seedFromNativeMessages(
-                    nativeAgent.state.messages,
-                    runtimeSessionId: nativeAgent.sessionId,
-                    model: nativeAgent.state.model.id,
-                    recordNativeSegmentIfEmpty: true
-                )
-            }
+        // ensure any in-memory native messages are flushed to the canonical
+        // `SessionStore` before opening the external session.
+        if activeRuntime == .native, !nativeAgent.state.messages.isEmpty {
+            _ = try? await sessionChain.syncNativeMessages(
+                nativeAgent.state.messages,
+                cwd: cwd,
+                runtimeSessionId: nativeAgent.sessionId,
+                model: nativeAgent.state.model.id,
+                provider: nativeAgent.state.model.provider,
+                recordNativeSegmentIfEmpty: true
+            )
         }
 
         // For `.agy`, resolve or auto-install the SHA-256 verified binary.
@@ -203,7 +192,7 @@ final class ExternalRuntimeController {
             )
         }
 
-        let initialHandoff = try? await sessionChain.buildInlineHandoffPrompt()
+        let initialHandoff = try? await sessionChain.buildExternalHandoffPrompt()
         let requestedModel = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let config = RuntimeSessionConfig(
             sessionId: sessionChain.sessionId,

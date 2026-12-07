@@ -924,36 +924,26 @@ struct ExternalRuntimeTests {
         #expect(events.contains(where: { if case .textDelta("Codex reply ok") = $0 { return true }; return false }))
     }
 
-    @Test("AgyDriver writes official Antigravity hooks.json into <cwd>/.agent/hooks.json, merges user hooks, and cleans up safely")
-    func agyStopHookSchemaAndWorkspaceMerge() async throws {
+    @Test("AgyDriver writes env-var Stop hook and skills into isolated temp geminiDir/config (zero workspace pollution, zero plaintext token), and explicit hooksConfigPath merges safely")
+    func agyStopHookSchemaAndIsolatedWorkspace() async throws {
         guard let python = Self.pythonPath else { return }
         let tmp = FileManager.default.temporaryDirectory
             .appendingPathComponent("kwwk-agy-hooks-\(UUID().uuidString.lowercased())", isDirectory: true)
-        let agentDir = tmp.appendingPathComponent(".agent", isDirectory: true)
+        let workspace = tmp.appendingPathComponent("workspace", isDirectory: true)
+        let skillsSrc = tmp.appendingPathComponent("skills-src", isDirectory: true)
+        let skillOne = skillsSrc.appendingPathComponent("my-skill", isDirectory: true)
         let fm = FileManager.default
-        try fm.createDirectory(at: agentDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try fm.createDirectory(at: skillOne, withIntermediateDirectories: true)
+        try "---\nname: my-skill\ndescription: demo\n---\nBody".write(
+            to: skillOne.appendingPathComponent("SKILL.md"),
+            atomically: true,
+            encoding: .utf8
+        )
         defer { try? fm.removeItem(at: tmp) }
 
-        // Pre-existing user hook must be preserved across open + close.
-        let hooksURL = agentDir.appendingPathComponent("hooks.json")
-        let userHooks = """
-        {
-          "user-lint": {
-            "PostToolUse": [
-              {
-                "matcher": "run_command",
-                "hooks": [
-                  { "type": "command", "command": "echo lint" }
-                ]
-              }
-            ]
-          }
-        }
-        """
-        try userHooks.write(to: hooksURL, atomically: true, encoding: .utf8)
-
-        // Verify schema helper directly.
-        let built = AgyDriver.buildStopHooksJSON(callbackURL: "http://127.0.0.1:9999/hooks/stop", bearerToken: "tok-123")
+        // Verify schema helper uses env vars with zero plaintext bearer token on disk.
+        let built = AgyDriver.buildStopHooksJSON()
         guard case .object(let top) = built,
               case .object(let hookObj)? = top[AgyDriver.stopHookEntryKey],
               case .array(let stopHandlers)? = hookObj["Stop"],
@@ -964,6 +954,8 @@ struct ExternalRuntimeTests {
         }
         #expect(top["hooks"] == nil)
         #expect(firstHandler["type"] == .string("command"))
+        #expect(cmd.contains("$KWWK_AGY_STOP_CALLBACK_URL"))
+        #expect(cmd.contains("$KWWK_AGY_STOP_CALLBACK_TOKEN"))
         #expect(cmd.contains("--data-binary @-"))
         #expect(cmd.contains("printf '{}'"))
 
@@ -973,9 +965,18 @@ struct ExternalRuntimeTests {
         #expect(AgyDriver.parseStopHookFullyIdle(from: Data(#"{"event":"Stop"}"#.utf8)) == true)
         #expect(AgyDriver.parseStopHookFullyIdle(from: Data()) == true)
 
+        let envDump = tmp.appendingPathComponent("env.json")
         let fakeAgyScript = """
         #!\(python)
         import json, os, sys, urllib.request
+
+        with open(\(String(reflecting: envDump.path)), "w") as f:
+            json.dump({
+                "gemini_dir": os.environ.get("GEMINI_CLI_HOME"),
+                "hooks_file": os.environ.get("KWWK_AGY_HOOKS_FILE"),
+                "token": os.environ.get("KWWK_AGY_STOP_CALLBACK_TOKEN"),
+                "args": sys.argv[1:],
+            }, f)
 
         def send(obj):
             sys.stdout.write(json.dumps(obj) + "\\n")
@@ -1008,10 +1009,8 @@ struct ExternalRuntimeTests {
             elif method == "session/prompt":
                 text = " ".join(p.get("text", "") for p in params.get("prompt", []) if p.get("type") == "text")
                 if "NO_HOOK" in text:
-                    # Intentionally do NOT invoke Stop hook — driver must fail open after grace window.
                     send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
                 elif "BUSY_THEN_IDLE" in text:
-                    # Report fullyIdle=false synchronously before returning; driver must stay busy past grace window.
                     post_stop({"fullyIdle": False, "terminationReason": "NO_TOOL_CALL"})
                     send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
                 elif "SEND_IDLE" in text:
@@ -1019,46 +1018,94 @@ struct ExternalRuntimeTests {
                     send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
         """
         let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-hooks", in: tmp)
-        let driver = AgyDriver(config: AgyDriverConfig(
+
+        // Part A: Default ephemeral temp geminiDir (no hooksConfigPath, no geminiDir):
+        // MUST NOT create `<workspace>/.agent/` at all, and MUST clean up temp dir on close!
+        let defaultDriver = AgyDriver(config: AgyDriverConfig(
             binary: fakeAgy.path,
             wireStopHook: true,
-            materializeSkills: false,
+            materializeSkills: true,
             stopHookGraceSeconds: 0.15
         ))
+        let defaultSession = try await defaultDriver.openSession(RuntimeSessionConfig(
+            cwd: workspace.path,
+            model: "gemini-4-neon-high",
+            skillDirectories: [skillsSrc.path]
+        ))
 
-        let session = try await driver.openSession(RuntimeSessionConfig(cwd: tmp.path, model: "gemini-4-neon-high"))
+        // Workspace stays completely clean (zero `.agent/` directory).
+        #expect(!fm.fileExists(atPath: workspace.appendingPathComponent(".agent").path))
 
-        // <cwd>/.agent/hooks.json must contain BOTH user-lint and kwwk-stop.
-        let mergedData = try Data(contentsOf: hooksURL)
-        let merged = try JSONSerialization.jsonObject(with: mergedData) as? [String: Any]
-        #expect(merged?["user-lint"] != nil)
-        #expect(merged?[AgyDriver.stopHookEntryKey] != nil)
+        let dumped = try JSONSerialization.jsonObject(with: try Data(contentsOf: envDump)) as? [String: Any]
+        let isolatedGemini = try #require(dumped?["gemini_dir"] as? String)
+        let hooksFilePath = try #require(dumped?["hooks_file"] as? String)
+        let liveToken = try #require(dumped?["token"] as? String)
+        #expect(hooksFilePath == URL(fileURLWithPath: isolatedGemini).appendingPathComponent("config/hooks.json").path)
+        // Skills were materialized inside `<isolatedGemini>/config/skills/my-skill/SKILL.md`.
+        #expect(fm.fileExists(atPath: URL(fileURLWithPath: isolatedGemini).appendingPathComponent("config/skills/my-skill/SKILL.md").path))
+        // `hooks.json` on disk MUST NOT contain the plaintext bearer token!
+        let hooksRawText = try String(contentsOfFile: hooksFilePath, encoding: .utf8)
+        #expect(!hooksRawText.contains(liveToken))
+        #expect(hooksRawText.contains("$KWWK_AGY_STOP_CALLBACK_TOKEN"))
 
         // 1. Missing Stop hook fails open after grace window instead of deadlocking forever.
-        try await session.sendPrompt("NO_HOOK")
+        try await defaultSession.sendPrompt("NO_HOOK")
         try? await Task.sleep(nanoseconds: 250_000_000)
-        let idleAfterGrace = await session.idleCheck()
+        let idleAfterGrace = await defaultSession.idleCheck()
         #expect(idleAfterGrace.isIdle)
         #expect(idleAfterGrace.stopHookIdle == true)
 
         // 2. Explicit fullyIdle=false keeps session busy even past grace window until fullyIdle=true arrives.
-        try await session.sendPrompt("BUSY_THEN_IDLE")
+        try await defaultSession.sendPrompt("BUSY_THEN_IDLE")
         try? await Task.sleep(nanoseconds: 250_000_000)
-        let stillBusy = await session.idleCheck()
+        let stillBusy = await defaultSession.idleCheck()
         #expect(!stillBusy.isIdle)
         #expect(stillBusy.stopHookIdle == false)
         #expect(stillBusy.detail == "awaiting_stop_hook")
 
         // 3. Subsequent fullyIdle=true releases idleCheck immediately.
-        try await session.sendPrompt("SEND_IDLE")
-        let idleNow = await session.idleCheck()
+        try await defaultSession.sendPrompt("SEND_IDLE")
+        let idleNow = await defaultSession.idleCheck()
         #expect(idleNow.isIdle)
         #expect(idleNow.stopHookIdle == true)
 
-        // 4. Closing removes only kwwk-stop and leaves user-lint untouched.
-        await session.close()
-        let cleanedData = try Data(contentsOf: hooksURL)
-        let cleaned = try JSONSerialization.jsonObject(with: cleanedData) as? [String: Any]
+        await defaultSession.close()
+        // Ephemeral temp dir is removed cleanly on close.
+        #expect(!fm.fileExists(atPath: isolatedGemini))
+
+        // Part B: Explicit `hooksConfigPath` merges pre-existing user hooks and removes only kwwk-stop on close.
+        let explicitHooksURL = tmp.appendingPathComponent("custom-hooks/hooks.json")
+        try fm.createDirectory(at: explicitHooksURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let userHooks = """
+        {
+          "user-lint": {
+            "PostToolUse": [
+              {
+                "matcher": "run_command",
+                "hooks": [
+                  { "type": "command", "command": "echo lint" }
+                ]
+              }
+            ]
+          }
+        }
+        """
+        try userHooks.write(to: explicitHooksURL, atomically: true, encoding: .utf8)
+        let explicitDriver = AgyDriver(config: AgyDriverConfig(
+            binary: fakeAgy.path,
+            wireStopHook: true,
+            hooksConfigPath: explicitHooksURL,
+            materializeSkills: false
+        ))
+        let explicitSession = try await explicitDriver.openSession(RuntimeSessionConfig(
+            cwd: workspace.path,
+            model: "gemini-4-neon-high"
+        ))
+        let merged = try JSONSerialization.jsonObject(with: try Data(contentsOf: explicitHooksURL)) as? [String: Any]
+        #expect(merged?["user-lint"] != nil)
+        #expect(merged?[AgyDriver.stopHookEntryKey] != nil)
+        await explicitSession.close()
+        let cleaned = try JSONSerialization.jsonObject(with: try Data(contentsOf: explicitHooksURL)) as? [String: Any]
         #expect(cleaned?["user-lint"] != nil)
         #expect(cleaned?[AgyDriver.stopHookEntryKey] == nil)
     }

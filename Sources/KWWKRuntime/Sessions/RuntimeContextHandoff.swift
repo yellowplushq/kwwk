@@ -1,142 +1,195 @@
 import Foundation
 import KWWKAI
 
-/// Budget controlling how much prior cross-runtime history `KWWKRuntime`
-/// automatically loads when rolling into a new runtime segment without a
-/// resumable native session.
+/// Budget controlling how much prior conversation context `KWWKRuntime`
+/// projects into a one-shot `<context_handoff>` prompt when rolling into an
+/// external CLI/ACP runtime (`.agy`, `.claudeCode`, `.codex`, custom `ACPDriver`)
+/// that cannot natively import a standard `kwwk` `SessionStore` transcript.
+///
+/// Note: `.native` sessions load the canonical `SessionStore` (`<sessionId>.jsonl`)
+/// directly via `SessionStore.load(id:scope:.context)` with zero handoff loss.
 public struct RuntimeHandoffBudget: Sendable, Hashable {
-    /// Maximum UTF-8 byte budget for restoring prior turns directly into a
-    /// `.native` `Agent`'s `messages` array (~32K tokens by default; native
-    /// sessions cache the restored prefix on subsequent turns).
-    public var nativeMaxBytes: Int
-
     /// Maximum UTF-8 byte budget for inline `<context_handoff>` text prepended
-    /// to the first prompt of an external CLI/ACP runtime (~16K tokens by
-    /// default).
+    /// to the first prompt of an external CLI/ACP runtime (~16K tokens default).
     public var externalMaxBytes: Int
 
-    /// Maximum UTF-8 bytes kept per tool/command output turn during handoff
+    /// Maximum UTF-8 bytes kept per tool/command output block during handoff
     /// rendering (retains the tail so verdicts and errors are preserved without
     /// drowning out conversation turns).
     public var maxToolOutputBytes: Int
 
-    /// Maximum UTF-8 bytes kept for any single user or assistant turn during
+    /// Maximum UTF-8 bytes kept for any single user or assistant message during
     /// handoff rendering.
     public var maxSingleTurnBytes: Int
 
     public static let `default` = RuntimeHandoffBudget()
 
     public init(
-        nativeMaxBytes: Int = 128 * 1024,
         externalMaxBytes: Int = 64 * 1024,
         maxToolOutputBytes: Int = 2 * 1024,
         maxSingleTurnBytes: Int = 16 * 1024
     ) {
-        self.nativeMaxBytes = max(1024, nativeMaxBytes)
         self.externalMaxBytes = max(1024, externalMaxBytes)
         self.maxToolOutputBytes = max(256, maxToolOutputBytes)
         self.maxSingleTurnBytes = max(512, maxSingleTurnBytes)
     }
 }
 
-/// Bounded chronological slice of prior `KeptTurn`s selected for a cross-runtime
-/// context handoff.
+/// Normalized entry extracted from canonical `SessionStore` `Message`s for
+/// external CLI/ACP inline handoff projection.
+public struct RuntimeHandoffEntry: Sendable, Hashable {
+    public let index: Int
+    public let role: Role
+    public let text: String
+    public let toolName: String?
+
+    public init(index: Int, role: Role, text: String, toolName: String? = nil) {
+        self.index = index
+        self.role = role
+        self.text = text
+        self.toolName = toolName
+    }
+}
+
+/// Bounded chronological slice of canonical session entries selected for an
+/// external runtime inline handoff.
 public struct RuntimeHandoffSelection: Sendable, Hashable {
-    /// Selected turns in chronological order (with oversized outputs pruned).
-    public let turns: [KeptTurn]
-    /// Total candidate turns considered before budget truncation.
-    public let totalCandidateTurns: Int
-    /// Number of older candidate turns omitted to fit within the byte budget.
+    public let entries: [RuntimeHandoffEntry]
+    public let totalEntries: Int
     public let omittedCount: Int
-    /// First logical turn index among candidate turns, if any.
-    public let firstCandidateIndex: Int?
-    /// On-disk archive path (`<sessionId>.kept.jsonl`) for verbatim fallback.
     public let archivePath: String
-    /// Recorded runtime segments in the chain.
     public let segments: [RuntimeSessionSegment]
 }
 
-/// Runtime-layer context handoff builder for `RuntimeSessionChain`.
+/// Projects canonical `SessionStore` `[Message]` history into a bounded one-shot
+/// `<context_handoff>` prompt prefix for external CLI/ACP runtimes.
 ///
-/// Replaces the legacy `session_history` tool by loading bounded prior
-/// cross-runtime context directly inside the runtime layer:
-/// - Into `.native` sessions as clean alternating `[Message]` entries.
-/// - Into external CLI/ACP sessions (`.agy`, `.claudeCode`, `.codex`, custom
-///   `ACPDriver`) as a one-shot `<context_handoff>` prefix on the first prompt.
-/// - When older turns are omitted to stay within budget, includes a concise
-///   pointer to the on-disk `.kept.jsonl` archive so any runtime can read
-///   verbatim history with its built-in file tools if needed.
+/// When older messages are omitted to fit within `RuntimeHandoffBudget`, the
+/// handoff header includes a pointer to the canonical `<sessionId>.jsonl` file
+/// so external runtimes can inspect verbatim history with their built-in file
+/// tools if needed.
 public enum RuntimeContextHandoff {
     public static let openTag = "<context_handoff>"
     public static let closeTag = "</context_handoff>"
 
-    /// Select the newest candidate turns fitting within `maxBytes`, pruning
-    /// oversized tool outputs (tail-preserved) and single turns.
-    public static func selectTurns(
-        from allTurns: [KeptTurn],
-        afterIndex: Int? = nil,
-        maxBytes: Int,
-        maxToolOutputBytes: Int,
-        maxSingleTurnBytes: Int,
+    /// Extract flattened handoff entries from canonical `SessionStore` messages.
+    public static func extractEntries(from messages: [Message]) -> [RuntimeHandoffEntry] {
+        var entries: [RuntimeHandoffEntry] = []
+        entries.reserveCapacity(messages.count)
+        var nextIndex = 0
+
+        for message in messages {
+            switch message {
+            case .system:
+                // System messages carry tool-declaration deltas, not conversation prose.
+                continue
+
+            case .user(let user):
+                let text = user.content.compactMap { block -> String? in
+                    if case .text(let c) = block { return c.text }
+                    return nil
+                }
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                let cleaned = stripNestedHandoffBlock(text)
+                guard !cleaned.isEmpty else { continue }
+                entries.append(RuntimeHandoffEntry(index: nextIndex, role: .user, text: cleaned))
+                nextIndex += 1
+
+            case .assistant(let assistant):
+                let text = assistant.content.compactMap { block -> String? in
+                    if case .text(let c) = block { return c.text }
+                    return nil
+                }
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                if !text.isEmpty {
+                    entries.append(RuntimeHandoffEntry(index: nextIndex, role: .assistant, text: text))
+                    nextIndex += 1
+                }
+
+            case .toolResult(let tool):
+                let text = tool.content.compactMap { block -> String? in
+                    if case .text(let c) = block { return c.text }
+                    return nil
+                }
+                .joined(separator: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !text.isEmpty else { continue }
+                entries.append(RuntimeHandoffEntry(
+                    index: nextIndex,
+                    role: .toolResult,
+                    text: text,
+                    toolName: tool.toolName
+                ))
+                nextIndex += 1
+            }
+        }
+        return entries
+    }
+
+    /// Select the newest entries fitting within `budget.externalMaxBytes`.
+    public static func selectEntries(
+        from messages: [Message],
+        budget: RuntimeHandoffBudget = .default,
         archivePath: String,
         segments: [RuntimeSessionSegment] = []
     ) -> RuntimeHandoffSelection {
-        let candidates: [KeptTurn]
-        if let afterIndex {
-            candidates = allTurns.filter { $0.index >= afterIndex }
-        } else {
-            candidates = allTurns
-        }
-        guard !candidates.isEmpty else {
+        let all = extractEntries(from: messages)
+        guard !all.isEmpty else {
             return RuntimeHandoffSelection(
-                turns: [],
-                totalCandidateTurns: 0,
+                entries: [],
+                totalEntries: 0,
                 omittedCount: 0,
-                firstCandidateIndex: nil,
                 archivePath: archivePath,
                 segments: segments
             )
         }
 
-        let budget = max(512, maxBytes)
-        var selectedReversed: [KeptTurn] = []
+        let maxBytes = max(512, budget.externalMaxBytes)
+        var selectedReversed: [RuntimeHandoffEntry] = []
         var usedBytes = 0
 
-        for rawTurn in candidates.reversed() {
-            let cleaned = stripNestedHandoffBlock(rawTurn.text)
+        for raw in all.reversed() {
             let boundedText: String
-            if rawTurn.role == .toolResult {
-                boundedText = truncateTailUTF8(cleaned, maxBytes: maxToolOutputBytes)
+            if raw.role == .toolResult {
+                boundedText = truncateTailUTF8(raw.text, maxBytes: budget.maxToolOutputBytes)
             } else {
-                boundedText = truncateHeadUTF8(cleaned, maxBytes: maxSingleTurnBytes)
+                boundedText = truncateHeadUTF8(raw.text, maxBytes: budget.maxSingleTurnBytes)
             }
-            var turn = rawTurn
-            turn.text = boundedText
-
-            // Estimate framing overhead per rendered turn (~48 bytes).
-            let cost = turn.text.utf8.count + (turn.toolName?.utf8.count ?? 0) + 48
-            if !selectedReversed.isEmpty && usedBytes + cost > budget {
+            let entry = RuntimeHandoffEntry(
+                index: raw.index,
+                role: raw.role,
+                text: boundedText,
+                toolName: raw.toolName
+            )
+            let cost = entry.text.utf8.count + (entry.toolName?.utf8.count ?? 0) + 48
+            if !selectedReversed.isEmpty && usedBytes + cost > maxBytes {
                 break
             }
-            if selectedReversed.isEmpty && cost > budget {
-                let textBudget = max(128, budget - 64)
-                turn.text = rawTurn.role == .toolResult
-                    ? truncateTailUTF8(cleaned, maxBytes: textBudget)
-                    : truncateHeadUTF8(cleaned, maxBytes: textBudget)
-                selectedReversed.append(turn)
-                usedBytes = budget
+            if selectedReversed.isEmpty && cost > maxBytes {
+                let textBudget = max(128, maxBytes - 64)
+                let shrunk = raw.role == .toolResult
+                    ? truncateTailUTF8(raw.text, maxBytes: textBudget)
+                    : truncateHeadUTF8(raw.text, maxBytes: textBudget)
+                selectedReversed.append(RuntimeHandoffEntry(
+                    index: raw.index,
+                    role: raw.role,
+                    text: shrunk,
+                    toolName: raw.toolName
+                ))
+                usedBytes = maxBytes
                 break
             }
-            selectedReversed.append(turn)
+            selectedReversed.append(entry)
             usedBytes += cost
         }
 
         let selected = Array(selectedReversed.reversed())
         return RuntimeHandoffSelection(
-            turns: selected,
-            totalCandidateTurns: candidates.count,
-            omittedCount: max(0, candidates.count - selected.count),
-            firstCandidateIndex: candidates.first?.index,
+            entries: selected,
+            totalEntries: all.count,
+            omittedCount: max(0, all.count - selected.count),
             archivePath: archivePath,
             segments: segments
         )
@@ -145,19 +198,18 @@ public enum RuntimeContextHandoff {
     /// Render a selected handoff slice as an inline `<context_handoff>` prompt
     /// prefix for external CLI/ACP runtimes.
     public static func renderInlinePrompt(selection: RuntimeHandoffSelection) -> String? {
-        guard let first = selection.turns.first, let last = selection.turns.last else {
+        guard let first = selection.entries.first, let last = selection.entries.last else {
             return nil
         }
 
         var lines: [String] = [openTag]
         lines.append(
-            "Prior conversation context from earlier runtime segments (showing turns \(first.index)–\(last.index) of \(selection.totalCandidateTurns))."
+            "Prior conversation context from earlier runtime segments (showing turns \(first.index)–\(last.index) of \(selection.totalEntries))."
         )
         if selection.omittedCount > 0 {
-            let omittedStart = selection.firstCandidateIndex ?? 0
-            let omittedEnd = max(omittedStart, first.index - 1)
+            let omittedEnd = max(0, first.index - 1)
             lines.append(
-                "Earlier turns (\(omittedStart)–\(omittedEnd), \(selection.omittedCount) omitted) were truncated to fit the handoff budget. Full transcript archive: \(selection.archivePath) (read it with file tools only if verbatim details are needed)."
+                "Earlier turns (0–\(omittedEnd), \(selection.omittedCount) omitted) were truncated to fit the handoff budget. Canonical session log: \(selection.archivePath) (read it with file tools only if verbatim details are needed)."
             )
         }
         if !selection.segments.isEmpty {
@@ -168,9 +220,9 @@ public enum RuntimeContextHandoff {
         }
         lines.append("")
 
-        for turn in selection.turns {
+        for entry in selection.entries {
             let header: String
-            switch turn.role {
+            switch entry.role {
             case .system:
                 header = "[System]"
             case .user:
@@ -178,159 +230,15 @@ public enum RuntimeContextHandoff {
             case .assistant:
                 header = "[Assistant]"
             case .toolResult:
-                let name = turn.toolName ?? "tool"
-                header = "[Tool: \(name)]"
+                header = "[Tool: \(entry.toolName ?? "tool")]"
             }
             lines.append(header)
-            lines.append(turn.text)
+            lines.append(entry.text)
             lines.append("")
         }
 
         lines.append(closeTag)
         return lines.joined(separator: "\n")
-    }
-
-    /// Reconstruct a selected handoff slice as valid, strictly alternating
-    /// `.user` / `.assistant` `Message` objects for `.native` `Agent` sessions.
-    ///
-    /// Never emits bare `.toolResult` messages (which lack matching `toolCallId`s
-    /// and would be rejected by strict provider APIs). Tool turns are represented
-    /// as `[Tool output: <name>]` user observation blocks merged cleanly into
-    /// alternating turns.
-    public static func renderNativeMessages(
-        selection: RuntimeHandoffSelection,
-        model: Model? = nil
-    ) -> [Message] {
-        guard let first = selection.turns.first, let last = selection.turns.last else {
-            return []
-        }
-
-        let api = model?.api ?? "anthropic-messages"
-        let provider = model?.provider ?? "anthropic"
-        let fallbackModelId = model?.id ?? ""
-
-        var headerLines: [String] = [
-            "[Context handoff from earlier runtime segments: turns \(first.index)–\(last.index) of \(selection.totalCandidateTurns).]",
-        ]
-        if selection.omittedCount > 0 {
-            let omittedStart = selection.firstCandidateIndex ?? 0
-            let omittedEnd = max(omittedStart, first.index - 1)
-            headerLines.append(
-                "[Earlier turns \(omittedStart)–\(omittedEnd) (\(selection.omittedCount) omitted) archived at \(selection.archivePath) — read with file tools only if verbatim details are needed.]"
-            )
-        }
-        let headerNote = headerLines.joined(separator: "\n")
-
-        enum PendingRole { case user, assistant }
-        var buckets: [(role: PendingRole, parts: [String], modelId: String, timestamp: Int64)] = []
-
-        func appendBucket(role: PendingRole, text: String, modelId: String, timestamp: Int64) {
-            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return }
-            if var lastBucket = buckets.last, lastBucket.role == role {
-                lastBucket.parts.append(trimmed)
-                lastBucket.timestamp = timestamp
-                if !modelId.isEmpty { lastBucket.modelId = modelId }
-                buckets[buckets.count - 1] = lastBucket
-            } else {
-                buckets.append((role: role, parts: [trimmed], modelId: modelId, timestamp: timestamp))
-            }
-        }
-
-        for turn in selection.turns {
-            switch turn.role {
-            case .system:
-                appendBucket(
-                    role: .user,
-                    text: "[System]\n\(turn.text)",
-                    modelId: turn.model ?? fallbackModelId,
-                    timestamp: turn.timestamp
-                )
-            case .user:
-                appendBucket(
-                    role: .user,
-                    text: turn.text,
-                    modelId: turn.model ?? fallbackModelId,
-                    timestamp: turn.timestamp
-                )
-            case .assistant:
-                appendBucket(
-                    role: .assistant,
-                    text: turn.text,
-                    modelId: turn.model ?? fallbackModelId,
-                    timestamp: turn.timestamp
-                )
-            case .toolResult:
-                let name = turn.toolName ?? "tool"
-                appendBucket(
-                    role: .user,
-                    text: "[Tool output: \(name)]\n\(turn.text)",
-                    modelId: turn.model ?? fallbackModelId,
-                    timestamp: turn.timestamp
-                )
-            }
-        }
-
-        guard !buckets.isEmpty else { return [] }
-
-        // Ensure the sequence always starts with `.user` and carries the handoff header.
-        if buckets[0].role == .user {
-            buckets[0].parts.insert(headerNote, at: 0)
-        } else {
-            buckets.insert(
-                (role: .user, parts: [headerNote], modelId: fallbackModelId, timestamp: first.timestamp),
-                at: 0
-            )
-        }
-
-        return buckets.map { bucket in
-            let combined = bucket.parts.joined(separator: "\n\n")
-            switch bucket.role {
-            case .user:
-                return .user(UserMessage(
-                    content: [.text(TextContent(text: combined))],
-                    timestamp: bucket.timestamp
-                ))
-            case .assistant:
-                return .assistant(AssistantMessage(
-                    content: [.text(TextContent(text: combined))],
-                    api: api,
-                    provider: provider,
-                    model: bucket.modelId.isEmpty ? fallbackModelId : bucket.modelId,
-                    usage: Usage(),
-                    stopReason: .stop,
-                    timestamp: bucket.timestamp
-                ))
-            }
-        }
-    }
-
-    /// Append handoff messages onto an existing `.native` message list while
-    /// preserving strict role alternation at the boundary.
-    public static func mergeNativeMessages(
-        existing: [Message],
-        handoff: [Message]
-    ) -> [Message] {
-        guard !handoff.isEmpty else { return existing }
-        guard !existing.isEmpty else { return handoff }
-
-        var result = existing
-        var remaining = handoff
-
-        // If both sides meet on `.user`, merge the boundary `.user` messages so
-        // strict user/assistant alternation is preserved.
-        if case .user(let prevUser) = result.last,
-           case .user(let firstHandoffUser) = remaining.first {
-            let mergedContent = prevUser.content + [.text(TextContent(text: "\n\n"))] + firstHandoffUser.content
-            result[result.count - 1] = .user(UserMessage(
-                content: mergedContent,
-                timestamp: firstHandoffUser.timestamp
-            ))
-            remaining.removeFirst()
-        }
-
-        result.append(contentsOf: remaining)
-        return result
     }
 
     /// Prepend an inline handoff block to a user prompt cleanly.
@@ -342,8 +250,7 @@ public enum RuntimeContextHandoff {
     }
 
     /// Strip any leading `<context_handoff>...</context_handoff>` wrapper so
-    /// multi-hop switches (`native -> agy -> native -> agy`) never recursively
-    /// nest handoff blocks.
+    /// multi-hop switches never recursively nest handoff blocks.
     public static func stripNestedHandoffBlock(_ text: String) -> String {
         var remaining = text
         while true {
@@ -363,27 +270,23 @@ public enum RuntimeContextHandoff {
         let utf8 = Array(text.utf8)
         guard utf8.count > maxBytes else { return text }
         let suffix = "\n… [truncated]"
-        let suffixBytes = suffix.utf8.count
-        let target = max(0, maxBytes - suffixBytes)
+        let target = max(0, maxBytes - suffix.utf8.count)
         var cut = target
         while cut > 0 && (utf8[cut] & 0xC0) == 0x80 {
             cut -= 1
         }
-        let prefix = String(decoding: utf8[..<cut], as: UTF8.self)
-        return prefix + suffix
+        return String(decoding: utf8[..<cut], as: UTF8.self) + suffix
     }
 
     static func truncateTailUTF8(_ text: String, maxBytes: Int) -> String {
         let utf8 = Array(text.utf8)
         guard utf8.count > maxBytes else { return text }
         let prefix = "[truncated]\n"
-        let prefixBytes = prefix.utf8.count
-        let target = max(0, maxBytes - prefixBytes)
+        let target = max(0, maxBytes - prefix.utf8.count)
         var start = utf8.count - target
         while start < utf8.count && (utf8[start] & 0xC0) == 0x80 {
             start += 1
         }
-        let tail = String(decoding: utf8[start...], as: UTF8.self)
-        return prefix + tail
+        return prefix + String(decoding: utf8[start...], as: UTF8.self)
     }
 }

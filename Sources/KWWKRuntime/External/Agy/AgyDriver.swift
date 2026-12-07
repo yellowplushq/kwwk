@@ -22,11 +22,13 @@ public struct AgyDriverConfig: Sendable {
     /// `idleCheck()` accurately reports `fullyIdle`.
     public var wireStopHook: Bool
     /// Optional explicit path where `hooks.json` should be written; when `nil`
-    /// and `wireStopHook == true`, `<cwd>/.agent/hooks.json` is updated
-    /// non-destructively (preserving any existing user-defined hook keys).
+    /// and `wireStopHook == true`, `hooks.json` is written inside the isolated
+    /// `--gemini-dir` (`<geminiDir>/config/hooks.json`, defaulting to an
+    /// ephemeral per-session directory under `temporaryDirectory`) so the user's
+    /// workspace `<cwd>/.agent/` is never modified.
     public var hooksConfigPath: URL?
-    /// Materialize enabled skills into `<cwd>/.agent/skills/` within the 20 KB
-    /// budget before opening the session.
+    /// Materialize enabled skills into `<geminiDir>/config/skills/` within the
+    /// 20 KB budget before opening the session (never polluting `<cwd>/.agent/`).
     public var materializeSkills: Bool
     /// Skill byte budget when `materializeSkills == true` (defaults to 20,480 B).
     public var skillsBudgetBytes: Int
@@ -124,14 +126,20 @@ public final class AgyDriver: RuntimeDriver {
     }
 
     /// Build the ACP `_meta` object carrying `_meta.antigravity.systemPrompt.append`.
-    public static func buildSessionMeta(for config: RuntimeSessionConfig) -> JSONValue? {
+    /// Omits `_meta.antigravity.systemPrompt.append` when the server explicitly
+    /// advertises `supportsAntigravitySystemPromptAppend == false`.
+    public static func buildSessionMeta(
+        for config: RuntimeSessionConfig,
+        initializeInfo: ACPInitializeInfo? = nil
+    ) -> JSONValue? {
         let appendParts = [config.systemPrompt, config.systemPromptAppend]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
         let appendText = appendParts.joined(separator: "\n\n")
 
         var meta = config.metadata
-        if !appendText.isEmpty {
+        let allowSystemPromptAppend = initializeInfo?.supportsAntigravitySystemPromptAppend ?? true
+        if allowSystemPromptAppend, !appendText.isEmpty {
             var antigravity: [String: JSONValue]
             if case .object(let existing)? = meta["antigravity"] {
                 antigravity = existing
@@ -150,14 +158,15 @@ public final class AgyDriver: RuntimeDriver {
     public static let stopHookEntryKey = "kwwk-stop"
 
     /// Build an official Antigravity `hooks.json` payload wiring the `Stop`
-    /// hook to notify the loopback server with bearer authentication.
+    /// hook to notify the loopback server via subprocess environment variables
+    /// (`$KWWK_AGY_STOP_CALLBACK_URL` and `$KWWK_AGY_STOP_CALLBACK_TOKEN`).
     ///
-    /// Antigravity's `hooks.json` schema maps top-level named hook keys to
-    /// event arrays, with `Stop` taking a flat list of command handlers that
-    /// receive hook JSON on stdin (including `fullyIdle`) and print JSON on
-    /// stdout.
-    public static func buildStopHooksJSON(callbackURL: String, bearerToken: String) -> JSONValue {
-        let command = "curl -fsS --max-time 5 -X POST -H \"Authorization: Bearer \(bearerToken)\" -H \"Content-Type: application/json\" --data-binary @- \"\(callbackURL)\" >/dev/null 2>&1 || true; printf '{}'"
+    /// Reading the callback URL and bearer token from the subprocess environment
+    /// ensures zero plaintext secrets are ever written to disk and allows
+    /// concurrent sessions sharing a `geminiDir` to coexist without clobbering
+    /// each other's callback endpoints.
+    public static func buildStopHooksJSON() -> JSONValue {
+        let command = "if [ -n \"$KWWK_AGY_STOP_CALLBACK_URL\" ]; then curl -fsS --max-time 5 -X POST -H \"Authorization: Bearer $KWWK_AGY_STOP_CALLBACK_TOKEN\" -H \"Content-Type: application/json\" --data-binary @- \"$KWWK_AGY_STOP_CALLBACK_URL\" >/dev/null 2>&1 || true; fi; printf '{}'"
         return .object([
             Self.stopHookEntryKey: .object([
                 "Stop": .array([
@@ -229,27 +238,71 @@ public final class AgyDriver: RuntimeDriver {
         }
     }
 
+    /// Prepare an ephemeral per-session `--gemini-dir` under `temporaryDirectory`
+    /// when no explicit `geminiDir` is configured, symlinking any existing host
+    /// `~/.gemini` credential files (never touching host `config/` or `<cwd>/.agent/`).
+    private static func createEphemeralGeminiDir() throws -> (sessionTempRoot: URL, geminiDir: URL) {
+        let fm = FileManager.default
+        let tempRoot = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-agy-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let geminiDir = tempRoot.appendingPathComponent("gemini", isDirectory: true)
+        try fm.createDirectory(
+            at: geminiDir,
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? AgyAuthPaths.currentUserHomePath()
+        let hostGemini = URL(fileURLWithPath: home, isDirectory: true).appendingPathComponent(".gemini", isDirectory: true)
+        if let entries = try? fm.contentsOfDirectory(at: hostGemini, includingPropertiesForKeys: nil, options: []) {
+            for entry in entries {
+                let name = entry.lastPathComponent
+                // Keep `config` isolated in the ephemeral dir so managed hooks/skills never touch host config.
+                if name == "config" { continue }
+                let dest = geminiDir.appendingPathComponent(name)
+                try? fm.createSymbolicLink(at: dest, withDestinationURL: entry)
+            }
+        }
+        return (tempRoot, geminiDir)
+    }
+
     private func startSession(
         config: RuntimeSessionConfig,
         resumeSessionId: String?
     ) async throws -> any RuntimeSession {
         #if os(macOS) || os(Linux)
+        let resolvedBinary = AgyBinaryManager.resolveBinary(explicit: driverConfig.binary) ?? driverConfig.binary
+        let effectiveStatePaths = AgyAuthManager.resolveEffectiveStatePaths(
+            configuredAppDataDir: driverConfig.appDataDir,
+            configuredGeminiDir: driverConfig.geminiDir
+        )
+
+        // Resolve the isolated `--gemini-dir` for global customizations (`config/hooks.json`
+        // and `config/skills/`) so we never write files into `<cwd>/.agent/`.
+        let ephemeralTempRoot: URL?
+        let resolvedGeminiDir: URL
+        if let configuredGemini = effectiveStatePaths.geminiDir, !configuredGemini.isEmpty {
+            ephemeralTempRoot = nil
+            resolvedGeminiDir = URL(fileURLWithPath: configuredGemini, isDirectory: true)
+        } else {
+            let ephemeral = try Self.createEphemeralGeminiDir()
+            ephemeralTempRoot = ephemeral.sessionTempRoot
+            resolvedGeminiDir = ephemeral.geminiDir
+        }
+
+        let geminiConfigDir = resolvedGeminiDir.appendingPathComponent("config", isDirectory: true)
+
         if driverConfig.materializeSkills && !config.skillDirectories.isEmpty {
             let sources = AgySkillsMaterializer.discoverSkillSources(in: config.skillDirectories)
             if !sources.isEmpty {
                 let materializer = AgySkillsMaterializer(budgetBytes: driverConfig.skillsBudgetBytes)
                 _ = try materializer.materialize(
                     skills: sources,
-                    cwd: URL(fileURLWithPath: config.cwd, isDirectory: true)
+                    cwd: URL(fileURLWithPath: config.cwd, isDirectory: true),
+                    destinationRoot: geminiConfigDir.appendingPathComponent("skills", isDirectory: true)
                 )
             }
         }
-
-        let resolvedBinary = AgyBinaryManager.resolveBinary(explicit: driverConfig.binary) ?? driverConfig.binary
-        let effectiveStatePaths = AgyAuthManager.resolveEffectiveStatePaths(
-            configuredAppDataDir: driverConfig.appDataDir,
-            configuredGeminiDir: driverConfig.geminiDir
-        )
 
         var args = ["acp"]
         var isolatedEnv: [String: String] = [:]
@@ -257,10 +310,8 @@ public final class AgyDriver: RuntimeDriver {
             args.append(contentsOf: ["--app-data-dir", appDataDir])
             isolatedEnv["AGY_APP_DATA_DIR"] = appDataDir
         }
-        if let geminiDir = effectiveStatePaths.geminiDir, !geminiDir.isEmpty {
-            args.append(contentsOf: ["--gemini-dir", geminiDir])
-            isolatedEnv["GEMINI_CLI_HOME"] = geminiDir
-        }
+        args.append(contentsOf: ["--gemini-dir", resolvedGeminiDir.path])
+        isolatedEnv["GEMINI_CLI_HOME"] = resolvedGeminiDir.path
         args.append(contentsOf: driverConfig.extraArgs)
 
         let acpConfig = ACPDriverConfig(
@@ -274,14 +325,15 @@ public final class AgyDriver: RuntimeDriver {
             filterBuiltinCodingTools: true,
             mcpServerName: "host",
             permissionHandler: driverConfig.permissionHandler,
-            sessionMetaBuilder: { Self.buildSessionMeta(for: $0) }
+            authMethodId: "oauth-personal",
+            sessionMetaBuilder: { cfg, initInfo in
+                Self.buildSessionMeta(for: cfg, initializeInfo: initInfo)
+            }
         )
 
         let targetHooksPath: URL? = driverConfig.wireStopHook
             ? (driverConfig.hooksConfigPath
-                ?? URL(fileURLWithPath: config.cwd, isDirectory: true)
-                    .appendingPathComponent(".agent", isDirectory: true)
-                    .appendingPathComponent("hooks.json"))
+                ?? geminiConfigDir.appendingPathComponent("hooks.json"))
             : nil
         let wireStopHook = driverConfig.wireStopHook
         let stopHookGraceSeconds = driverConfig.stopHookGraceSeconds
@@ -310,7 +362,7 @@ public final class AgyDriver: RuntimeDriver {
                 }
 
                 let callbackURL = baseURL.appendingPathComponent("hooks/stop").absoluteString
-                let hooksJSON = Self.buildStopHooksJSON(callbackURL: callbackURL, bearerToken: server.bearerToken)
+                let hooksJSON = Self.buildStopHooksJSON()
                 if case .object(let obj) = hooksJSON, let entry = obj[Self.stopHookEntryKey] {
                     try Self.installManagedStopHook(entry: entry, at: targetPath)
                     installedHookEntry.withLockedValue { $0 = entry }
@@ -326,10 +378,20 @@ public final class AgyDriver: RuntimeDriver {
                    let entry = installedHookEntry.withLockedValue({ $0 }) {
                     Self.removeManagedStopHook(expectedEntry: entry, from: targetPath)
                 }
+                if let ephemeralTempRoot {
+                    try? AgySkillsMaterializer.removeEntryRecursively(at: ephemeralTempRoot)
+                }
             }
         )
         sessionBox.set(session)
-        try await session.connect(resumeExisting: resumeSessionId != nil)
+        do {
+            try await session.connect(resumeExisting: resumeSessionId != nil)
+        } catch {
+            if let ephemeralTempRoot {
+                try? AgySkillsMaterializer.removeEntryRecursively(at: ephemeralTempRoot)
+            }
+            throw error
+        }
         return session
         #else
         throw RuntimeError.unsupportedPlatform(runtime: id.rawValue)

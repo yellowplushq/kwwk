@@ -146,7 +146,7 @@ struct ExternalRuntimeTUITests {
         #expect(switchedToAgy)
         #expect(controller.activeRuntime == .agy)
         #expect(controller.currentModel == "gemini-4-neon-high")
-        #expect(try await controller.sessionChain.hasPriorCrossRuntimeHistory())
+        #expect(try await controller.sessionChain.hasPriorHistory())
 
         // Switch model via `/model` slash command.
         let modal = ModalHost(

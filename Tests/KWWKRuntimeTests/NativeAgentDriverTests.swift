@@ -322,11 +322,11 @@ struct NativeAgentDriverTests {
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
         #expect(files.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: chain.chainFileURL.path))
-        #expect(!FileManager.default.fileExists(atPath: chain.keptTranscript.fileURL.path))
+        #expect(!FileManager.default.fileExists(atPath: chain.sessionFileURL.path))
         #expect(try await !chain.isActive())
-        #expect(try await !chain.hasPriorCrossRuntimeHistory())
-        #expect(try await chain.buildNativeHandoffMessages().isEmpty)
-        #expect(try await chain.buildInlineHandoffPrompt() == nil)
+        #expect(try await !chain.hasPriorHistory())
+        #expect(try await chain.loadNativeContextMessages().isEmpty)
+        #expect(try await chain.buildExternalHandoffPrompt() == nil)
     }
 
     @Test("Native maxTurns preserves reachedMaxTurns, stopReason, errorMessage, turns, and avoids synthetic ProviderFailure")

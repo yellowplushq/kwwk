@@ -236,8 +236,9 @@ public struct RuntimeSessionSegment: Codable, Sendable, Hashable {
     public var runtimeId: RuntimeIdentifier
     public var runtimeSessionId: String
     public var model: String
-    /// Number of kept transcript turns recorded before this segment started.
-    public var keptOffset: Int
+    /// Number of canonical `SessionStore` context messages present when this
+    /// segment started.
+    public var messageOffset: Int
     public var createdAt: Int64
     public var updatedAt: Int64
 
@@ -246,7 +247,7 @@ public struct RuntimeSessionSegment: Codable, Sendable, Hashable {
         runtimeId: RuntimeIdentifier,
         runtimeSessionId: String,
         model: String,
-        keptOffset: Int,
+        messageOffset: Int,
         createdAt: Int64 = Timestamp.now(),
         updatedAt: Int64 = Timestamp.now()
     ) {
@@ -254,7 +255,7 @@ public struct RuntimeSessionSegment: Codable, Sendable, Hashable {
         self.runtimeId = runtimeId
         self.runtimeSessionId = runtimeSessionId
         self.model = model
-        self.keptOffset = keptOffset
+        self.messageOffset = messageOffset
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }

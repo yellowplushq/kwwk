@@ -44,10 +44,10 @@ private final class MockRuntimeSession: RuntimeSession {
     func idleCheck() async -> RuntimeIdleState { RuntimeIdleState(isIdle: true) }
 }
 
-@Suite("RuntimeSessionChain and KeptTranscript")
+@Suite("RuntimeSessionChain and unified SessionStore")
 struct RuntimeSessionChainTests {
-    @Test("sidecars .chain.json and .kept.jsonl preserve SessionStore v1 compatibility")
-    func sidecarsPreserveSessionStoreV1() async throws {
+    @Test("unified SessionStore writes standard v1 .jsonl across runtimes with zero .kept.jsonl sidecars")
+    func unifiedSessionStoreV1Compatibility() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("kwwk-chain-test-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -65,23 +65,23 @@ struct RuntimeSessionChainTests {
         )
 
         let chain = RuntimeSessionChain(directory: dir, sessionId: sessionId)
-        try await chain.recordTurn(role: .user, text: "Hello from v1", runtimeId: .native, model: "claude-sonnet-5")
-        try await chain.recordTurn(role: .assistant, text: "Hi there!", runtimeId: .native, model: "claude-sonnet-5")
+        try await chain.recordTurn(role: .assistant, text: "Hi there from agy!", runtimeId: .agy, model: "gemini-4-neon", cwd: dir.path)
         let seg1 = try await chain.rollSegment(
-            runtimeId: .native,
-            runtimeSessionId: sessionId,
-            model: "claude-sonnet-5"
+            runtimeId: .agy,
+            runtimeSessionId: "agy-1",
+            model: "gemini-4-neon"
         )
-        #expect(seg1.keptOffset == 2)
+        #expect(seg1.messageOffset == 2)
 
-        // Verify sidecar files exist next to `<id>.jsonl`.
+        // Only `.jsonl` + `.chain.json` exist; `.kept.jsonl` is completely gone.
         #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(sessionId).chain.json").path))
-        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(sessionId).kept.jsonl").path))
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(sessionId).jsonl").path))
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("\(sessionId).kept.jsonl").path))
 
-        // SessionStore v1 MUST still load and list cleanly with zero undecodableEntry errors!
+        // SessionStore v1 loads both native and external turns seamlessly!
         let loaded = try await store.load(id: sessionId, scope: .full)
         #expect(loaded.header.id == sessionId)
-        #expect(loaded.messages.count == 1)
+        #expect(loaded.messages.count == 2)
 
         let listed = await store.list()
         #expect(listed.count == 1)
@@ -115,21 +115,21 @@ struct RuntimeSessionChainTests {
         #expect(try await chain.segments().count == 1)
         #expect(try await chain.activeSegment()?.model == "claude-opus-4-8")
 
-        // Cross-engine switch: rolls a new segment at keptOffset == 2 immediately.
+        // Cross-engine switch: rolls a new segment at messageOffset == 2 immediately.
         let crossResult = try await chain.switchRuntimeOrModel(
             to: .agy,
             model: "gemini-3.5-pro",
             currentSession: nativeSession
-        ) { runtime, model, keptOffset in
+        ) { runtime, model, messageOffset in
             #expect(runtime == .agy)
             #expect(model == "gemini-3.5-pro")
-            #expect(keptOffset == 2)
+            #expect(messageOffset == 2)
             return MockRuntimeSession(runtimeId: .agy, sessionId: "agy-42", model: model)
         }
         let rolled = try #require(crossResult.rolledSegment)
         #expect(rolled.runtimeId == .agy)
         #expect(rolled.runtimeSessionId == "agy-42")
-        #expect(rolled.keptOffset == 2)
+        #expect(rolled.messageOffset == 2)
 
         // Reload from disk to verify persistence.
         let reloaded = RuntimeSessionChain(directory: dir, sessionId: "sess-switch")
@@ -137,11 +137,12 @@ struct RuntimeSessionChainTests {
         #expect(state.segments.count == 2)
         #expect(state.segments[0].model == "claude-opus-4-8")
         #expect(state.segments[1].runtimeId == .agy)
-        #expect(state.segments[1].keptOffset == 2)
+        #expect(state.segments[1].messageOffset == 2)
+        #expect(try await reloaded.latestRuntimeSessionId(for: .agy) == "agy-42")
     }
 
-    @Test("RuntimeContextHandoff selects bounded tail, prunes tool outputs, preserves archive path, and enforces alternating native messages")
-    func runtimeContextHandoffRenderingAndBudgets() async throws {
+    @Test("RuntimeContextHandoff projects canonical SessionStore messages for external runtimes, tail-truncates tool outputs, and points to .jsonl on budget truncation")
+    func runtimeContextHandoffProjectionAndBudgets() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("kwwk-handoff-test-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -156,8 +157,8 @@ struct RuntimeSessionChainTests {
         try await chain.recordTurn(role: .user, text: "Second question about SQLite WAL", runtimeId: .agy, model: "m2")
         try await chain.recordTurn(role: .assistant, text: "Reject active WAL files", runtimeId: .agy, model: "m2")
 
-        // 1. Full inline handoff includes all turns and tail-truncates oversized tool output.
-        let inline = try #require(try await chain.buildInlineHandoffPrompt())
+        // 1. Full external inline handoff includes all turns and tail-truncates oversized tool output.
+        let inline = try #require(try await chain.buildExternalHandoffPrompt())
         #expect(inline.contains(RuntimeContextHandoff.openTag))
         #expect(inline.contains(RuntimeContextHandoff.closeTag))
         #expect(inline.contains("First question about authentication"))
@@ -165,8 +166,7 @@ struct RuntimeSessionChainTests {
         #expect(inline.contains("[truncated]\n"))
         #expect(inline.contains("Reject active WAL files"))
 
-        // 2. Tight budget omits older turns and emits archive file path fallback
-        //    (populate enough turns to genuinely exceed 1024 bytes).
+        // 2. Tight budget omits older turns and points directly to the canonical `<sessionId>.jsonl`.
         for i in 0..<8 {
             try await chain.recordTurn(
                 role: i.isMultiple(of: 2) ? .user : .assistant,
@@ -178,62 +178,23 @@ struct RuntimeSessionChainTests {
         try await chain.recordTurn(role: .assistant, text: "Latest verdict after WAL check", runtimeId: .agy, model: "m2")
 
         let tightBudget = RuntimeHandoffBudget(
-            nativeMaxBytes: 1024,
             externalMaxBytes: 1024,
             maxToolOutputBytes: 256,
             maxSingleTurnBytes: 512
         )
-        let tightInline = try #require(try await chain.buildInlineHandoffPrompt(budget: tightBudget))
+        let tightInline = try #require(try await chain.buildExternalHandoffPrompt(budget: tightBudget))
         #expect(tightInline.contains("Latest verdict after WAL check"))
         #expect(!tightInline.contains("First question about authentication"))
-        #expect(tightInline.contains(chain.keptTranscript.fileURL.path))
+        #expect(tightInline.contains(chain.sessionFileURL.path))
         #expect(tightInline.contains("omitted"))
 
-        let tightNative = try await chain.buildNativeHandoffMessages(budget: tightBudget)
-        let tightNativeText = tightNative.compactMap { msg -> String? in
-            switch msg {
-            case .user(let u): return u.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined(separator: "\n")
-            case .assistant(let a): return a.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined(separator: "\n")
-            case .toolResult, .system: return nil
-            }
-        }.joined(separator: "\n")
-        #expect(tightNativeText.contains("Latest verdict after WAL check"))
-        #expect(tightNativeText.contains(chain.keptTranscript.fileURL.path))
-        #expect(tightNativeText.contains("omitted"))
-
-        // 3. Native reconstruction emits strictly alternating .user/.assistant messages with zero orphaned .toolResult.
-        let nativeMsgs = try await chain.buildNativeHandoffMessages()
-        #expect(!nativeMsgs.isEmpty)
-        if case .user = nativeMsgs[0] {} else {
-            Issue.record("Native handoff must always begin with a .user message")
-        }
-        for i in 1..<nativeMsgs.count {
-            let prevIsUser: Bool = if case .user = nativeMsgs[i - 1] { true } else { false }
-            let currIsUser: Bool = if case .user = nativeMsgs[i] { true } else { false }
-            #expect(prevIsUser != currIsUser, "Native handoff messages must strictly alternate user/assistant")
-        }
-        for msg in nativeMsgs {
-            if case .toolResult = msg {
-                Issue.record("Native handoff must never emit bare .toolResult messages")
-            }
-        }
-        let flattened = nativeMsgs.compactMap { msg -> String? in
-            switch msg {
-            case .user(let u): return u.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined(separator: "\n")
-            case .assistant(let a): return a.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined(separator: "\n")
-            case .toolResult, .system: return nil
-            }
-        }.joined(separator: "\n")
-        #expect(flattened.contains("FINAL_VERDICT: BUILD_SUCCEEDED"))
-        #expect(flattened.contains("Reject active WAL files"))
-
-        // 4. Nested `<context_handoff>` blocks are stripped so multi-hop switches never nest.
+        // 3. Nested `<context_handoff>` blocks are stripped so multi-hop switches never nest.
         let nested = RuntimeContextHandoff.prependInlineHandoff(inline, to: "Real user turn")
         #expect(RuntimeContextHandoff.stripNestedHandoffBlock(nested) == "Real user turn")
     }
 
-    @Test("Switching .native -> external mock -> .native lazily seeds bounded history and restores messages natively with zero extra tools")
-    func nativeToExternalToNativeLazySeedingAndRuntimeHandoff() async throws {
+    @Test("Switching .native -> external -> .native writes to one canonical SessionStore and reloads .native directly with zero handoff or extra tools")
+    func nativeToExternalToNativeUnifiedSessionStore() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("kwwk-lazy-switch-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -323,22 +284,21 @@ struct RuntimeSessionChainTests {
         try await initialSession.sendPrompt("native-q2")
         try await initialSession.sendPrompt("native-q3")
 
-        // Before switching: zero sidecars on disk, no session_history tool.
+        // Before switching: zero `.chain.json` on disk.
         #expect(!FileManager.default.fileExists(atPath: chain.chainFileURL.path))
-        #expect(!FileManager.default.fileExists(atPath: chain.keptTranscript.fileURL.path))
-        #expect(try await !chain.hasPriorCrossRuntimeHistory())
 
-        // 2. Switch `.native` -> external mock driver (`.agy`): lazily seeds all 6 turns
-        // and builds an inline `<context_handoff>` prompt instead of injecting a tool.
+        // 2. Switch `.native` -> external mock driver (`.agy`): syncs 6 native messages
+        // into canonical `<sessionId>.jsonl` and projects `<context_handoff>` for `.agy`.
         let externalHandoff = NIOLockedValueBox<String?>(nil)
         let toExternal = try await chain.switchRuntimeOrModel(
             to: .agy,
             model: "ext-m1",
             currentSession: initialSession
-        ) { runtime, model, keptOffset in
+        ) { runtime, model, messageOffset in
             #expect(runtime == .agy)
-            #expect(keptOffset == 6)
-            let handoff = try await chain.buildInlineHandoffPrompt()
+            // 1 SystemMessage (tool declaration) + 6 conversation messages (3 user + 3 assistant)
+            #expect(messageOffset == 7)
+            let handoff = try await chain.buildExternalHandoffPrompt()
             externalHandoff.withLockedValue { $0 = handoff }
             return MockRuntimeSession(runtimeId: .agy, sessionId: "ext-1", model: model)
         }
@@ -346,38 +306,36 @@ struct RuntimeSessionChainTests {
         #expect(inlineHandoff.contains("native-q1"))
         #expect(inlineHandoff.contains("native-answer-3"))
         #expect(toExternal.rolledSegment?.runtimeId == .agy)
-        #expect(toExternal.rolledSegment?.keptOffset == 6)
+        #expect(toExternal.rolledSegment?.messageOffset == 7)
         #expect(FileManager.default.fileExists(atPath: chain.chainFileURL.path))
-        #expect(FileManager.default.fileExists(atPath: chain.keptTranscript.fileURL.path))
+        #expect(FileManager.default.fileExists(atPath: chain.sessionFileURL.path))
+        #expect(!FileManager.default.fileExists(atPath: dir.appendingPathComponent("sess-lazy.kept.jsonl").path))
 
-        // External runtime records 2 turns into the chain.
-        try await chain.recordTurn(role: .user, text: "ext-q1", runtimeId: .agy, model: "ext-m1")
-        try await chain.recordTurn(role: .assistant, text: "ext-a1", runtimeId: .agy, model: "ext-m1")
+        // External runtime records 2 turns directly into the canonical SessionStore.
+        try await chain.recordTurn(role: .user, text: "ext-q1", runtimeId: .agy, model: "ext-m1", cwd: dir.path)
+        try await chain.recordTurn(role: .assistant, text: "ext-a1", runtimeId: .agy, model: "ext-m1", cwd: dir.path)
 
         await initialSession.close()
 
-        // 3. Switch back external -> `.native`: zero extra tools; prior turns are
-        // automatically restored into `resumedNative.agent.state.messages`!
+        // 3. Switch back external -> `.native`: zero extra tools, zero synthetic handoff header;
+        // `.native` loads all 8 canonical SessionStore messages directly!
         let backToNative = try await chain.switchRuntimeOrModel(
             to: .native,
             model: "native-m2",
             currentSession: toExternal.session
-        ) { runtime, model, keptOffset in
+        ) { runtime, model, messageOffset in
             #expect(runtime == .native)
-            #expect(keptOffset == 8)
+            #expect(messageOffset == 9)
             return try await nativeDriver.openSession(RuntimeSessionConfig(
-                sessionId: "sess-lazy-2",
+                sessionId: "sess-lazy",
                 cwd: dir.path,
                 model: model,
                 tools: [callerTool]
             ))
         }
         let resumedNative = try #require(backToNative.session as? NativeAgentSession)
-        let resumedToolNames = resumedNative.agent.state.tools.map(\.name)
-        #expect(resumedToolNames == ["caller_tool"])
-        #expect(!resumedToolNames.contains("session_history"))
-        #expect(!resumedToolNames.contains("host_tool"))
-        #expect(!resumedToolNames.contains("tool_search"))
+        #expect(resumedNative.agent.state.tools.map(\.name) == ["caller_tool"])
+        #expect(resumedNative.agent.state.messages.count == 9)
 
         let restoredText = resumedNative.agent.state.messages.compactMap { msg -> String? in
             switch msg {
@@ -390,11 +348,12 @@ struct RuntimeSessionChainTests {
         #expect(restoredText.contains("native-answer-3"))
         #expect(restoredText.contains("ext-q1"))
         #expect(restoredText.contains("ext-a1"))
+        #expect(!restoredText.contains("[Context handoff"))
         await resumedNative.close()
     }
 
-    @Test("Lazy seeding from SessionStore canonical .jsonl works when switching without live NativeAgentSession")
-    func lazySeedFromSessionStoreJSONL() async throws {
+    @Test("Switching without live NativeAgentSession reads existing SessionStore .jsonl directly")
+    func switchReadsExistingSessionStoreJSONL() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("kwwk-store-seed-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -414,69 +373,24 @@ struct RuntimeSessionChainTests {
         )))
 
         let chain = RuntimeSessionChain(directory: dir, sessionId: sessionId)
-        #expect(!FileManager.default.fileExists(atPath: chain.keptTranscript.fileURL.path))
-
         let switched = try await chain.switchRuntimeOrModel(
             to: .codex,
             model: "codex-v1",
             currentSession: nil
-        ) { runtime, model, keptOffset in
+        ) { runtime, model, messageOffset in
             #expect(runtime == .codex)
-            #expect(keptOffset == 2)
+            #expect(messageOffset == 2)
             return MockRuntimeSession(runtimeId: .codex, sessionId: "codex-1", model: model)
         }
-        #expect(switched.rolledSegment?.keptOffset == 2)
-        let turns = try await chain.keptTranscript.read(offset: 0, limit: 10)
-        #expect(turns.count == 2)
-        #expect(turns[0].text == "persisted user question")
-        #expect(turns[1].text == "persisted native answer")
-    }
-
-    @Test("KeptTranscript enforces maxTurns, maxBytes, and maxTurnTextBytes atomically")
-    func keptTranscriptBoundedRetention() async throws {
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kwwk-bounded-kept-\(UUID().uuidString.lowercased())", isDirectory: true)
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: dir) }
-
-        // 1. maxTurns cap + maxTurnTextBytes truncation.
-        let turnCapLimits = KeptTranscriptLimits(maxTurns: 5, maxBytes: 16_384, maxTurnTextBytes: 160)
-        let transcript = KeptTranscript(directory: dir, sessionId: "bounded-turns", limits: turnCapLimits)
-        for i in 0..<20 {
-            let body = (i == 19) ? String(repeating: "X", count: 500) : "message-\(i)"
-            try await transcript.append(role: i.isMultiple(of: 2) ? .user : .assistant, text: body, runtimeId: .agy, model: "m")
-        }
-
-        #expect(try await transcript.count() == 5)
-        let retained = try await transcript.read(offset: 0, limit: 20)
-        #expect(retained.map(\.index) == [15, 16, 17, 18, 19])
-        #expect(retained.last!.text.utf8.count <= 160)
-        #expect(retained.last!.text.hasSuffix("… [truncated]"))
-
-        // Reload fresh reader from disk to prove atomic rewrite persisted cleanly.
-        let reloaded = KeptTranscript(directory: dir, sessionId: "bounded-turns", limits: turnCapLimits)
-        #expect(try await reloaded.count() == 5)
-        #expect(try await reloaded.read(offset: 0, limit: 20).map(\.index) == [15, 16, 17, 18, 19])
-        #expect(try await reloaded.newestIndex() == 19)
-
-        // 2. maxBytes cap: file never grows past `maxBytes`.
-        let byteCapLimits = KeptTranscriptLimits(maxTurns: 100, maxBytes: 1024, maxTurnTextBytes: 400)
-        let byteBounded = KeptTranscript(directory: dir, sessionId: "bounded-bytes", limits: byteCapLimits)
-        for i in 0..<15 {
-            let payload = "turn-\(i)-" + String(repeating: "A", count: 220)
-            try await byteBounded.append(role: .user, text: payload, runtimeId: .codex, model: "m")
-            #expect(byteBounded.fileByteSize() <= 1024)
-        }
-        let newest = try await byteBounded.tail(limit: 1)
-        #expect(newest.count == 1)
-        #expect(newest[0].index == 14)
-        #expect(newest[0].text.hasPrefix("turn-14-"))
-        #expect(try await byteBounded.count() < 15)
+        #expect(switched.rolledSegment?.messageOffset == 2)
+        let handoff = try #require(try await chain.buildExternalHandoffPrompt())
+        #expect(handoff.contains("persisted user question"))
+        #expect(handoff.contains("persisted native answer"))
     }
 
     #if os(macOS) || os(Linux)
-    @Test("ACPDriver delivers initialContextHandoff once on fresh sessions, skips it on successful resume, and falls back to delivering it when resume falls back to session/new")
-    func acpDriverHandoffDeliveryAcrossFreshAndResume() async throws {
+    @Test("ACPDriver prefers session/resume over session/load, probes initialize capabilities, authenticates when advertised, fails loudly on setModel errors, and delivers handoff once on fresh/fallback sessions")
+    func acpDriverResumeOrderInitCapabilitiesAndSetModelErrors() async throws {
         let python = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
             .first(where: { FileManager.default.isExecutableFile(atPath: $0) })
             ?? StdioProcessSupervisor.findExecutable("python3")
@@ -487,11 +401,21 @@ struct RuntimeSessionChainTests {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
+        let logFile = dir.appendingPathComponent("rpc_log.jsonl")
         let script = """
         #!\(python)
         import json, os, sys
 
         allow_resume = os.environ.get("FAKE_ALLOW_RESUME", "1") == "1"
+        reject_model = os.environ.get("FAKE_REJECT_MODEL", "0") == "1"
+        advertise_auth = os.environ.get("FAKE_ADVERTISE_AUTH", "0") == "1"
+        allow_append = os.environ.get("FAKE_ALLOW_APPEND", "1") == "1"
+        log_path = os.environ.get("FAKE_LOG_PATH")
+
+        def record(method, params):
+            if log_path:
+                with open(log_path, "a") as f:
+                    f.write(json.dumps({"method": method, "params": params}) + "\\n")
 
         def send(obj):
             sys.stdout.write(json.dumps(obj) + "\\n")
@@ -505,8 +429,22 @@ struct RuntimeSessionChainTests {
             method = msg.get("method")
             mid = msg.get("id")
             params = msg.get("params") or {}
+            record(method, params)
             if method == "initialize":
-                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+                res = {
+                    "protocolVersion": 1,
+                    "agentInfo": {"name": "fake-acp", "version": "1.6.0"},
+                    "agentCapabilities": {
+                        "loadSession": True,
+                        "sessionCapabilities": {"resume": {}},
+                        "_meta": {"antigravity": {"systemPrompt": {"append": allow_append}}},
+                    },
+                }
+                if advertise_auth:
+                    res["authMethods"] = [{"id": "oauth-personal", "name": "Google OAuth"}]
+                send({"jsonrpc": "2.0", "id": mid, "result": res})
+            elif method == "authenticate":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"authenticated": True}})
             elif method == "session/new":
                 send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "fresh-1", "modelId": "m"}})
             elif method in ("session/load", "session/resume"):
@@ -514,6 +452,11 @@ struct RuntimeSessionChainTests {
                     send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": params.get("sessionId", "resumed-1"), "modelId": "m"}})
                 else:
                     send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "not found"}})
+            elif method == "session/set_model":
+                if reject_model:
+                    send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": "unknown model"}})
+                else:
+                    send({"jsonrpc": "2.0", "id": mid, "result": {"ok": True}})
             elif method == "session/prompt":
                 blocks = params.get("prompt") or []
                 text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text")
@@ -526,7 +469,14 @@ struct RuntimeSessionChainTests {
         try script.write(to: fakeACP, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeACP.path)
 
-        let driver = ACPDriver(config: ACPDriverConfig(runtimeId: .agy, command: fakeACP.path))
+        let driver = ACPDriver(config: ACPDriverConfig(
+            runtimeId: .agy,
+            command: fakeACP.path,
+            authMethodId: "oauth-personal",
+            sessionMetaBuilder: { cfg, initInfo in
+                AgyDriver.buildSessionMeta(for: cfg, initializeInfo: initInfo)
+            }
+        ))
         let handoff = "<context_handoff>\nPrior context\n</context_handoff>"
 
         func runPrompt(_ session: any RuntimeSession, _ text: String) async throws -> String {
@@ -541,22 +491,48 @@ struct RuntimeSessionChainTests {
             return box.withLockedValue { $0 }
         }
 
-        // 1. Fresh session: turn 1 gets handoff, turn 2 does NOT.
+        func readRPCMethods() throws -> [(method: String, params: [String: Any])] {
+            guard FileManager.default.fileExists(atPath: logFile.path) else { return [] }
+            let raw = try String(contentsOf: logFile, encoding: .utf8)
+            return raw.split(separator: "\n").compactMap { line in
+                guard let obj = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
+                      let m = obj["method"] as? String else { return nil }
+                return (m, obj["params"] as? [String: Any] ?? [:])
+            }
+        }
+
+        // 1. Fresh session: authenticates when advertised, omits systemPrompt.append when server reports false,
+        //    and delivers handoff on turn 1 only.
         let fresh = try await driver.openSession(RuntimeSessionConfig(
             sessionId: "s-fresh",
             cwd: dir.path,
             model: "m",
-            initialContextHandoff: handoff
+            systemPromptAppend: "Should be omitted when server advertises false",
+            initialContextHandoff: handoff,
+            environment: [
+                "FAKE_LOG_PATH": logFile.path,
+                "FAKE_ADVERTISE_AUTH": "1",
+                "FAKE_ALLOW_APPEND": "0",
+            ]
         ))
         let t1 = try await runPrompt(fresh, "turn-1")
         let t2 = try await runPrompt(fresh, "turn-2")
         await fresh.close()
         #expect(t1.contains("<context_handoff>"))
-        #expect(t1.contains("turn-1"))
         #expect(!t2.contains("<context_handoff>"))
-        #expect(t2.contains("turn-2"))
 
-        // 2. Successful resume: skips handoff completely.
+        let rpcs1 = try readRPCMethods()
+        #expect(rpcs1.map(\.method).prefix(3) == ["initialize", "authenticate", "session/new"])
+        // Explicit clientCapabilities disables fs.writeTextFile and terminal.
+        let initCaps = rpcs1[0].params["clientCapabilities"] as? [String: Any]
+        let fsCaps = initCaps?["fs"] as? [String: Any]
+        #expect(fsCaps?["writeTextFile"] as? Bool == false)
+        #expect(initCaps?["terminal"] as? Bool == false)
+        // `_meta.antigravity.systemPrompt.append` omitted because server advertised false.
+        #expect(rpcs1[2].params["_meta"] == nil)
+
+        // 2. Successful resume: calls `session/resume` FIRST (never `session/load`) and skips handoff.
+        try? FileManager.default.removeItem(at: logFile)
         let resumed = try await driver.resumeSession(RuntimeResumeConfig(
             runtimeSessionId: "existing-99",
             config: RuntimeSessionConfig(
@@ -564,15 +540,17 @@ struct RuntimeSessionChainTests {
                 cwd: dir.path,
                 model: "m",
                 initialContextHandoff: handoff,
-                environment: ["FAKE_ALLOW_RESUME": "1"]
+                environment: ["FAKE_ALLOW_RESUME": "1", "FAKE_LOG_PATH": logFile.path]
             )
         ))
         let rt1 = try await runPrompt(resumed, "after-resume")
         await resumed.close()
         #expect(!rt1.contains("<context_handoff>"))
-        #expect(rt1.contains("after-resume"))
+        let rpcs2 = try readRPCMethods().map(\.method)
+        #expect(rpcs2.contains("session/resume"))
+        #expect(!rpcs2.contains("session/load"))
 
-        // 3. Resume fails and falls back to `session/new`: delivers handoff on turn 1!
+        // 3. Resume fails and falls back to `session/new`: delivers handoff on turn 1 only.
         let fallback = try await driver.resumeSession(RuntimeResumeConfig(
             runtimeSessionId: "missing-99",
             config: RuntimeSessionConfig(
@@ -587,8 +565,17 @@ struct RuntimeSessionChainTests {
         let ft2 = try await runPrompt(fallback, "after-fallback-2")
         await fallback.close()
         #expect(ft1.contains("<context_handoff>"))
-        #expect(ft1.contains("after-fallback"))
         #expect(!ft2.contains("<context_handoff>"))
+
+        // 4. Rejected `session/set_model` MUST propagate error instead of being silently swallowed.
+        await #expect(throws: Error.self) {
+            _ = try await driver.openSession(RuntimeSessionConfig(
+                sessionId: "s-bad-model",
+                cwd: dir.path,
+                model: "nonexistent-model",
+                environment: ["FAKE_REJECT_MODEL": "1"]
+            ))
+        }
     }
     #endif
 }

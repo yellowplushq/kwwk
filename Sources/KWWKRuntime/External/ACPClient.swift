@@ -28,6 +28,40 @@ public struct ACPMCPServerConfig: Sendable, Hashable {
     }
 }
 
+/// Parsed capability metadata returned by ACP `initialize`.
+public struct ACPInitializeInfo: Sendable, Hashable {
+    public var protocolVersion: Int?
+    public var agentName: String?
+    public var agentVersion: String?
+    public var supportsLoadSession: Bool
+    public var supportsResumeSession: Bool
+    /// Explicit value of `agentCapabilities._meta.antigravity.systemPrompt.append`,
+    /// or `nil` when not advertised by the server.
+    public var supportsAntigravitySystemPromptAppend: Bool?
+    public var authMethodIds: [String]
+    public var raw: JSONValue
+
+    public init(
+        protocolVersion: Int? = nil,
+        agentName: String? = nil,
+        agentVersion: String? = nil,
+        supportsLoadSession: Bool = false,
+        supportsResumeSession: Bool = false,
+        supportsAntigravitySystemPromptAppend: Bool? = nil,
+        authMethodIds: [String] = [],
+        raw: JSONValue = .object([:])
+    ) {
+        self.protocolVersion = protocolVersion
+        self.agentName = agentName
+        self.agentVersion = agentVersion
+        self.supportsLoadSession = supportsLoadSession
+        self.supportsResumeSession = supportsResumeSession
+        self.supportsAntigravitySystemPromptAppend = supportsAntigravitySystemPromptAppend
+        self.authMethodIds = authMethodIds
+        self.raw = raw
+    }
+}
+
 /// Metadata returned from ACP `session/new`, `session/load`, or `session/resume`.
 public struct ACPSessionInfo: Sendable, Hashable {
     public var sessionId: String
@@ -262,6 +296,54 @@ public final class ACPClient: Sendable {
         ]
         if let meta { params["_meta"] = meta }
         return try await request(method: "initialize", params: .object(params), timeoutMs: config.requestTimeoutMs)
+    }
+
+    /// Parse capabilities, version, and advertised authentication methods from an
+    /// ACP `initialize` response payload.
+    public static func parseInitializeInfo(_ result: JSONValue) -> ACPInitializeInfo {
+        guard case .object(let obj) = result else {
+            return ACPInitializeInfo(raw: result)
+        }
+        let protocolVersion: Int? = if case .int(let v)? = obj["protocolVersion"] { v } else { nil }
+        var agentName: String?
+        var agentVersion: String?
+        if case .object(let info)? = obj["agentInfo"] {
+            if case .string(let n)? = info["name"] { agentName = n }
+            if case .string(let v)? = info["version"] { agentVersion = v }
+        }
+        var supportsLoad = false
+        var supportsResume = false
+        var supportsAgyAppend: Bool?
+        if case .object(let caps)? = obj["agentCapabilities"] {
+            if case .bool(let flag)? = caps["loadSession"] { supportsLoad = flag }
+            if case .object(let sessCaps)? = caps["sessionCapabilities"], sessCaps["resume"] != nil {
+                supportsResume = true
+            }
+            if case .object(let meta)? = caps["_meta"],
+               case .object(let agy)? = meta["antigravity"],
+               case .object(let sp)? = agy["systemPrompt"],
+               case .bool(let flag)? = sp["append"] {
+                supportsAgyAppend = flag
+            }
+        }
+        var authMethodIds: [String] = []
+        if case .array(let methods)? = obj["authMethods"] {
+            for item in methods {
+                if case .object(let m) = item, case .string(let id)? = m["id"], !id.isEmpty {
+                    authMethodIds.append(id)
+                }
+            }
+        }
+        return ACPInitializeInfo(
+            protocolVersion: protocolVersion,
+            agentName: agentName,
+            agentVersion: agentVersion,
+            supportsLoadSession: supportsLoad,
+            supportsResumeSession: supportsResume,
+            supportsAntigravitySystemPromptAppend: supportsAgyAppend,
+            authMethodIds: authMethodIds,
+            raw: result
+        )
     }
 
     @discardableResult
