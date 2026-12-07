@@ -137,6 +137,14 @@ public struct RuntimeSessionConfig: Sendable {
     public var model: String
     public var systemPrompt: String?
     public var systemPromptAppend: String?
+    /// Optional runtime-layer context handoff text injected automatically once
+    /// into the first prompt of a newly opened external session (ignored on
+    /// resumed sessions).
+    public var initialContextHandoff: String?
+    /// Optional initial messages preloaded into a newly opened `.native`
+    /// session (e.g. reconstructed by `RuntimeSessionChain` after switching
+    /// from an external runtime).
+    public var initialMessages: [Message]
     public var tools: [AgentTool]
     public var toolPolicies: [String: RuntimeToolPolicy]
     public var toolCallInterceptor: MCPToolCallInterceptor?
@@ -154,6 +162,8 @@ public struct RuntimeSessionConfig: Sendable {
         model: String,
         systemPrompt: String? = nil,
         systemPromptAppend: String? = nil,
+        initialContextHandoff: String? = nil,
+        initialMessages: [Message] = [],
         tools: [AgentTool] = [],
         toolPolicies: [String: RuntimeToolPolicy] = [:],
         toolCallInterceptor: MCPToolCallInterceptor? = nil,
@@ -170,6 +180,8 @@ public struct RuntimeSessionConfig: Sendable {
         self.model = model
         self.systemPrompt = systemPrompt
         self.systemPromptAppend = systemPromptAppend
+        self.initialContextHandoff = initialContextHandoff
+        self.initialMessages = initialMessages
         self.tools = tools
         self.toolPolicies = toolPolicies
         self.toolCallInterceptor = toolCallInterceptor

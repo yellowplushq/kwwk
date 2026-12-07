@@ -100,6 +100,7 @@ public final class CodexRuntimeSession: RuntimeSession {
         var activeProcess: StdioProcessSupervisor?
         var isStreaming = false
         var closed = false
+        var pendingContextHandoff: String?
     }
 
     public init(
@@ -122,7 +123,8 @@ public final class CodexRuntimeSession: RuntimeSession {
 
         self.state = NIOLockedValueBox(State(
             threadId: resumeThreadId,
-            currentModel: sessionConfig.model
+            currentModel: sessionConfig.model,
+            pendingContextHandoff: resumeThreadId == nil ? sessionConfig.initialContextHandoff : nil
         ))
     }
 
@@ -156,13 +158,13 @@ public final class CodexRuntimeSession: RuntimeSession {
     }
 
     public func sendPrompt(_ text: String, options: RuntimePromptOptions = RuntimePromptOptions()) async throws {
-        let snapshot = try state.withLockedValue { state -> (threadId: String?, model: String) in
+        let snapshot = try state.withLockedValue { state -> (threadId: String?, model: String, pendingHandoff: String?) in
             if state.closed { throw RuntimeError.sessionClosed }
             if state.isStreaming {
                 throw RuntimeError.invalidState("A Codex prompt turn is already in flight")
             }
             state.isStreaming = true
-            return (state.threadId, state.currentModel)
+            return (state.threadId, state.currentModel, state.pendingContextHandoff)
         }
         defer {
             state.withLockedValue { state in
@@ -211,8 +213,9 @@ public final class CodexRuntimeSession: RuntimeSession {
         }
         args.append(contentsOf: driverConfig.extraArgs)
         args.append(contentsOf: sessionConfig.extraArgs)
+        let effectivePrompt = RuntimeContextHandoff.prependInlineHandoff(snapshot.pendingHandoff, to: text)
         args.append("--")
-        args.append(text)
+        args.append(effectivePrompt)
 
         let supervisor = StdioProcessSupervisor(config: StdioProcessConfig(
             command: driverConfig.binary,
@@ -243,7 +246,10 @@ public final class CodexRuntimeSession: RuntimeSession {
             switch type {
             case "thread.started":
                 if case .string(let tid)? = obj["thread_id"], !tid.isEmpty {
-                    state.withLockedValue { $0.threadId = tid }
+                    state.withLockedValue {
+                        $0.threadId = tid
+                        $0.pendingContextHandoff = nil
+                    }
                 }
 
             case "item.started":
@@ -305,6 +311,9 @@ public final class CodexRuntimeSession: RuntimeSession {
         }
 
         let exitStatus = await supervisor.waitForExit()
+        if turnFailedMessage == nil && exitStatus.code == 0 && !exitStatus.signaled {
+            state.withLockedValue { $0.pendingContextHandoff = nil }
+        }
         let noticeFailure = RuntimeNoticeFailureClassifier.classify(assembledText)
         if let noticeFailure {
             await eventHub.emit(.noticeFailure(noticeFailure))

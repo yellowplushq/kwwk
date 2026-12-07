@@ -101,6 +101,7 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         var activeProcess: StdioProcessSupervisor?
         var isStreaming = false
         var closed = false
+        var pendingContextHandoff: String?
     }
 
     public init(
@@ -123,7 +124,8 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
 
         self.state = NIOLockedValueBox(State(
             claudeSessionId: resumeSessionId,
-            currentModel: sessionConfig.model
+            currentModel: sessionConfig.model,
+            pendingContextHandoff: resumeSessionId == nil ? sessionConfig.initialContextHandoff : nil
         ))
     }
 
@@ -181,13 +183,13 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
     }
 
     public func sendPrompt(_ text: String, options: RuntimePromptOptions = RuntimePromptOptions()) async throws {
-        let snapshot = try state.withLockedValue { state -> (sessionId: String?, model: String, mcpConfig: URL?) in
+        let snapshot = try state.withLockedValue { state -> (sessionId: String?, model: String, mcpConfig: URL?, pendingHandoff: String?) in
             if state.closed { throw RuntimeError.sessionClosed }
             if state.isStreaming {
                 throw RuntimeError.invalidState("A Claude Code prompt turn is already in flight")
             }
             state.isStreaming = true
-            return (state.claudeSessionId, state.currentModel, state.mcpConfigPath)
+            return (state.claudeSessionId, state.currentModel, state.mcpConfigPath, state.pendingContextHandoff)
         }
         defer {
             state.withLockedValue { state in
@@ -222,8 +224,9 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         }
         args.append(contentsOf: driverConfig.extraArgs)
         args.append(contentsOf: sessionConfig.extraArgs)
+        let effectivePrompt = RuntimeContextHandoff.prependInlineHandoff(snapshot.pendingHandoff, to: text)
         args.append("--")
-        args.append(text)
+        args.append(effectivePrompt)
 
         let supervisor = StdioProcessSupervisor(config: StdioProcessConfig(
             command: driverConfig.binary,
@@ -256,7 +259,10 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
             }
 
             if case .string(let sid)? = obj["session_id"], !sid.isEmpty {
-                state.withLockedValue { $0.claudeSessionId = sid }
+                state.withLockedValue {
+                    $0.claudeSessionId = sid
+                    $0.pendingContextHandoff = nil
+                }
             }
 
             switch type {
@@ -352,6 +358,9 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         }
 
         let exitStatus = await supervisor.waitForExit()
+        if sawResult || (exitStatus.code == 0 && !exitStatus.signaled) {
+            state.withLockedValue { $0.pendingContextHandoff = nil }
+        }
         let noticeFailure = RuntimeNoticeFailureClassifier.classify(assembledText)
         if let noticeFailure {
             await eventHub.emit(.noticeFailure(noticeFailure))

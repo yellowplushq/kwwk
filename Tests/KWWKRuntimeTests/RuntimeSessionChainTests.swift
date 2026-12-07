@@ -140,46 +140,100 @@ struct RuntimeSessionChainTests {
         #expect(state.segments[1].keptOffset == 2)
     }
 
-    @Test("session_history tool paginates, tails, searches, and reports segments")
-    func sessionHistoryTool() async throws {
+    @Test("RuntimeContextHandoff selects bounded tail, prunes tool outputs, preserves archive path, and enforces alternating native messages")
+    func runtimeContextHandoffRenderingAndBudgets() async throws {
         let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kwwk-history-tool-\(UUID().uuidString.lowercased())", isDirectory: true)
+            .appendingPathComponent("kwwk-handoff-test-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let chain = RuntimeSessionChain(directory: dir, sessionId: "sess-hist")
+        let chain = RuntimeSessionChain(directory: dir, sessionId: "sess-handoff")
         _ = try await chain.rollSegment(runtimeId: .native, runtimeSessionId: "s1", model: "m1")
         try await chain.recordTurn(role: .user, text: "First question about authentication", runtimeId: .native, model: "m1")
         try await chain.recordTurn(role: .assistant, text: "Use PKCE with loopback", runtimeId: .native, model: "m1")
+        let hugeLog = String(repeating: "noise line\n", count: 400) + "FINAL_VERDICT: BUILD_SUCCEEDED"
+        try await chain.recordTurn(role: .toolResult, text: hugeLog, toolName: "bash", runtimeId: .native, model: "m1")
         try await chain.recordTurn(role: .user, text: "Second question about SQLite WAL", runtimeId: .agy, model: "m2")
         try await chain.recordTurn(role: .assistant, text: "Reject active WAL files", runtimeId: .agy, model: "m2")
 
-        let tool = SessionHistoryTool.makeAgentTool(transcript: chain.keptTranscript, chain: chain)
+        // 1. Full inline handoff includes all turns and tail-truncates oversized tool output.
+        let inline = try #require(try await chain.buildInlineHandoffPrompt())
+        #expect(inline.contains(RuntimeContextHandoff.openTag))
+        #expect(inline.contains(RuntimeContextHandoff.closeTag))
+        #expect(inline.contains("First question about authentication"))
+        #expect(inline.contains("FINAL_VERDICT: BUILD_SUCCEEDED"))
+        #expect(inline.contains("[truncated]\n"))
+        #expect(inline.contains("Reject active WAL files"))
 
-        // Paginate forward
-        let page1 = try await tool.execute("c1", .object(["offset": 0, "limit": 2]), nil, nil)
-        let page1Text = page1.content.compactMap { if case .text(let t) = $0 { return t.text } else { return nil } }.joined()
-        #expect(page1Text.contains("showing turns 0–1 of 4"))
-        #expect(page1Text.contains("hasMore: true"))
-        #expect(page1Text.contains("First question"))
-        #expect(!page1Text.contains("SQLite WAL"))
+        // 2. Tight budget omits older turns and emits archive file path fallback
+        //    (populate enough turns to genuinely exceed 1024 bytes).
+        for i in 0..<8 {
+            try await chain.recordTurn(
+                role: i.isMultiple(of: 2) ? .user : .assistant,
+                text: "Extra turn \(i): " + String(repeating: "context-detail-", count: 14),
+                runtimeId: .agy,
+                model: "m2"
+            )
+        }
+        try await chain.recordTurn(role: .assistant, text: "Latest verdict after WAL check", runtimeId: .agy, model: "m2")
 
-        // Tail
-        let tailRes = try await tool.execute("c2", .object(["tail": 1, "include_segments": true]), nil, nil)
-        let tailText = tailRes.content.compactMap { if case .text(let t) = $0 { return t.text } else { return nil } }.joined()
-        #expect(tailText.contains("[3] assistant"))
-        #expect(tailText.contains("Segments:"))
-        #expect(tailText.contains("model=m1"))
+        let tightBudget = RuntimeHandoffBudget(
+            nativeMaxBytes: 1024,
+            externalMaxBytes: 1024,
+            maxToolOutputBytes: 256,
+            maxSingleTurnBytes: 512
+        )
+        let tightInline = try #require(try await chain.buildInlineHandoffPrompt(budget: tightBudget))
+        #expect(tightInline.contains("Latest verdict after WAL check"))
+        #expect(!tightInline.contains("First question about authentication"))
+        #expect(tightInline.contains(chain.keptTranscript.fileURL.path))
+        #expect(tightInline.contains("omitted"))
 
-        // Query search
-        let queryRes = try await tool.execute("c3", .object(["query": "PKCE"]), nil, nil)
-        let queryText = queryRes.content.compactMap { if case .text(let t) = $0 { return t.text } else { return nil } }.joined()
-        #expect(queryText.contains("Use PKCE with loopback"))
-        #expect(!queryText.contains("SQLite WAL"))
+        let tightNative = try await chain.buildNativeHandoffMessages(budget: tightBudget)
+        let tightNativeText = tightNative.compactMap { msg -> String? in
+            switch msg {
+            case .user(let u): return u.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined(separator: "\n")
+            case .assistant(let a): return a.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined(separator: "\n")
+            case .toolResult, .system: return nil
+            }
+        }.joined(separator: "\n")
+        #expect(tightNativeText.contains("Latest verdict after WAL check"))
+        #expect(tightNativeText.contains(chain.keptTranscript.fileURL.path))
+        #expect(tightNativeText.contains("omitted"))
+
+        // 3. Native reconstruction emits strictly alternating .user/.assistant messages with zero orphaned .toolResult.
+        let nativeMsgs = try await chain.buildNativeHandoffMessages()
+        #expect(!nativeMsgs.isEmpty)
+        if case .user = nativeMsgs[0] {} else {
+            Issue.record("Native handoff must always begin with a .user message")
+        }
+        for i in 1..<nativeMsgs.count {
+            let prevIsUser: Bool = if case .user = nativeMsgs[i - 1] { true } else { false }
+            let currIsUser: Bool = if case .user = nativeMsgs[i] { true } else { false }
+            #expect(prevIsUser != currIsUser, "Native handoff messages must strictly alternate user/assistant")
+        }
+        for msg in nativeMsgs {
+            if case .toolResult = msg {
+                Issue.record("Native handoff must never emit bare .toolResult messages")
+            }
+        }
+        let flattened = nativeMsgs.compactMap { msg -> String? in
+            switch msg {
+            case .user(let u): return u.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined(separator: "\n")
+            case .assistant(let a): return a.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined(separator: "\n")
+            case .toolResult, .system: return nil
+            }
+        }.joined(separator: "\n")
+        #expect(flattened.contains("FINAL_VERDICT: BUILD_SUCCEEDED"))
+        #expect(flattened.contains("Reject active WAL files"))
+
+        // 4. Nested `<context_handoff>` blocks are stripped so multi-hop switches never nest.
+        let nested = RuntimeContextHandoff.prependInlineHandoff(inline, to: "Real user turn")
+        #expect(RuntimeContextHandoff.stripNestedHandoffBlock(nested) == "Real user turn")
     }
 
-    @Test("Switching .native -> external mock -> .native lazily seeds bounded history and exposes session_history only after switch")
-    func nativeToExternalToNativeLazySeedingAndConditionalTool() async throws {
+    @Test("Switching .native -> external mock -> .native lazily seeds bounded history and restores messages natively with zero extra tools")
+    func nativeToExternalToNativeLazySeedingAndRuntimeHandoff() async throws {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("kwwk-lazy-switch-\(UUID().uuidString.lowercased())", isDirectory: true)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -244,7 +298,8 @@ struct RuntimeSessionChainTests {
                     initialState: AgentInitialState(
                         systemPrompt: config.systemPrompt ?? "",
                         model: model,
-                        tools: config.tools
+                        tools: config.tools,
+                        messages: config.initialMessages
                     ),
                     streamFn: mockStreamFn,
                     sessionId: config.sessionId,
@@ -273,8 +328,9 @@ struct RuntimeSessionChainTests {
         #expect(!FileManager.default.fileExists(atPath: chain.keptTranscript.fileURL.path))
         #expect(try await !chain.hasPriorCrossRuntimeHistory())
 
-        // 2. Switch `.native` -> external mock driver (`.agy`): must lazily seed all 6 turns.
-        let externalSawHistoryTool = NIOLockedValueBox(false)
+        // 2. Switch `.native` -> external mock driver (`.agy`): lazily seeds all 6 turns
+        // and builds an inline `<context_handoff>` prompt instead of injecting a tool.
+        let externalHandoff = NIOLockedValueBox<String?>(nil)
         let toExternal = try await chain.switchRuntimeOrModel(
             to: .agy,
             model: "ext-m1",
@@ -282,11 +338,13 @@ struct RuntimeSessionChainTests {
         ) { runtime, model, keptOffset in
             #expect(runtime == .agy)
             #expect(keptOffset == 6)
-            let mcpTool = try await chain.makeSessionHistoryMCPToolIfNeeded()
-            externalSawHistoryTool.withLockedValue { $0 = (mcpTool != nil) }
+            let handoff = try await chain.buildInlineHandoffPrompt()
+            externalHandoff.withLockedValue { $0 = handoff }
             return MockRuntimeSession(runtimeId: .agy, sessionId: "ext-1", model: model)
         }
-        #expect(externalSawHistoryTool.withLockedValue { $0 })
+        let inlineHandoff = try #require(externalHandoff.withLockedValue { $0 })
+        #expect(inlineHandoff.contains("native-q1"))
+        #expect(inlineHandoff.contains("native-answer-3"))
         #expect(toExternal.rolledSegment?.runtimeId == .agy)
         #expect(toExternal.rolledSegment?.keptOffset == 6)
         #expect(FileManager.default.fileExists(atPath: chain.chainFileURL.path))
@@ -298,7 +356,8 @@ struct RuntimeSessionChainTests {
 
         await initialSession.close()
 
-        // 3. Switch back external -> `.native`: now `session_history` IS exposed (and still zero host_tool/tool_search).
+        // 3. Switch back external -> `.native`: zero extra tools; prior turns are
+        // automatically restored into `resumedNative.agent.state.messages`!
         let backToNative = try await chain.switchRuntimeOrModel(
             to: .native,
             model: "native-m2",
@@ -315,18 +374,22 @@ struct RuntimeSessionChainTests {
         }
         let resumedNative = try #require(backToNative.session as? NativeAgentSession)
         let resumedToolNames = resumedNative.agent.state.tools.map(\.name)
-        #expect(resumedToolNames == ["caller_tool", SessionHistoryTool.toolName])
+        #expect(resumedToolNames == ["caller_tool"])
+        #expect(!resumedToolNames.contains("session_history"))
         #expect(!resumedToolNames.contains("host_tool"))
         #expect(!resumedToolNames.contains("tool_search"))
 
-        // Query `session_history` on the resumed `.native` session: sees both lazily seeded native turns and external turns.
-        let historyTool = try #require(resumedNative.agent.state.tools.first(where: { $0.name == SessionHistoryTool.toolName }))
-        let result = try await historyTool.execute("h1", .object(["offset": 0, "limit": 20, "include_segments": true]), nil, nil)
-        let text = result.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined()
-        #expect(text.contains("native-q1"))
-        #expect(text.contains("native-answer-3"))
-        #expect(text.contains("ext-q1"))
-        #expect(text.contains("ext-a1"))
+        let restoredText = resumedNative.agent.state.messages.compactMap { msg -> String? in
+            switch msg {
+            case .user(let u): return u.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined()
+            case .assistant(let a): return a.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined()
+            case .toolResult, .system: return nil
+            }
+        }.joined(separator: "\n")
+        #expect(restoredText.contains("native-q1"))
+        #expect(restoredText.contains("native-answer-3"))
+        #expect(restoredText.contains("ext-q1"))
+        #expect(restoredText.contains("ext-a1"))
         await resumedNative.close()
     }
 
@@ -394,15 +457,7 @@ struct RuntimeSessionChainTests {
         let reloaded = KeptTranscript(directory: dir, sessionId: "bounded-turns", limits: turnCapLimits)
         #expect(try await reloaded.count() == 5)
         #expect(try await reloaded.read(offset: 0, limit: 20).map(\.index) == [15, 16, 17, 18, 19])
-
-        // Verify SessionHistoryTool `hasMore` remains accurate after oldest entries were evicted.
-        let tool = SessionHistoryTool.makeAgentTool(transcript: reloaded)
-        let page1 = try await tool.execute("p1", .object(["offset": 0, "limit": 2]), nil, nil)
-        let page1Text = page1.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined()
-        #expect(page1Text.contains("showing turns 15–16 of 5 total (hasMore: true)"))
-        let page2 = try await tool.execute("p2", .object(["offset": 2, "limit": 10]), nil, nil)
-        let page2Text = page2.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined()
-        #expect(page2Text.contains("showing turns 17–19 of 5 total (hasMore: false)"))
+        #expect(try await reloaded.newestIndex() == 19)
 
         // 2. maxBytes cap: file never grows past `maxBytes`.
         let byteCapLimits = KeptTranscriptLimits(maxTurns: 100, maxBytes: 1024, maxTurnTextBytes: 400)
@@ -418,4 +473,122 @@ struct RuntimeSessionChainTests {
         #expect(newest[0].text.hasPrefix("turn-14-"))
         #expect(try await byteBounded.count() < 15)
     }
+
+    #if os(macOS) || os(Linux)
+    @Test("ACPDriver delivers initialContextHandoff once on fresh sessions, skips it on successful resume, and falls back to delivering it when resume falls back to session/new")
+    func acpDriverHandoffDeliveryAcrossFreshAndResume() async throws {
+        let python = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+            .first(where: { FileManager.default.isExecutableFile(atPath: $0) })
+            ?? StdioProcessSupervisor.findExecutable("python3")
+        guard let python else { return }
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-acp-handoff-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let script = """
+        #!\(python)
+        import json, os, sys
+
+        allow_resume = os.environ.get("FAKE_ALLOW_RESUME", "1") == "1"
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            params = msg.get("params") or {}
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "fresh-1", "modelId": "m"}})
+            elif method in ("session/load", "session/resume"):
+                if allow_resume:
+                    send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": params.get("sessionId", "resumed-1"), "modelId": "m"}})
+                else:
+                    send({"jsonrpc": "2.0", "id": mid, "error": {"code": -32000, "message": "not found"}})
+            elif method == "session/prompt":
+                blocks = params.get("prompt") or []
+                text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": f"ECHO:{text}"}}
+                }})
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+        """
+        let fakeACP = dir.appendingPathComponent("fake-acp.py")
+        try script.write(to: fakeACP, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeACP.path)
+
+        let driver = ACPDriver(config: ACPDriverConfig(runtimeId: .agy, command: fakeACP.path))
+        let handoff = "<context_handoff>\nPrior context\n</context_handoff>"
+
+        func runPrompt(_ session: any RuntimeSession, _ text: String) async throws -> String {
+            let box = NIOLockedValueBox("")
+            let unsub = session.subscribe { event in
+                if case .textDelta(let chunk) = event {
+                    box.withLockedValue { $0 += chunk }
+                }
+            }
+            defer { unsub() }
+            try await session.sendPrompt(text)
+            return box.withLockedValue { $0 }
+        }
+
+        // 1. Fresh session: turn 1 gets handoff, turn 2 does NOT.
+        let fresh = try await driver.openSession(RuntimeSessionConfig(
+            sessionId: "s-fresh",
+            cwd: dir.path,
+            model: "m",
+            initialContextHandoff: handoff
+        ))
+        let t1 = try await runPrompt(fresh, "turn-1")
+        let t2 = try await runPrompt(fresh, "turn-2")
+        await fresh.close()
+        #expect(t1.contains("<context_handoff>"))
+        #expect(t1.contains("turn-1"))
+        #expect(!t2.contains("<context_handoff>"))
+        #expect(t2.contains("turn-2"))
+
+        // 2. Successful resume: skips handoff completely.
+        let resumed = try await driver.resumeSession(RuntimeResumeConfig(
+            runtimeSessionId: "existing-99",
+            config: RuntimeSessionConfig(
+                sessionId: "s-resume",
+                cwd: dir.path,
+                model: "m",
+                initialContextHandoff: handoff,
+                environment: ["FAKE_ALLOW_RESUME": "1"]
+            )
+        ))
+        let rt1 = try await runPrompt(resumed, "after-resume")
+        await resumed.close()
+        #expect(!rt1.contains("<context_handoff>"))
+        #expect(rt1.contains("after-resume"))
+
+        // 3. Resume fails and falls back to `session/new`: delivers handoff on turn 1!
+        let fallback = try await driver.resumeSession(RuntimeResumeConfig(
+            runtimeSessionId: "missing-99",
+            config: RuntimeSessionConfig(
+                sessionId: "s-fallback",
+                cwd: dir.path,
+                model: "m",
+                initialContextHandoff: handoff,
+                environment: ["FAKE_ALLOW_RESUME": "0"]
+            )
+        ))
+        let ft1 = try await runPrompt(fallback, "after-fallback")
+        let ft2 = try await runPrompt(fallback, "after-fallback-2")
+        await fallback.close()
+        #expect(ft1.contains("<context_handoff>"))
+        #expect(ft1.contains("after-fallback"))
+        #expect(!ft2.contains("<context_handoff>"))
+    }
+    #endif
 }

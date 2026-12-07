@@ -134,13 +134,22 @@ final class ExternalRuntimeController {
         if target == .native {
             activeRuntime = .native
             currentModel = nativeAgent.state.model.id
-            // Expose `session_history` on the native agent if prior cross-runtime
-            // turns exist so it can inspect what happened in the external runtime.
-            if !nativeAgent.state.tools.contains(where: { $0.name == SessionHistoryTool.toolName }),
-               let historyTool = try? await sessionChain.makeSessionHistoryAgentToolIfNeeded() {
-                var updated = nativeAgent.state.tools
-                updated.append(historyTool)
-                nativeAgent.state.tools = updated
+            // Automatically merge any cross-runtime turns recorded while on
+            // external runtimes directly into `nativeAgent.state.messages` so
+            // continuity lives in the runtime layer with zero extra tools.
+            if (try? await sessionChain.hasPriorCrossRuntimeHistory()) == true {
+                let deltaOffset = nativeAgent.state.messages.isEmpty
+                    ? nil
+                    : (try? await sessionChain.deltaStartIndexForNativeReturn())
+                if let handoffMessages = try? await sessionChain.buildNativeHandoffMessages(
+                    model: nativeAgent.state.model,
+                    afterIndex: deltaOffset
+                ), !handoffMessages.isEmpty {
+                    nativeAgent.state.messages = RuntimeContextHandoff.mergeNativeMessages(
+                        existing: nativeAgent.state.messages,
+                        handoff: handoffMessages
+                    )
+                }
             }
             if (try? await sessionChain.isActive()) == true {
                 _ = try? await sessionChain.rollSegment(
@@ -194,18 +203,14 @@ final class ExternalRuntimeController {
             )
         }
 
-        var sessionTools = hostTools
-        if let historyTool = try? await sessionChain.makeSessionHistoryAgentToolIfNeeded(),
-           !sessionTools.contains(where: { $0.name == historyTool.name }) {
-            sessionTools.append(historyTool)
-        }
-
+        let initialHandoff = try? await sessionChain.buildInlineHandoffPrompt()
         let requestedModel = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let config = RuntimeSessionConfig(
             sessionId: sessionChain.sessionId,
             cwd: cwd,
             model: requestedModel,
-            tools: sessionTools
+            initialContextHandoff: initialHandoff,
+            tools: hostTools
         )
 
         let session = try await driver.openSession(config)

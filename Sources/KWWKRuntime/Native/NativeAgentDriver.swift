@@ -41,13 +41,15 @@ public final class NativeAgentDriver: RuntimeDriver {
         let model = try await modelResolver(config.model)
         let chain = sessionChainFactory?(config)
         var effectiveConfig = config
-        // Only inject `session_history` when non-empty prior cross-runtime
-        // history actually exists; ordinary `.native` sessions receive the
-        // exact caller tool list with zero extra tools and zero sidecar writes.
+        // When opening a fresh `.native` session on an active cross-runtime
+        // chain, automatically restore bounded prior turns directly into
+        // `initialMessages` so the model starts with continuity and zero extra
+        // tools. Ordinary pure `.native` sessions stay untouched and dormant.
         if let chain,
-           !effectiveConfig.tools.contains(where: { $0.name == SessionHistoryTool.toolName }),
-           let historyTool = try? await chain.makeSessionHistoryAgentToolIfNeeded() {
-            effectiveConfig.tools.append(historyTool)
+           effectiveConfig.initialMessages.isEmpty,
+           let handoffMessages = try? await chain.buildNativeHandoffMessages(model: model),
+           !handoffMessages.isEmpty {
+            effectiveConfig.initialMessages = handoffMessages
         }
         let agent = try await agentFactory(effectiveConfig, model)
         return NativeAgentSession(
@@ -101,7 +103,8 @@ public final class NativeAgentDriver: RuntimeDriver {
             initialState: AgentInitialState(
                 systemPrompt: prompt,
                 model: model,
-                tools: config.tools
+                tools: config.tools,
+                messages: config.initialMessages
             ),
             sessionId: config.sessionId,
             cwd: config.cwd

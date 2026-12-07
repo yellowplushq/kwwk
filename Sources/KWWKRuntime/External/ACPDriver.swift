@@ -164,6 +164,7 @@ public final class ACPRuntimeSession: RuntimeSession {
         var takeoverQueue: [String] = []
         var accumulatedAssistantText = ""
         var extraEnv: [String: String] = [:]
+        var pendingContextHandoff: String?
     }
 
     public init(
@@ -203,7 +204,8 @@ public final class ACPRuntimeSession: RuntimeSession {
             acpSessionId: resumeSessionId ?? sessionConfig.sessionId,
             currentModel: sessionConfig.model,
             stopHookEnabled: stopHookEnabled,
-            stopHookIdle: stopHookEnabled ? true : nil
+            stopHookIdle: stopHookEnabled ? true : nil,
+            pendingContextHandoff: resumeSessionId == nil ? sessionConfig.initialContextHandoff : nil
         ))
     }
 
@@ -297,6 +299,7 @@ public final class ACPRuntimeSession: RuntimeSession {
             let meta = driverConfig.sessionMetaBuilder?(sessionConfig)
             let existingId = state.withLockedValue { $0.acpSessionId }
             let sessionInfo: ACPSessionInfo
+            var resumedExistingSession = false
             if preferResume {
                 if let loaded = try? await client.loadSession(
                     sessionId: existingId,
@@ -305,6 +308,7 @@ public final class ACPRuntimeSession: RuntimeSession {
                     meta: meta
                 ) {
                     sessionInfo = loaded
+                    resumedExistingSession = true
                 } else if let resumed = try? await client.resumeSession(
                     sessionId: existingId,
                     cwd: sessionConfig.cwd,
@@ -312,6 +316,7 @@ public final class ACPRuntimeSession: RuntimeSession {
                     meta: meta
                 ) {
                     sessionInfo = resumed
+                    resumedExistingSession = true
                 } else {
                     sessionInfo = try await client.newSession(
                         cwd: sessionConfig.cwd,
@@ -343,6 +348,11 @@ public final class ACPRuntimeSession: RuntimeSession {
                 state.acpSessionId = sessionInfo.sessionId
                 if let reportedModel = sessionInfo.model, desiredModel.isEmpty {
                     state.currentModel = reportedModel
+                }
+                if resumedExistingSession {
+                    state.pendingContextHandoff = nil
+                } else if preferResume, state.pendingContextHandoff == nil {
+                    state.pendingContextHandoff = sessionConfig.initialContextHandoff
                 }
                 return true
             }
@@ -614,15 +624,18 @@ public final class ACPRuntimeSession: RuntimeSession {
             }
 
             do {
+                let pendingHandoff = state.withLockedValue { $0.pendingContextHandoff }
+                let promptText = RuntimeContextHandoff.prependInlineHandoff(pendingHandoff, to: text)
                 let result = try await client.prompt(
                     sessionId: sessionId,
-                    text: text,
+                    text: promptText,
                     images: options.images,
                     meta: options.metadata.isEmpty ? nil : .object(options.metadata),
                     timeoutMs: options.timeoutMs
                 )
                 turnGate.withLockedValue { $0.completed = true }
                 watchdog.cancel()
+                state.withLockedValue { $0.pendingContextHandoff = nil }
 
                 let finalText = state.withLockedValue { $0.accumulatedAssistantText }
                 let noticeFailure = RuntimeNoticeFailureClassifier.classify(finalText)

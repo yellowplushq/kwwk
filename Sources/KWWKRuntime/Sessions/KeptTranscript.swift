@@ -242,6 +242,11 @@ public actor KeptTranscript {
         return appendedTurns
     }
 
+    /// Read all retained turns in chronological order.
+    public func allTurns() throws -> [KeptTurn] {
+        try loadTurnsIfNeeded()
+    }
+
     /// Paginate kept turns forward starting at `offset` (0-based into retained turns).
     public func read(offset: Int = 0, limit: Int = 20) throws -> [KeptTurn] {
         let turns = try loadTurnsIfNeeded()

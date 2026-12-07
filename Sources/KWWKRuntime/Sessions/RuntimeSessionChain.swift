@@ -1,7 +1,6 @@
 import Foundation
 import KWWKAgent
 import KWWKAI
-import KWWKMCP
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Musl)
@@ -49,9 +48,10 @@ public struct RuntimeSessionChainState: Codable, Sendable, Hashable {
 /// - Same-engine model switches update the live session in-place via
 ///   `RuntimeSession.setModel(_:)`.
 /// - Cross-engine switches roll a new `RuntimeSessionSegment` immediately with
-///   zero blocking LLM summarization; the new runtime reads prior turns on
-///   demand through `SessionHistoryTool` (`session_history`), which is only
-///   exposed when non-empty prior cross-runtime history exists.
+///   zero blocking LLM summarization; the runtime layer automatically loads
+///   bounded prior context into the new segment (as restored `[Message]`s on
+///   `.native`, or as a one-shot `<context_handoff>` prefix on external CLI/ACP
+///   runtimes), with an on-disk archive path fallback when truncated.
 public actor RuntimeSessionChain {
     public nonisolated let sessionId: String
     public nonisolated let directory: URL
@@ -128,26 +128,66 @@ public actor RuntimeSessionChain {
         return try await keptTranscript.count() > 0
     }
 
-    /// Build `session_history` as an `AgentTool` ONLY when non-empty prior
-    /// cross-runtime history actually exists; returns `nil` otherwise.
-    public func makeSessionHistoryAgentToolIfNeeded() async throws -> AgentTool? {
+    /// Build a bounded inline `<context_handoff>` prompt prefix for a newly
+    /// opened external CLI/ACP session, or `nil` when no prior cross-runtime
+    /// history exists.
+    public func buildInlineHandoffPrompt(
+        budget: RuntimeHandoffBudget = .default,
+        afterIndex: Int? = nil
+    ) async throws -> String? {
         guard try await hasPriorCrossRuntimeHistory() else { return nil }
-        return SessionHistoryTool.makeAgentTool(transcript: keptTranscript, chain: self)
+        let turns = try await keptTranscript.allTurns()
+        let selection = RuntimeContextHandoff.selectTurns(
+            from: turns,
+            afterIndex: afterIndex,
+            maxBytes: budget.externalMaxBytes,
+            maxToolOutputBytes: budget.maxToolOutputBytes,
+            maxSingleTurnBytes: budget.maxSingleTurnBytes,
+            archivePath: keptTranscript.fileURL.path,
+            segments: state.segments
+        )
+        return RuntimeContextHandoff.renderInlinePrompt(selection: selection)
     }
 
-    /// Build `session_history` as an `MCPRegisteredTool` ONLY when non-empty
-    /// prior cross-runtime history actually exists; returns `nil` otherwise.
-    public func makeSessionHistoryMCPToolIfNeeded(
-        priority: Int = 100,
-        pinDirect: Bool = true
-    ) async throws -> MCPRegisteredTool? {
-        guard try await hasPriorCrossRuntimeHistory() else { return nil }
-        return SessionHistoryTool.makeMCPRegisteredTool(
-            transcript: keptTranscript,
-            chain: self,
-            priority: priority,
-            pinDirect: pinDirect
+    /// Reconstruct bounded prior cross-runtime history as strictly alternating
+    /// `.user`/`.assistant` `Message` objects for loading directly into a
+    /// `.native` `Agent` session. Returns `[]` when no prior history exists.
+    public func buildNativeHandoffMessages(
+        budget: RuntimeHandoffBudget = .default,
+        model: Model? = nil,
+        afterIndex: Int? = nil
+    ) async throws -> [Message] {
+        guard try await hasPriorCrossRuntimeHistory() else { return [] }
+        let turns = try await keptTranscript.allTurns()
+        let selection = RuntimeContextHandoff.selectTurns(
+            from: turns,
+            afterIndex: afterIndex,
+            maxBytes: budget.nativeMaxBytes,
+            maxToolOutputBytes: budget.maxToolOutputBytes,
+            maxSingleTurnBytes: budget.maxSingleTurnBytes,
+            archivePath: keptTranscript.fileURL.path,
+            segments: state.segments
         )
+        return RuntimeContextHandoff.renderNativeMessages(selection: selection, model: model)
+    }
+
+    /// Return the logical kept-turn index where external activity began after
+    /// the most recent `.native` segment, so returning to an in-memory `.native`
+    /// `Agent` that already holds its pre-switch messages only appends the delta
+    /// turns recorded on external runtimes. Returns `nil` when no prior `.native`
+    /// segment exists (caller should load all budget-selected turns).
+    public func deltaStartIndexForNativeReturn() throws -> Int? {
+        if !loadedFromDisk {
+            _ = try load()
+        }
+        guard let lastNativeIdx = state.segments.lastIndex(where: { $0.runtimeId == .native }) else {
+            return nil
+        }
+        let nextIdx = lastNativeIdx + 1
+        guard state.segments.indices.contains(nextIdx) else {
+            return nil
+        }
+        return state.segments[nextIdx].keptOffset
     }
 
     /// Append a turn to the bounded kept sidecar transcript.
@@ -249,7 +289,7 @@ public actor RuntimeSessionChain {
         if !loadedFromDisk {
             _ = try load()
         }
-        let keptOffset = try await keptTranscript.count()
+        let keptOffset = (try await keptTranscript.newestIndex()).map { $0 + 1 } ?? 0
         let now = Timestamp.now()
         let segment = RuntimeSessionSegment(
             runtimeId: runtimeId,
@@ -376,7 +416,7 @@ public actor RuntimeSessionChain {
             }
         }
 
-        let keptOffset = try await keptTranscript.count()
+        let keptOffset = (try await keptTranscript.newestIndex()).map { $0 + 1 } ?? 0
         let newSession = try await openSession(targetRuntime, model, keptOffset)
         let runtimeSessionId = await newSession.runtimeSessionId
         let segment = try await rollSegment(

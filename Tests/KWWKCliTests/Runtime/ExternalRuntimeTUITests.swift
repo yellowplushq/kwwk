@@ -40,7 +40,7 @@ struct ExternalRuntimeTUITests {
     }
 
     @MainActor
-    @Test("ExternalRuntimeController switches native <-> agy, streams events into TranscriptRenderer, switches models, and seeds session_history")
+    @Test("ExternalRuntimeController switches native <-> agy, injects one-shot handoff on first turn, and merges external turns back into nativeAgent with zero extra tools")
     func externalRuntimeTUIBridgeAndSwitching() async throws {
         guard let python = Self.pythonPath else { return }
         let fm = FileManager.default
@@ -192,9 +192,37 @@ struct ExternalRuntimeTUITests {
         #expect(turnEndCount == 1)
         let joined = committedLines.map { ANSI.stripEscapes($0) }.joined(separator: "\n")
         #expect(joined.contains("Hello agy"))
-        #expect(joined.contains("Agy[claude-opus-5-5-high]: Hello agy"))
+        #expect(joined.contains("Agy[claude-opus-5-5-high]:"))
+        // Turn 1 on the fresh external `agy` session must automatically carry
+        // the inline `<context_handoff>` with prior native turns.
+        #expect(joined.contains("<context_handoff>"))
+        #expect(joined.contains("Earlier native question"))
+        #expect(joined.contains("Earlier native answer"))
 
-        // Switch back to `.native`: `session_history` must now be attached to nativeAgent!
+        // Turn 2 on the same `agy` session must NOT resend `<context_handoff>`.
+        committedLines.removeAll()
+        controller.submit(
+            text: "Second turn on agy",
+            images: [],
+            renderer: renderer,
+            onUpdateUI: {
+                committedLines.append(contentsOf: renderer.drainCommits())
+            },
+            onError: { err in
+                Issue.record("unexpected error: \(err)")
+            }
+        )
+        let deadline2 = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
+        while turnEndCount < 2 && DispatchTime.now().uptimeNanoseconds < deadline2 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(turnEndCount == 2)
+        let joined2 = committedLines.map { ANSI.stripEscapes($0) }.joined(separator: "\n")
+        #expect(joined2.contains("Agy[claude-opus-5-5-high]: Second turn on agy"))
+        #expect(!joined2.contains("<context_handoff>"))
+
+        // Switch back to `.native`: zero extra tools, and `.agy` turns are
+        // automatically merged into `nativeAgent.state.messages`!
         let switchedBack = try await controller.switchRuntime(
             to: .native,
             nativeAgent: nativeAgent,
@@ -204,7 +232,17 @@ struct ExternalRuntimeTUITests {
         )
         #expect(switchedBack)
         #expect(controller.activeRuntime == .native)
-        #expect(nativeAgent.state.tools.contains(where: { $0.name == SessionHistoryTool.toolName }))
+        #expect(!nativeAgent.state.tools.contains(where: { $0.name == "session_history" }))
+        let nativeTexts = nativeAgent.state.messages.compactMap { msg -> String? in
+            switch msg {
+            case .user(let u): return u.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined()
+            case .assistant(let a): return a.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined()
+            case .toolResult, .system: return nil
+            }
+        }.joined(separator: "\n")
+        #expect(nativeTexts.contains("Earlier native question"))
+        #expect(nativeTexts.contains("Hello agy"))
+        #expect(nativeTexts.contains("Second turn on agy"))
 
         await controller.close()
     }
