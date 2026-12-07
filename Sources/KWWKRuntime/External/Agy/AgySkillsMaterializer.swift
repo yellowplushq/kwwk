@@ -1,4 +1,11 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// One enabled skill directory to materialize into `<cwd>/.agent/skills/<name>/`.
 public struct AgySkillSource: Sendable, Hashable {
@@ -113,10 +120,10 @@ public struct AgySkillsMaterializer: Sendable {
             guard Self.isSafeDirectChild(targetDir, ofRootPrefix: canonicalRootPrefix, name: item.safeName) else {
                 continue
             }
-            // Remove existing entry including broken symlinks (`attributesOfItem` detects dangling links).
-            if (try? fm.attributesOfItem(atPath: targetDir.path)) != nil {
-                try fm.removeItem(at: targetDir)
-            }
+            // Remove existing entry recursively without relying on FileManager.removeItem's
+            // fts leaf optimization, which fails with EISDIR on Linux FUSE filesystems
+            // (e.g. JuiceFS) where subdirectories report st_nlink == 2.
+            try Self.removeEntryRecursively(at: targetDir)
             var visited: Set<String> = []
             try Self.materializeDirectory(from: resolvedSource, to: targetDir, visited: &visited)
 
@@ -136,7 +143,7 @@ public struct AgySkillsMaterializer: Sendable {
                 continue
             }
             if (try? fm.attributesOfItem(atPath: staleURL.path)) != nil {
-                try? fm.removeItem(at: staleURL)
+                try? Self.removeEntryRecursively(at: staleURL)
                 removedStale.append(oldName)
             }
         }
@@ -284,6 +291,49 @@ public struct AgySkillsMaterializer: Sendable {
             return []
         }
         return names.filter(isValidManagedEntryName)
+    }
+
+    /// Recursively remove a file, symlink, or directory tree without relying on
+    /// `FileManager.removeItem` / `fts` leaf-directory `st_nlink == 2` assumptions.
+    /// Safe on Linux FUSE filesystems (such as JuiceFS) where directories containing
+    /// subdirectories report `st_nlink == 2`, and never follows symlinks into targets.
+    package static func removeEntryRecursively(at url: URL) throws {
+        let path = url.path
+        var st = stat()
+        if lstat(path, &st) != 0 {
+            let err = errno
+            if err == ENOENT { return }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err), userInfo: [
+                NSFilePathErrorKey: path,
+            ])
+        }
+        if (st.st_mode & S_IFMT) == S_IFDIR {
+            let children = try FileManager.default.contentsOfDirectory(
+                at: url,
+                includingPropertiesForKeys: nil,
+                options: []
+            )
+            for child in children {
+                try removeEntryRecursively(at: child)
+            }
+            if rmdir(path) != 0 {
+                let err = errno
+                if err != ENOENT {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(err), userInfo: [
+                        NSFilePathErrorKey: path,
+                    ])
+                }
+            }
+        } else {
+            if unlink(path) != 0 {
+                let err = errno
+                if err != ENOENT {
+                    throw NSError(domain: NSPOSIXErrorDomain, code: Int(err), userInfo: [
+                        NSFilePathErrorKey: path,
+                    ])
+                }
+            }
+        }
     }
 
     private static func writeManifest(_ names: [String], to url: URL) throws {

@@ -22,8 +22,8 @@ public struct AgyDriverConfig: Sendable {
     /// `idleCheck()` accurately reports `fullyIdle`.
     public var wireStopHook: Bool
     /// Optional explicit path where `hooks.json` should be written; when `nil`
-    /// and `wireStopHook == true`, a per-session temporary directory is used
-    /// and exported via `AGY_HOOKS_FILE` / `hooks.json`.
+    /// and `wireStopHook == true`, `<cwd>/.agent/hooks.json` is updated
+    /// non-destructively (preserving any existing user-defined hook keys).
     public var hooksConfigPath: URL?
     /// Materialize enabled skills into `<cwd>/.agent/skills/` within the 20 KB
     /// budget before opening the session.
@@ -32,6 +32,11 @@ public struct AgyDriverConfig: Sendable {
     public var skillsBudgetBytes: Int
     /// Optional permission handler for ACP `session/request_permission`.
     public var permissionHandler: (@Sendable (ACPRequestPermissionParams) async -> ACPPermissionOutcome)?
+
+    /// Maximum time (in seconds) after a turn finishes to wait for an async
+    /// `Stop` hook callback when no `Stop` hook was received during the turn.
+    /// Prevents permanent deadlocks if `agy` fails to invoke the hook.
+    public var stopHookGraceSeconds: TimeInterval
 
     public init(
         binary: String = "agy",
@@ -44,7 +49,8 @@ public struct AgyDriverConfig: Sendable {
         hooksConfigPath: URL? = nil,
         materializeSkills: Bool = true,
         skillsBudgetBytes: Int = AgySkillsMaterializer.defaultBudgetBytes,
-        permissionHandler: (@Sendable (ACPRequestPermissionParams) async -> ACPPermissionOutcome)? = nil
+        permissionHandler: (@Sendable (ACPRequestPermissionParams) async -> ACPPermissionOutcome)? = nil,
+        stopHookGraceSeconds: TimeInterval = 2.0
     ) {
         self.binary = binary
         self.appDataDir = appDataDir
@@ -57,6 +63,7 @@ public struct AgyDriverConfig: Sendable {
         self.materializeSkills = materializeSkills
         self.skillsBudgetBytes = skillsBudgetBytes
         self.permissionHandler = permissionHandler
+        self.stopHookGraceSeconds = max(0, stopHookGraceSeconds)
     }
 }
 
@@ -139,24 +146,87 @@ public final class AgyDriver: RuntimeDriver {
         return meta.isEmpty ? nil : .object(meta)
     }
 
+    /// Top-level hook key managed by `AgyDriver` inside Antigravity's `hooks.json`.
+    public static let stopHookEntryKey = "kwwk-stop"
+
     /// Build an official Antigravity `hooks.json` payload wiring the `Stop`
     /// hook to notify the loopback server with bearer authentication.
+    ///
+    /// Antigravity's `hooks.json` schema maps top-level named hook keys to
+    /// event arrays, with `Stop` taking a flat list of command handlers that
+    /// receive hook JSON on stdin (including `fullyIdle`) and print JSON on
+    /// stdout.
     public static func buildStopHooksJSON(callbackURL: String, bearerToken: String) -> JSONValue {
-        let command = "curl -fsS -X POST -H \"Authorization: Bearer \(bearerToken)\" -H \"Content-Type: application/json\" -d '{\"event\":\"Stop\"}' \"\(callbackURL)\" >/dev/null 2>&1 || true"
+        let command = "curl -fsS --max-time 5 -X POST -H \"Authorization: Bearer \(bearerToken)\" -H \"Content-Type: application/json\" --data-binary @- \"\(callbackURL)\" >/dev/null 2>&1 || true; printf '{}'"
         return .object([
-            "hooks": .object([
+            Self.stopHookEntryKey: .object([
                 "Stop": .array([
                     .object([
-                        "hooks": .array([
-                            .object([
-                                "type": .string("command"),
-                                "command": .string(command),
-                            ]),
-                        ]),
+                        "type": .string("command"),
+                        "command": .string(command),
                     ]),
                 ]),
             ]),
         ])
+    }
+
+    /// Parse Antigravity's `Stop` hook stdin payload forwarded to `/hooks/stop`.
+    /// Returns `fullyIdle` when explicitly present as a boolean, defaulting to
+    /// `true` for legacy or minimal callbacks that omit the field.
+    public static func parseStopHookFullyIdle(from body: Data) -> Bool {
+        guard !body.isEmpty,
+              let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+              let fullyIdle = object["fullyIdle"] as? Bool else {
+            return true
+        }
+        return fullyIdle
+    }
+
+    private static func installManagedStopHook(
+        entry: JSONValue,
+        at targetPath: URL
+    ) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(
+            at: targetPath.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        var root: [String: JSONValue] = [:]
+        if let existingData = try? Data(contentsOf: targetPath),
+           let decoded = try? JSONDecoder().decode(JSONValue.self, from: existingData),
+           case .object(let existingObject) = decoded {
+            root = existingObject
+        }
+        root[Self.stopHookEntryKey] = entry
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let data = try encoder.encode(JSONValue.object(root))
+        try data.write(to: targetPath, options: .atomic)
+        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetPath.path)
+    }
+
+    private static func removeManagedStopHook(
+        expectedEntry: JSONValue,
+        from targetPath: URL
+    ) {
+        let fm = FileManager.default
+        guard let existingData = try? Data(contentsOf: targetPath),
+              let decoded = try? JSONDecoder().decode(JSONValue.self, from: existingData),
+              case .object(var root) = decoded else {
+            return
+        }
+        // Only remove if no newer session has replaced our managed entry.
+        guard root[Self.stopHookEntryKey] == expectedEntry else { return }
+        root.removeValue(forKey: Self.stopHookEntryKey)
+        if root.isEmpty {
+            try? fm.removeItem(at: targetPath)
+        } else {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            if let data = try? encoder.encode(JSONValue.object(root)) {
+                try? data.write(to: targetPath, options: .atomic)
+            }
+        }
     }
 
     private func startSession(
@@ -207,15 +277,18 @@ public final class AgyDriver: RuntimeDriver {
             sessionMetaBuilder: { Self.buildSessionMeta(for: $0) }
         )
 
-        let tempHooksDir: URL? = (driverConfig.wireStopHook && driverConfig.hooksConfigPath == nil)
-            ? FileManager.default.temporaryDirectory
-                .appendingPathComponent("kwwk-agy-hooks-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let targetHooksPath: URL? = driverConfig.wireStopHook
+            ? (driverConfig.hooksConfigPath
+                ?? URL(fileURLWithPath: config.cwd, isDirectory: true)
+                    .appendingPathComponent(".agent", isDirectory: true)
+                    .appendingPathComponent("hooks.json"))
             : nil
-        let explicitHooksPath = driverConfig.hooksConfigPath
         let wireStopHook = driverConfig.wireStopHook
+        let stopHookGraceSeconds = driverConfig.stopHookGraceSeconds
 
         // Build the session first so the Stop route can reference it weakly.
         let sessionBox = AgySessionWeakBox()
+        let installedHookEntry = NIOLockedValueBox<JSONValue?>(nil)
 
         let capturedIsolatedEnv = isolatedEnv
         let session = ACPRuntimeSession(
@@ -223,40 +296,25 @@ public final class AgyDriver: RuntimeDriver {
             sessionConfig: config,
             resumeSessionId: resumeSessionId,
             stopHookEnabled: wireStopHook,
+            stopHookGraceSeconds: stopHookGraceSeconds,
             onBeforeConnect: { server in
                 var env = capturedIsolatedEnv
-                guard wireStopHook, let baseURL = server.baseURL else { return env }
+                guard wireStopHook, let baseURL = server.baseURL, let targetPath = targetHooksPath else {
+                    return env
+                }
                 let stopPath = "/hooks/stop"
-                server.registerRoute(path: stopPath) { _ in
-                    sessionBox.markStopHookIdle(true)
+                server.registerRoute(path: stopPath) { request in
+                    let isIdle = Self.parseStopHookFullyIdle(from: request.body)
+                    sessionBox.markStopHookIdle(isIdle)
                     return MCPLoopbackHTTPResponse.json(.object(["ok": .bool(true)]))
                 }
 
                 let callbackURL = baseURL.appendingPathComponent("hooks/stop").absoluteString
                 let hooksJSON = Self.buildStopHooksJSON(callbackURL: callbackURL, bearerToken: server.bearerToken)
-                let encoder = JSONEncoder()
-                encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-                let data = try encoder.encode(hooksJSON)
-
-                let targetPath: URL
-                if let explicitHooksPath {
-                    try FileManager.default.createDirectory(
-                        at: explicitHooksPath.deletingLastPathComponent(),
-                        withIntermediateDirectories: true
-                    )
-                    targetPath = explicitHooksPath
-                } else if let tempHooksDir {
-                    try FileManager.default.createDirectory(
-                        at: tempHooksDir,
-                        withIntermediateDirectories: true,
-                        attributes: [.posixPermissions: 0o700]
-                    )
-                    targetPath = tempHooksDir.appendingPathComponent("hooks.json")
-                } else {
-                    return env
+                if case .object(let obj) = hooksJSON, let entry = obj[Self.stopHookEntryKey] {
+                    try Self.installManagedStopHook(entry: entry, at: targetPath)
+                    installedHookEntry.withLockedValue { $0 = entry }
                 }
-                try data.write(to: targetPath, options: .atomic)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetPath.path)
 
                 env["KWWK_AGY_HOOKS_FILE"] = targetPath.path
                 env["KWWK_AGY_STOP_CALLBACK_URL"] = callbackURL
@@ -264,8 +322,9 @@ public final class AgyDriver: RuntimeDriver {
                 return env
             },
             onCleanup: {
-                if let tempHooksDir {
-                    try? FileManager.default.removeItem(at: tempHooksDir)
+                if let targetPath = targetHooksPath,
+                   let entry = installedHookEntry.withLockedValue({ $0 }) {
+                    Self.removeManagedStopHook(expectedEntry: entry, from: targetPath)
                 }
             }
         )

@@ -137,6 +137,13 @@ public final class ACPRuntimeSession: RuntimeSession {
     private let state: NIOLockedValueBox<State>
     private let onBeforeConnect: (@Sendable (MCPLoopbackServer) async throws -> [String: String])?
     private let onCleanup: (@Sendable () async -> Void)?
+    private let stopHookGraceSeconds: TimeInterval
+
+    private enum StopHookSignal: Sendable {
+        case none
+        case busy
+        case idle
+    }
 
     private struct State {
         var client: ACPClient?
@@ -152,6 +159,8 @@ public final class ACPRuntimeSession: RuntimeSession {
         var pendingToolCalls = 0
         var stopHookEnabled = false
         var stopHookIdle: Bool?
+        var stopHookSignal: StopHookSignal = .idle
+        var lastTurnEndedAt: Date?
         var takeoverQueue: [String] = []
         var accumulatedAssistantText = ""
         var extraEnv: [String: String] = [:]
@@ -163,12 +172,14 @@ public final class ACPRuntimeSession: RuntimeSession {
         resumeSessionId: String?,
         extraRegisteredTools: [MCPRegisteredTool] = [],
         stopHookEnabled: Bool = false,
+        stopHookGraceSeconds: TimeInterval = 2.0,
         onBeforeConnect: (@Sendable (MCPLoopbackServer) async throws -> [String: String])? = nil,
         onCleanup: (@Sendable () async -> Void)? = nil
     ) {
         self.runtimeId = driverConfig.runtimeId
         self.driverConfig = driverConfig
         self.sessionConfig = sessionConfig
+        self.stopHookGraceSeconds = max(0, stopHookGraceSeconds)
         self.onBeforeConnect = onBeforeConnect
         self.onCleanup = onCleanup
 
@@ -226,6 +237,7 @@ public final class ACPRuntimeSession: RuntimeSession {
         state.withLockedValue { state in
             state.stopHookEnabled = true
             state.stopHookIdle = isIdle
+            state.stopHookSignal = isIdle ? .idle : .busy
         }
     }
 
@@ -404,6 +416,11 @@ public final class ACPRuntimeSession: RuntimeSession {
     public func abort() async {
         let (client, sessionId) = state.withLockedValue { state -> (ACPClient?, String) in
             state.pendingToolCalls = 0
+            if state.stopHookEnabled {
+                state.stopHookIdle = true
+                state.stopHookSignal = .idle
+                state.lastTurnEndedAt = Date()
+            }
             return (state.client, state.acpSessionId)
         }
         if let client {
@@ -419,6 +436,11 @@ public final class ACPRuntimeSession: RuntimeSession {
             state.inFlightTurnId = nil
             state.cancelledTurnId = nil
             state.pendingToolCalls = 0
+            if state.stopHookEnabled {
+                state.stopHookIdle = true
+                state.stopHookSignal = .idle
+                state.lastTurnEndedAt = Date()
+            }
             state.takeoverQueue.removeAll()
             let c = state.client
             let u = state.updatesTask
@@ -436,8 +458,33 @@ public final class ACPRuntimeSession: RuntimeSession {
     }
 
     public func idleCheck() async -> RuntimeIdleState {
-        state.withLockedValue { state in
-            let hookAllowsIdle = !state.stopHookEnabled || (state.stopHookIdle == true)
+        let graceSeconds = stopHookGraceSeconds
+        return state.withLockedValue { state in
+            let hookAllowsIdle: Bool
+            if !state.stopHookEnabled {
+                hookAllowsIdle = true
+            } else {
+                switch state.stopHookSignal {
+                case .idle:
+                    hookAllowsIdle = true
+                case .busy:
+                    hookAllowsIdle = false
+                case .none:
+                    if !state.activeLoop
+                        && !state.promptInFlight
+                        && state.pendingToolCalls == 0
+                        && state.takeoverQueue.isEmpty,
+                       let endedAt = state.lastTurnEndedAt,
+                       Date().timeIntervalSince(endedAt) >= graceSeconds
+                    {
+                        state.stopHookIdle = true
+                        state.stopHookSignal = .idle
+                        hookAllowsIdle = true
+                    } else {
+                        hookAllowsIdle = false
+                    }
+                }
+            }
             let isIdle = !state.activeLoop
                 && !state.promptInFlight
                 && state.pendingToolCalls == 0
@@ -483,6 +530,11 @@ public final class ACPRuntimeSession: RuntimeSession {
                 state.promptInFlight = false
                 state.inFlightTurnId = nil
                 state.pendingToolCalls = 0
+                if state.stopHookEnabled {
+                    state.stopHookIdle = true
+                    state.stopHookSignal = .idle
+                    state.lastTurnEndedAt = Date()
+                }
             }
             throw error
         }
@@ -511,6 +563,8 @@ public final class ACPRuntimeSession: RuntimeSession {
                 state.accumulatedAssistantText = ""
                 if state.stopHookEnabled {
                     state.stopHookIdle = false
+                    state.stopHookSignal = .none
+                    state.lastTurnEndedAt = nil
                 }
                 return (state.acpSessionId, tid)
             }
@@ -555,6 +609,7 @@ public final class ACPRuntimeSession: RuntimeSession {
                         state.inFlightTurnId = nil
                     }
                     state.pendingToolCalls = 0
+                    state.lastTurnEndedAt = Date()
                 }
             }
 
@@ -576,6 +631,14 @@ public final class ACPRuntimeSession: RuntimeSession {
                 }
                 let reachedMaxTurns = Self.isMaxTurnsStopReason(result.stopReason)
                 let stopReason = Self.mapStopReason(result.stopReason, hasFailure: noticeFailure != nil)
+                if stopReason == .aborted || stopReason == .error {
+                    state.withLockedValue { state in
+                        if state.stopHookEnabled, state.stopHookSignal == .none {
+                            state.stopHookIdle = true
+                            state.stopHookSignal = .idle
+                        }
+                    }
+                }
                 let model = state.withLockedValue { $0.currentModel }
                 await eventHub.emit(.turnEnd(RuntimeTurnEndInfo(
                     stopReason: stopReason,

@@ -923,6 +923,185 @@ struct ExternalRuntimeTests {
         #expect(events.contains(where: { if case .thinkingDelta("thinking") = $0 { return true }; return false }))
         #expect(events.contains(where: { if case .textDelta("Codex reply ok") = $0 { return true }; return false }))
     }
+
+    @Test("AgyDriver writes official Antigravity hooks.json into <cwd>/.agent/hooks.json, merges user hooks, and cleans up safely")
+    func agyStopHookSchemaAndWorkspaceMerge() async throws {
+        guard let python = Self.pythonPath else { return }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-agy-hooks-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let agentDir = tmp.appendingPathComponent(".agent", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: agentDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        // Pre-existing user hook must be preserved across open + close.
+        let hooksURL = agentDir.appendingPathComponent("hooks.json")
+        let userHooks = """
+        {
+          "user-lint": {
+            "PostToolUse": [
+              {
+                "matcher": "run_command",
+                "hooks": [
+                  { "type": "command", "command": "echo lint" }
+                ]
+              }
+            ]
+          }
+        }
+        """
+        try userHooks.write(to: hooksURL, atomically: true, encoding: .utf8)
+
+        // Verify schema helper directly.
+        let built = AgyDriver.buildStopHooksJSON(callbackURL: "http://127.0.0.1:9999/hooks/stop", bearerToken: "tok-123")
+        guard case .object(let top) = built,
+              case .object(let hookObj)? = top[AgyDriver.stopHookEntryKey],
+              case .array(let stopHandlers)? = hookObj["Stop"],
+              case .object(let firstHandler)? = stopHandlers.first,
+              case .string(let cmd)? = firstHandler["command"] else {
+            Issue.record("buildStopHooksJSON did not match Antigravity flat Stop schema: \(built)")
+            return
+        }
+        #expect(top["hooks"] == nil)
+        #expect(firstHandler["type"] == .string("command"))
+        #expect(cmd.contains("--data-binary @-"))
+        #expect(cmd.contains("printf '{}'"))
+
+        // Verify fullyIdle parser.
+        #expect(AgyDriver.parseStopHookFullyIdle(from: Data(#"{"fullyIdle":false}"#.utf8)) == false)
+        #expect(AgyDriver.parseStopHookFullyIdle(from: Data(#"{"fullyIdle":true}"#.utf8)) == true)
+        #expect(AgyDriver.parseStopHookFullyIdle(from: Data(#"{"event":"Stop"}"#.utf8)) == true)
+        #expect(AgyDriver.parseStopHookFullyIdle(from: Data()) == true)
+
+        let fakeAgyScript = """
+        #!\(python)
+        import json, os, sys, urllib.request
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        def post_stop(payload):
+            url = os.environ["KWWK_AGY_STOP_CALLBACK_URL"]
+            tok = os.environ["KWWK_AGY_STOP_CALLBACK_TOKEN"]
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                resp.read()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            params = msg.get("params") or {}
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "s1", "modelId": "gemini-4-neon-high"}})
+            elif method == "session/prompt":
+                text = " ".join(p.get("text", "") for p in params.get("prompt", []) if p.get("type") == "text")
+                if "NO_HOOK" in text:
+                    # Intentionally do NOT invoke Stop hook — driver must fail open after grace window.
+                    send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+                elif "BUSY_THEN_IDLE" in text:
+                    # Report fullyIdle=false synchronously before returning; driver must stay busy past grace window.
+                    post_stop({"fullyIdle": False, "terminationReason": "NO_TOOL_CALL"})
+                    send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+                elif "SEND_IDLE" in text:
+                    post_stop({"fullyIdle": True, "terminationReason": "NO_TOOL_CALL"})
+                    send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-hooks", in: tmp)
+        let driver = AgyDriver(config: AgyDriverConfig(
+            binary: fakeAgy.path,
+            wireStopHook: true,
+            materializeSkills: false,
+            stopHookGraceSeconds: 0.15
+        ))
+
+        let session = try await driver.openSession(RuntimeSessionConfig(cwd: tmp.path, model: "gemini-4-neon-high"))
+
+        // <cwd>/.agent/hooks.json must contain BOTH user-lint and kwwk-stop.
+        let mergedData = try Data(contentsOf: hooksURL)
+        let merged = try JSONSerialization.jsonObject(with: mergedData) as? [String: Any]
+        #expect(merged?["user-lint"] != nil)
+        #expect(merged?[AgyDriver.stopHookEntryKey] != nil)
+
+        // 1. Missing Stop hook fails open after grace window instead of deadlocking forever.
+        try await session.sendPrompt("NO_HOOK")
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        let idleAfterGrace = await session.idleCheck()
+        #expect(idleAfterGrace.isIdle)
+        #expect(idleAfterGrace.stopHookIdle == true)
+
+        // 2. Explicit fullyIdle=false keeps session busy even past grace window until fullyIdle=true arrives.
+        try await session.sendPrompt("BUSY_THEN_IDLE")
+        try? await Task.sleep(nanoseconds: 250_000_000)
+        let stillBusy = await session.idleCheck()
+        #expect(!stillBusy.isIdle)
+        #expect(stillBusy.stopHookIdle == false)
+        #expect(stillBusy.detail == "awaiting_stop_hook")
+
+        // 3. Subsequent fullyIdle=true releases idleCheck immediately.
+        try await session.sendPrompt("SEND_IDLE")
+        let idleNow = await session.idleCheck()
+        #expect(idleNow.isIdle)
+        #expect(idleNow.stopHookIdle == true)
+
+        // 4. Closing removes only kwwk-stop and leaves user-lint untouched.
+        await session.close()
+        let cleanedData = try Data(contentsOf: hooksURL)
+        let cleaned = try JSONSerialization.jsonObject(with: cleanedData) as? [String: Any]
+        #expect(cleaned?["user-lint"] != nil)
+        #expect(cleaned?[AgyDriver.stopHookEntryKey] == nil)
+    }
+
+    @Test("AgySkillsMaterializer re-materializes nested subdirectories and safely unlinks symlinks")
+    func agySkillsMaterializerNestedSubdirectories() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-skills-nested-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let fm = FileManager.default
+        let externalStore = tmp.appendingPathComponent("external-skills", isDirectory: true)
+        let skillSrc = externalStore.appendingPathComponent("airbuild-pocketjs-development", isDirectory: true)
+        let previewDir = skillSrc.appendingPathComponent("assets/preview", isDirectory: true)
+        let workspace = tmp.appendingPathComponent("workspace", isDirectory: true)
+        let outsideTarget = tmp.appendingPathComponent("outside-target", isDirectory: true)
+        try fm.createDirectory(at: previewDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        try fm.createDirectory(at: outsideTarget, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        try "# PocketJS".write(to: skillSrc.appendingPathComponent("SKILL.md"), atomically: true, encoding: .utf8)
+        try "version: 1".write(to: skillSrc.appendingPathComponent("assets/airbuild.yaml"), atomically: true, encoding: .utf8)
+        try "<html></html>".write(to: previewDir.appendingPathComponent("index.html"), atomically: true, encoding: .utf8)
+        try "keep-me".write(to: outsideTarget.appendingPathComponent("secret.txt"), atomically: true, encoding: .utf8)
+
+        let materializer = AgySkillsMaterializer()
+        let source = AgySkillSource(name: "airbuild-pocketjs-development", sourceDirectory: skillSrc)
+
+        // First materialization creates nested assets/preview tree.
+        let r1 = try materializer.materialize(skills: [source], cwd: workspace)
+        #expect(r1.materialized == ["airbuild-pocketjs-development"])
+
+        // Second materialization must cleanly remove and rebuild nested subdirectories.
+        let r2 = try materializer.materialize(skills: [source], cwd: workspace)
+        #expect(r2.materialized == ["airbuild-pocketjs-development"])
+        #expect(fm.fileExists(atPath: workspace.appendingPathComponent(".agent/skills/airbuild-pocketjs-development/assets/preview/index.html").path))
+
+        // removeEntryRecursively on a symlink to a directory must unlink the symlink without deleting the target.
+        let linkURL = workspace.appendingPathComponent("symlink-to-outside")
+        try fm.createSymbolicLink(at: linkURL, withDestinationURL: outsideTarget)
+        try AgySkillsMaterializer.removeEntryRecursively(at: linkURL)
+        #expect(!fm.fileExists(atPath: linkURL.path))
+        #expect(fm.fileExists(atPath: outsideTarget.appendingPathComponent("secret.txt").path))
+    }
 }
 
 #endif
