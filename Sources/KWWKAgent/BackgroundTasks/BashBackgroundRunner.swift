@@ -206,11 +206,19 @@ struct SpawnedBashProcess: Sendable {
         return bourneShellNames.contains(shellName)
     }
 
+    /// Per-process cache of whether a Bourne shell at `shellPath` supports
+    /// `set -o pipefail`. Probing once avoids spawning a subshell
+    /// `(set -o pipefail)` on every bash invocation (a full extra `fork`+`wait`
+    /// per command, which is especially expensive under gVisor).
+    private static let pipefailSupportCache = NIOLockedValueBox<[String: Bool]>([:])
+
     /// Enable pipeline failure propagation for Bourne-style shells without
     /// breaking shells that do not implement `pipefail`. Some `/bin/sh`
     /// implementations (notably dash) terminate the current shell when an
-    /// unknown `set -o` option is used, even when followed by `|| true`, so the
-    /// capability probe must run in a subshell. Non-Bourne/unknown shells keep
+    /// unknown `set -o` option is used, even when followed by `|| true`.
+    /// We probe each shell path once per process and cache the result so
+    /// subsequent commands run `set -o pipefail` directly (or omit it on
+    /// dash) without forking an extra subshell. Non-Bourne/unknown shells keep
     /// the original command byte-for-byte because this prelude would not be
     /// valid in their command language.
     static func commandEnablingPipefailIfSupported(
@@ -219,12 +227,73 @@ struct SpawnedBashProcess: Sendable {
     ) -> String {
         guard isBourneShell(shellPath) else { return command }
 
+        if let supported = cachedPipefailSupport(for: shellPath) {
+            return supported ? "set -o pipefail\n\(command)" : command
+        }
+
+        // Fallback when `shellPath` could not be probed directly (e.g. a
+        // synthetic path in a test): keep the portable subshell guard.
         return """
         if (set -o pipefail) >/dev/null 2>&1; then
             set -o pipefail
         fi
         \(command)
         """
+    }
+
+    private static func cachedPipefailSupport(for shellPath: String) -> Bool? {
+        if let cached = pipefailSupportCache.withLockedValue({ $0[shellPath] }) {
+            return cached
+        }
+        guard let probed = probePipefailSupport(shellPath: shellPath) else {
+            return nil
+        }
+        pipefailSupportCache.withLockedValue { $0[shellPath] = probed }
+        return probed
+    }
+
+    private static func probePipefailSupport(shellPath: String) -> Bool? {
+        let devNull = open("/dev/null", O_RDWR)
+        guard devNull >= 0 else { return nil }
+        defer { close(devNull) }
+
+        #if os(Linux)
+        var actions = posix_spawn_file_actions_t()
+        #else
+        var actions: posix_spawn_file_actions_t? = nil
+        #endif
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        guard posix_spawn_file_actions_adddup2(&actions, devNull, STDIN_FILENO) == 0,
+              posix_spawn_file_actions_adddup2(&actions, devNull, STDOUT_FILENO) == 0,
+              posix_spawn_file_actions_adddup2(&actions, devNull, STDERR_FILENO) == 0,
+              posix_spawn_file_actions_addclose(&actions, devNull) == 0
+        else { return nil }
+
+        let argvStrings = [shellPath, "-c", "set -o pipefail"]
+        var argv = argvStrings.map { strdup($0) }
+        argv.append(nil)
+        defer { argv.compactMap { $0 }.forEach { free($0) } }
+
+        var envp: [UnsafeMutablePointer<CChar>?] = [nil]
+        var pid: pid_t = 0
+        let spawned = shellPath.withCString { path in
+            argv.withUnsafeMutableBufferPointer { argvBuffer in
+                envp.withUnsafeMutableBufferPointer { envBuffer in
+                    posix_spawn(
+                        &pid,
+                        path,
+                        &actions,
+                        nil,
+                        argvBuffer.baseAddress!,
+                        envBuffer.baseAddress!
+                    )
+                }
+            }
+        }
+        guard spawned == 0 else { return nil }
+        let exit = SpawnedBashProcess(pid: pid).wait()
+        return !exit.signaled && exit.code == 0
     }
 
     /// Spawn a shell redirecting stdout+stderr into `outputFile` (truncated).

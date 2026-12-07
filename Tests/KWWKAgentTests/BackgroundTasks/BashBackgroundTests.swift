@@ -90,6 +90,14 @@ struct BashBackgroundRunnerTests {
             shellPath: "/bin/bash",
             command: command
         ) != command)
+        if FileManager.default.isExecutableFile(atPath: "/bin/bash") {
+            let bashCommand = SpawnedBashProcess.commandEnablingPipefailIfSupported(
+                shellPath: "/bin/bash",
+                command: command
+            )
+            #expect(bashCommand == "set -o pipefail\n\(command)")
+            #expect(!bashCommand.contains("if (set -o pipefail)"))
+        }
     }
 
     @Test("runs a command, writes stdout to the output file and reports exit 0")
