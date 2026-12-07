@@ -40,6 +40,50 @@ struct GenerateModelsCoreTests {
         #expect(model["contextWindow"] as? Int == 400_000)
     }
 
+    @Test("pi's \"effort-none\" temperature support becomes false; Bools pass through")
+    func flattensEffortNoneTemperature() throws {
+        let raw = """
+        export const MODELS = {
+          "openai": {
+            "gpt-6": {
+              id: "gpt-6",
+              compat: {
+                supportsTemperature: "effort-none",
+                supportsStore: true,
+              },
+            },
+            "o3": {
+              id: "o3",
+              compat: {
+                supportsTemperature: false,
+              },
+            },
+            "gpt-4o": {
+              id: "gpt-4o",
+              compat: {
+                supportsTemperature: true,
+              },
+            },
+            "gpt-4": {
+              id: "gpt-4",
+            },
+          },
+        } as const;
+        """
+        let result = try GenerateModelsCore.generate(from: raw)
+        let openai = try #require(result.root["openai"] as? [String: Any])
+        func flag(_ id: String) -> Any? {
+            ((openai[id] as? [String: Any])?["compat"] as? [String: Any])?["supportsTemperature"]
+        }
+        #expect(flag("gpt-6") as? Bool == false)
+        #expect(((openai["gpt-6"] as? [String: Any])?["compat"] as? [String: Any])?["supportsStore"] as? Bool == true)
+        #expect(flag("o3") as? Bool == false)
+        #expect(flag("gpt-4o") as? Bool == true)
+        #expect((openai["gpt-4"] as? [String: Any])?["compat"] == nil)
+        let text = String(decoding: result.outputData, as: UTF8.self)
+        #expect(!text.contains("effort-none"))
+    }
+
     @Test("kwwk's overrides lie over pi's catalog: merge, replace, remove")
     func appliesOverrides() throws {
         let raw = """
