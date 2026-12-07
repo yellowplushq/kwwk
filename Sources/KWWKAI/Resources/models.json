@@ -27265,6 +27265,51 @@
         "xhigh" : null
       }
     },
+    "deepseek-v4.1-flash-ultra-fast" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
+      "compat" : {
+        "maxTokensField" : "max_tokens",
+        "requiresReasoningContentOnAssistantMessages" : true,
+        "supportsStore" : false,
+        "supportsStrictMode" : true
+      },
+      "contextWindow" : 1000000,
+      "cost" : {
+        "cacheRead" : 0.024,
+        "cacheWrite" : 0,
+        "input" : 1.2,
+        "output" : 4.8
+      },
+      "id" : "deepseek-v4.1-flash-ultra-fast",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 384000,
+      "name" : "DeepSeek V4.1 Flash Ultra Fast",
+      "provider" : "opencode",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
     "flint-40b-free" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
@@ -41138,17 +41183,17 @@
       },
       "contextWindow" : 1050000,
       "cost" : {
-        "cacheRead" : 0.55,
-        "cacheWrite" : 6.875,
-        "input" : 5.5,
-        "output" : 33,
+        "cacheRead" : 0.5,
+        "cacheWrite" : 6.25,
+        "input" : 5,
+        "output" : 30,
         "tiers" : [
           {
-            "cacheRead" : 1.1,
-            "cacheWrite" : 13.75,
-            "input" : 11,
+            "cacheRead" : 1,
+            "cacheWrite" : 12.5,
+            "input" : 10,
             "inputTokensAbove" : 272000,
-            "output" : 49.5
+            "output" : 45
           }
         ]
       },
