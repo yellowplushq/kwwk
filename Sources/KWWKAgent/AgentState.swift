@@ -131,10 +131,12 @@ public final class AgentState: Sendable {
     }
 
     /// The tools the next provider request declares: `tools`, then the
-    /// catalog's `tool_search` (unless `tools` has one) and loaded tools.
+    /// catalog's `tool_search` (unless `tools` has one) and either its loaded
+    /// tools or its static `call_tool` proxy (depending on the catalog's
+    /// exposure mode and the active model).
     public var effectiveTools: [AgentTool] {
-        let (tools, catalog) = state.withLockedValue { ($0.tools, $0.toolCatalog) }
-        return Self.merge(tools, catalog)
+        let (tools, catalog, model) = state.withLockedValue { ($0.tools, $0.toolCatalog, $0.model) }
+        return Self.merge(tools, catalog, model: model)
     }
 
     /// The system prompt the next provider request sends: `systemPrompt`
@@ -144,10 +146,21 @@ public final class AgentState: Sendable {
         return Self.compose(prompt, catalog)
     }
 
-    private static func merge(_ tools: [AgentTool], _ catalog: ToolCatalog?) -> [AgentTool] {
+    private static func merge(_ tools: [AgentTool], _ catalog: ToolCatalog?, model: Model) -> [AgentTool] {
         guard let catalog else { return tools }
         var names = Set(tools.map(\.name))
         var result = tools
+        if catalog.usesStaticProxy(for: model) {
+            if !names.contains(toolSearchToolName) {
+                result.append(catalog.staticProxySearchTool)
+                names.insert(toolSearchToolName)
+            }
+            if !names.contains(callDeferredToolName) {
+                result.append(catalog.staticProxyCallTool)
+                names.insert(callDeferredToolName)
+            }
+            return result
+        }
         if !names.contains(toolSearchToolName) {
             result.append(catalog.searchTool)
             names.insert(toolSearchToolName)
@@ -217,9 +230,17 @@ public final class AgentState: Sendable {
         context: AgentContext,
         model: Model
     ) {
-        let catalog = state.withLockedValue { $0.toolCatalog }
+        let (catalog, model) = state.withLockedValue { ($0.toolCatalog, $0.model) }
+        let usesStaticProxy = catalog?.usesStaticProxy(for: model) ?? false
         // Read the catalog outside the state lock: it takes its own locks.
-        let extra = catalog.map { (tools: $0.tools, search: $0.searchTool, instructions: $0.instructions) }
+        let extra = catalog.map {
+            (
+                tools: usesStaticProxy ? [] : $0.tools,
+                search: usesStaticProxy ? $0.staticProxySearchTool : $0.searchTool,
+                proxyCall: usesStaticProxy ? $0.staticProxyCallTool : nil,
+                instructions: $0.instructions
+            )
+        }
         return state.withLockedValue { state in
             var tools = state.tools
             var systemPrompt = state.systemPrompt
@@ -228,6 +249,10 @@ public final class AgentState: Sendable {
                 if !names.contains(toolSearchToolName) {
                     tools.append(extra.search)
                     names.insert(toolSearchToolName)
+                }
+                if let proxyCall = extra.proxyCall, !names.contains(callDeferredToolName) {
+                    tools.append(proxyCall)
+                    names.insert(callDeferredToolName)
                 }
                 tools.append(contentsOf: extra.tools.filter { !names.contains($0.name) })
                 if let instructions = extra.instructions?.trimmingCharacters(in: .whitespacesAndNewlines), !instructions.isEmpty {

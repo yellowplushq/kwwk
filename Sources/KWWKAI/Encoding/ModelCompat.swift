@@ -76,6 +76,15 @@ public struct ModelCompat: Codable, Sendable, Hashable {
     /// `tool_search_call` / `tool_search_output` items.
     public var supportsToolSearch: Bool?
 
+    /// Whether the model's wire transport can declare mid-conversation tool
+    /// additions in place without mutating the top-level `tools` array
+    /// (preserving prompt caches).
+    public var supportsInPlaceToolChanges: Bool {
+        (supportsMidConvoSystemMessages == true && supportsMidConvoToolChanges == true)
+            || supportsAdditionalTools == true
+            || supportsToolSearch == true
+    }
+
     // MARK: openai-responses
     /// The `reasoning.summary` level a Responses request carries when reasoning
     /// is engaged and the caller named no `StreamOptions.reasoningSummary`.
@@ -319,4 +328,12 @@ public func resolveThinkingLevel(_ model: Model, _ requested: ModelThinkingLevel
         return value
     }
     return clamped.rawValue
+}
+
+public extension Model {
+    /// Whether this model's wire transport supports in-place mid-conversation
+    /// tool additions without mutating the top-level `tools` array.
+    var supportsInPlaceToolChanges: Bool {
+        compat?.supportsInPlaceToolChanges == true
+    }
 }
