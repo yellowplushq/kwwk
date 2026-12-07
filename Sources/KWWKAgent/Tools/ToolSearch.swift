@@ -187,17 +187,20 @@ public final class ToolCatalog: Sendable {
         let owns: @Sendable (String) -> Bool
         let prepare: @Sendable (CancellationHandle?) async -> Void
         let unavailable: @Sendable () async -> [ToolSourceStatus]
+        let childFilter: (@Sendable (String) -> Bool)?
 
         init(
             instructions: String?,
             owns: @escaping @Sendable (String) -> Bool,
             prepare: @escaping @Sendable (CancellationHandle?) async -> Void,
-            unavailable: @escaping @Sendable () async -> [ToolSourceStatus]
+            unavailable: @escaping @Sendable () async -> [ToolSourceStatus],
+            childFilter: (@Sendable (String) -> Bool)?
         ) {
             self.state = NIOLockedValueBox(State(instructions: instructions))
             self.owns = owns
             self.prepare = prepare
             self.unavailable = unavailable
+            self.childFilter = childFilter
         }
     }
 
@@ -228,49 +231,81 @@ public final class ToolCatalog: Sendable {
     }
 
     private let registry: Registry
+    private let parentInstructions: String?
+    private let toolFilter: (@Sendable (String) -> Bool)?
     private let state = NIOLockedValueBox(State())
 
     /// - Parameters:
     ///   - instructions: System-prompt text describing where the deferred
     ///     tools come from (e.g. the MCP servers). Added to the system prompt
-    ///     of every agent the catalog is bound to.
+    ///     of every agent the catalog is bound to, including children.
+    ///   - parentInstructions: System-prompt text added only to this root
+    ///     catalog (not children created by ``makeChild()``), kept intact across
+    ///     ``setInstructions(_:)`` updates. Use this for parent-only deferred
+    ///     built-in tool directories.
     ///   - owns: Names that belong to this catalog even before they are
     ///     registered, so ``restore(from:)`` keeps them (e.g. `mcp__` names).
     ///   - prepare: Awaited before searching and before a restored tool runs,
     ///     e.g. to wait for MCP servers that are still connecting.
     ///   - unavailableSources: Sources that cannot provide tools right now;
     ///     `tool_search` names them when it finds fewer tools than asked for.
+    ///   - childFilter: Optional predicate limiting which registered tool names
+    ///     children created by ``makeChild()`` can see, search, or restore.
+    ///     `nil` exposes every registered tool to children.
     public convenience init(
         instructions: String? = nil,
+        parentInstructions: String? = nil,
         owns: @escaping @Sendable (String) -> Bool = { _ in false },
         prepare: @escaping @Sendable (CancellationHandle?) async -> Void = { _ in },
-        unavailableSources: @escaping @Sendable () async -> [ToolSourceStatus] = { [] }
+        unavailableSources: @escaping @Sendable () async -> [ToolSourceStatus] = { [] },
+        childFilter: (@Sendable (String) -> Bool)? = nil
     ) {
-        self.init(registry: Registry(
-            instructions: instructions,
-            owns: owns,
-            prepare: prepare,
-            unavailable: unavailableSources
-        ))
+        self.init(
+            registry: Registry(
+                instructions: instructions,
+                owns: owns,
+                prepare: prepare,
+                unavailable: unavailableSources,
+                childFilter: childFilter
+            ),
+            parentInstructions: parentInstructions,
+            toolFilter: nil
+        )
     }
 
-    private init(registry: Registry) {
+    private init(
+        registry: Registry,
+        parentInstructions: String?,
+        toolFilter: (@Sendable (String) -> Bool)?
+    ) {
         self.registry = registry
+        self.parentInstructions = parentInstructions
+        self.toolFilter = toolFilter
     }
 
-    /// A catalog sharing this one's registered tools, with nothing loaded.
+    /// A catalog sharing this one's registered tools (filtered by `childFilter`
+    /// when configured), with nothing loaded and without `parentInstructions`.
     public func makeChild() -> ToolCatalog {
-        ToolCatalog(registry: registry)
+        ToolCatalog(
+            registry: registry,
+            parentInstructions: nil,
+            toolFilter: toolFilter ?? registry.childFilter
+        )
     }
 
-    /// System-prompt text about the deferred tools (shared with children).
+    /// System-prompt text about the deferred tools. Combines `parentInstructions`
+    /// (on the root catalog only) with the shared dynamic instructions.
     public var instructions: String? {
-        registry.state.withLockedValue { $0.instructions }
+        let shared = registry.state.withLockedValue { $0.instructions }
+        let parts = [parentInstructions, shared]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
     }
 
-    /// Replace the instructions. Takes effect on the next request of every
-    /// bound agent, which changes the system prompt: call it when that cost
-    /// is acceptable.
+    /// Replace the shared dynamic instructions. Takes effect on the next
+    /// request of every bound agent, which changes the system prompt: call it
+    /// when that cost is acceptable. Preserves `parentInstructions`.
     public func setInstructions(_ instructions: String?) {
         registry.state.withLockedValue { $0.instructions = instructions }
     }
@@ -298,13 +333,21 @@ public final class ToolCatalog: Sendable {
         }
     }
 
-    /// Every registered tool, loaded or not.
+    /// Every registered tool visible to this catalog, loaded or not.
     public var registeredTools: [AgentTool] {
-        registry.state.withLockedValue { $0.tools }
+        let all = registry.state.withLockedValue { $0.tools }
+        guard let toolFilter else { return all }
+        return all.filter { toolFilter($0.name) }
+    }
+
+    private func permits(_ name: String) -> Bool {
+        toolFilter?(name) ?? true
     }
 
     private var registryState: (tools: [AgentTool], epoch: UInt64, removedAt: [String: UInt64]) {
-        registry.state.withLockedValue { ($0.tools, $0.epoch, $0.removedAt) }
+        let raw = registry.state.withLockedValue { ($0.tools, $0.epoch, $0.removedAt) }
+        guard let toolFilter else { return raw }
+        return (raw.0.filter { toolFilter($0.name) }, raw.1, raw.2)
     }
 
     /// Make the loaded tools exactly the catalog tools `messages` declares,
@@ -313,7 +356,7 @@ public final class ToolCatalog: Sendable {
         let shared = registryState
         let registered = Set(shared.tools.map(\.name))
         let tools = TranscriptTools.currentTools(in: messages).filter {
-            registered.contains($0.name) || registry.owns($0.name)
+            permits($0.name) && (registered.contains($0.name) || registry.owns($0.name))
         }
         state.withLockedValue { state in
             state.loaded = tools.map { Loaded(name: $0.name, epoch: shared.epoch) }
