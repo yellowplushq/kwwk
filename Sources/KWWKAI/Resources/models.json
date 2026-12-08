@@ -19257,10 +19257,10 @@
       },
       "contextWindow" : 131072,
       "cost" : {
-        "cacheRead" : 0,
+        "cacheRead" : 0.02,
         "cacheWrite" : 0,
-        "input" : 0.050000000000000003,
-        "output" : 0.1
+        "input" : 0.040000000000000001,
+        "output" : 0.050000000000000003
       },
       "id" : "google\/gemma-3-4b-it",
       "input" : [
@@ -19356,10 +19356,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.038249999999999999,
+        "cacheRead" : 0.045999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.076499999999999999,
-        "output" : 0.2295
+        "input" : 0.070000000000000007,
+        "output" : 0.24
       },
       "id" : "google\/gemma-4-26B-A4B-it",
       "input" : [
@@ -20083,10 +20083,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.13,
+        "cacheRead" : 0.15,
         "cacheWrite" : 0,
-        "input" : 0.276,
-        "output" : 9.6
+        "input" : 1.5,
+        "output" : 7.5
       },
       "id" : "moonshotai\/Kimi-K3",
       "input" : [
@@ -21287,8 +21287,8 @@
       "cost" : {
         "cacheRead" : 0.0030000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.050000000000000003,
-        "output" : 0.2
+        "input" : 0.070000000000000007,
+        "output" : 0.281
       },
       "id" : "tencent\/Hy4-flash",
       "input" : [
@@ -31920,9 +31920,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.3,
+        "cacheRead" : 0.17,
         "cacheWrite" : 0,
-        "input" : 0.3,
+        "input" : 0.1746,
         "output" : 4.4
       },
       "id" : "~deepseek\/deepseek-pro-latest",
@@ -32926,6 +32926,33 @@
       ],
       "maxTokens" : 131072,
       "name" : "Amazon Ergo",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "off" : null
+      }
+    },
+    "amazon\/ergo-1.0:tee" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.027004,
+        "cacheWrite" : 0,
+        "input" : 0.765,
+        "output" : 2.385
+      },
+      "id" : "amazon\/ergo-1.0:tee",
+      "input" : [
+        "text"
+      ],
+      "maxTokens" : 131072,
+      "name" : "Amazon Ergo (TEE)",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -35096,16 +35123,16 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.014999999999999999,
+        "cacheRead" : 0.035000000000000003,
         "cacheWrite" : 0,
-        "input" : 0.059999999999999998,
-        "output" : 0.18
+        "input" : 0.0458,
+        "output" : 0.27
       },
       "id" : "deepseek\/deepseek-v4-flash-0731",
       "input" : [
         "text"
       ],
-      "maxTokens" : 384000,
+      "maxTokens" : 943718,
       "name" : "DeepSeek: DeepSeek V4 Flash 0731",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -35211,8 +35238,8 @@
       "cost" : {
         "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0.89,
-        "output" : 1.5069
+        "input" : 0.85866,
+        "output" : 1.5217
       },
       "id" : "deepseek\/deepseek-v4-pro",
       "input" : [
@@ -35243,9 +35270,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.3,
+        "cacheRead" : 0.17,
         "cacheWrite" : 0,
-        "input" : 0.3,
+        "input" : 0.1746,
         "output" : 4.4
       },
       "id" : "deepseek\/deepseek-v4-pro-0813",
@@ -35279,7 +35306,7 @@
       "cost" : {
         "cacheRead" : 0.017999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.050299999999999997,
+        "input" : 0.050000000000000003,
         "output" : 0.48
       },
       "id" : "deepseek\/deepseek-v4.1-flash",
@@ -44876,10 +44903,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.074999999999999997,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.084000000000000005,
-        "output" : 0.123
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -45209,10 +45236,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.105,
+        "cacheRead" : 0.108,
         "cacheWrite" : 0,
-        "input" : 0.117,
-        "output" : 0.878
+        "input" : 0.12,
+        "output" : 0.9
       },
       "id" : "qwen\/qwen3.6-35b-a3b",
       "input" : [
@@ -45407,17 +45434,17 @@
       },
       "contextWindow" : 1000000,
       "cost" : {
-        "cacheRead" : 0.064000000000000001,
-        "cacheWrite" : 0.4,
-        "input" : 0.32,
-        "output" : 1.28,
+        "cacheRead" : 0.0448,
+        "cacheWrite" : 0.2752,
+        "input" : 0.2208,
+        "output" : 0.8808,
         "tiers" : [
           {
-            "cacheRead" : 0.192,
-            "cacheWrite" : 1.2,
-            "input" : 0.96,
+            "cacheRead" : 0.1328,
+            "cacheWrite" : 0.8256,
+            "input" : 0.6608000000000001,
             "inputTokensAbove" : 256000,
-            "output" : 3.84
+            "output" : 2.6408
           }
         ]
       },
@@ -45607,10 +45634,10 @@
       },
       "contextWindow" : 1000000,
       "cost" : {
-        "cacheRead" : 0.016,
-        "cacheWrite" : 0,
-        "input" : 0.15,
-        "output" : 0.47
+        "cacheRead" : 0.014,
+        "cacheWrite" : 0.177,
+        "input" : 0.113,
+        "output" : 0.382
       },
       "id" : "qwen\/qwen3.8-flash",
       "input" : [
@@ -47854,39 +47881,6 @@
       ],
       "maxTokens" : 943718,
       "name" : "Z.ai: GLM 5.2",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : null,
-        "max" : null,
-        "medium" : null,
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : "xhigh"
-      }
-    },
-    "z-ai\/glm-5.2:tee" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.055,
-        "cacheWrite" : 0,
-        "input" : 0.55,
-        "output" : 1.75
-      },
-      "id" : "z-ai\/glm-5.2:tee",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 65535,
-      "name" : "Z.ai: GLM 5.2 (TEE)",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
