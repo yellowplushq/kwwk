@@ -534,16 +534,75 @@ public actor OAuthManager {
             throw lastError
         }
         // Every account in the pool is currently disabled, needs_relogin, or
-        // in cooldown. Surface a clear source error if accounts exist rather
-        // than sending an anonymous unauthenticated request.
+        // in cooldown. Surface a structured ProviderFailure (not
+        // OAuthError.refreshFailed, which misleads callers into reporting a
+        // token-refresh error) rather than sending an unauthenticated request.
         if !accounts.isEmpty {
-            let needsRelogin = accounts.allSatisfy { $0.status == .needsRelogin }
-            let message = needsRelogin
-                ? "All stored \(providerId) accounts need to sign in again."
-                : "All stored \(providerId) accounts are temporarily unavailable or at their quota limit."
+            let enriched = await routeCoordinator.enrichedAccounts(providerId: providerId, accounts: accounts)
+            let enabledAccounts = enriched.filter(\.enabled)
+            let activeEnabled = enabledAccounts.filter { $0.status == .active }
+            let allAuthBroken: Bool = {
+                if enabledAccounts.isEmpty {
+                    return enriched.allSatisfy { $0.status == .needsRelogin }
+                }
+                return enabledAccounts.allSatisfy {
+                    $0.status == .needsRelogin || $0.cooldownReason == "authentication_failed"
+                }
+            }()
+            if allAuthBroken {
+                throw OAuthCredentialSourceError(
+                    providerId: providerId,
+                    underlying: ProviderFailure(
+                        message: "All stored \(providerId) accounts need to sign in again.",
+                        httpStatus: 401,
+                        providerCode: "credential_needs_relogin"
+                    )
+                )
+            }
+            if enabledAccounts.isEmpty {
+                throw OAuthCredentialSourceError(
+                    providerId: providerId,
+                    underlying: ProviderFailure(
+                        message: "All stored \(providerId) accounts are disabled.",
+                        httpStatus: 401,
+                        providerCode: "credential_needs_relogin"
+                    )
+                )
+            }
+            let allQuota = !activeEnabled.isEmpty && activeEnabled.allSatisfy { $0.cooldownReason == "quota_exhausted" }
+            // Only surface a genuine upstream usage-window reset time — never
+            // an internal scheduler cooldown deadline (which may be clamped).
+            let realResetsAt: Double? = {
+                guard allQuota else { return nil }
+                let currentNow = Date()
+                let nowMs = Int64(currentNow.timeIntervalSince1970 * 1000)
+                let perAccountResets: [Int64] = activeEnabled.compactMap { account in
+                    let windows = AccountLoadBalancer.applicableWindows(
+                        for: account.usage,
+                        modelId: model.id,
+                        now: currentNow
+                    )
+                    return windows
+                        .filter { $0.usedPercent >= AccountLoadBalancer.exhaustedUsedPercent }
+                        .compactMap(\.resetsAt)
+                        .filter { $0 > nowMs }
+                        .max()
+                }
+                guard perAccountResets.count == activeEnabled.count,
+                      let earliestMs = perAccountResets.min() else {
+                    return nil
+                }
+                return Double(earliestMs) / 1000.0
+            }()
+            let failure = ProviderFailure(
+                message: "All stored \(providerId) accounts are temporarily unavailable or at their quota limit.",
+                httpStatus: 429,
+                providerCode: allQuota ? "usage_limit_reached" : "rate_limit_exceeded",
+                resetsAt: realResetsAt
+            )
             throw OAuthCredentialSourceError(
                 providerId: providerId,
-                underlying: OAuthError.refreshFailed(message)
+                underlying: failure
             )
         }
         return nil
@@ -630,14 +689,12 @@ public actor OAuthManager {
                 // this same account without finding it cooled down.
                 var hasAlternative = false
                 if let multi, let pool = try? await multi.accounts(for: providerId) {
-                    let next = await coordinator.selectAccount(
+                    hasAlternative = await coordinator.hasAlternativeAccount(
                         providerId: providerId,
                         model: model,
-                        sessionId: sessionId,
                         accounts: pool,
                         excluding: [accountId]
                     )
-                    hasAlternative = (next != nil)
                 }
                 if failure.category == .authentication, !hasAlternative {
                     return false

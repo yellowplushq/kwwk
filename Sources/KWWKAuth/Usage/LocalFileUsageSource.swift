@@ -147,11 +147,10 @@ public actor LocalFileUsageSource: AccountUsageSource {
         let key = "\(providerId):\(accountId)"
         withFileLock(blocking: true) {
             var cache = readCache()
-            if let existing = cache[key]?.snapshot, existing.fetchedAt >= snapshot.fetchedAt {
-                return
-            }
+            let currentNow = now()
+            let merged = cache[key]?.snapshot.map { $0.merging(snapshot, now: currentNow) } ?? snapshot
             cache[key] = CachedEntry(
-                snapshot: snapshot,
+                snapshot: merged,
                 retryAfterMs: nil,
                 consecutiveFailures: 0,
                 disabled: false
@@ -210,11 +209,15 @@ public actor LocalFileUsageSource: AccountUsageSource {
                 fetchedAt: Int64(now().timeIntervalSince1970 * 1000)
             )
             // Phase 3: Re-acquire short synchronous lock, re-read, merge.
+            let currentNow = now()
             return withFileLock(blocking: true) {
                 var cache = readCache()
                 let newest: OAuthUsageSnapshot
                 if let existing = cache[key]?.snapshot, existing.fetchedAt > snap.fetchedAt {
-                    newest = existing
+                    // A passive observation landed after our fetch started:
+                    // keep the newly fetched model-scoped windows (e.g. Fable)
+                    // while overlaying the newer passive windows.
+                    newest = snap.merging(existing, now: currentNow)
                 } else {
                     newest = snap
                 }
