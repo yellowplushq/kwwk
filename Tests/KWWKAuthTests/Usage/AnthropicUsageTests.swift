@@ -24,7 +24,7 @@ struct AnthropicUsageTests {
                "is_active":\(isActive),"scope":{"model":{"display_name":" Fable "}}},
               {"kind":"weekly_scoped","percent":80,"scope":{"model":{"display_name":"fable"}}},
               {"kind":"weekly_scoped","percent":80},
-              {"kind":"weekly_scoped","scope":{"model":{"display_name":"Missing usage"}}},
+              {"kind":"weekly_scoped","resets_at":1789862400,"scope":{"model":{"display_name":"Unused"}}},
               {"kind":"unknown","percent":77}
             ]}
             """.utf8))
@@ -33,7 +33,27 @@ struct AnthropicUsageTests {
             OAuthUsageWindow(window: .sevenDay, usedPercent: 26, resetsAt: 1_789_862_400_000, windowSeconds: 604800),
             OAuthUsageWindow(window: .primary, usedPercent: 0.42, resetsAt: 1_789_862_400_000,
                              windowSeconds: 604800, limitID: "anthropic:weekly:fable", limitName: "Fable"),
+            OAuthUsageWindow(window: .primary, usedPercent: 0, resetsAt: 1_789_862_400_000,
+                             windowSeconds: 604800, limitID: "anthropic:weekly:unused", limitName: "Unused"),
         ])
+    }
+
+    @Test("A flat Fable window shows only when limits does not name Fable")
+    func flatFable() throws {
+        let flat = try AnthropicUsageReader.windows(fromJSON: Data("""
+            {"seven_day":{"utilization":10},"seven_day_fable":{"utilization":7,"resets_at":1789862400}}
+            """.utf8))
+        #expect(flat == [
+            OAuthUsageWindow(window: .sevenDay, usedPercent: 10, resetsAt: nil, windowSeconds: 604800),
+            OAuthUsageWindow(window: .primary, usedPercent: 7, resetsAt: 1_789_862_400_000,
+                             windowSeconds: 604800, limitID: "anthropic:weekly:fable", limitName: "Fable"),
+        ])
+        let named = try AnthropicUsageReader.windows(fromJSON: Data("""
+            {"seven_day_fable":{"utilization":7},"limits":[
+              {"kind":"weekly_scoped","percent":3,"scope":{"model":{"display_name":"Fable"}}}
+            ]}
+            """.utf8))
+        #expect(named.map(\.usedPercent) == [3])
     }
 
     @Test("Legacy fields fill missing shared windows and percentages clamp")
