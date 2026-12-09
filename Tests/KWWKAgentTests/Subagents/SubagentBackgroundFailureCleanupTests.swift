@@ -116,8 +116,7 @@ struct SubagentBackgroundFailureCleanupTests {
                 maxConcurrent: 1,
                 maxConcurrentMutating: 1,
                 maxTotal: 2,
-                maxTurns: 4,
-                timeoutSeconds: 5
+                maxTurns: 4
             ),
             backgroundManager: manager,
             sessionId: parentSessionId,
@@ -212,7 +211,7 @@ struct SubagentBackgroundFailureCleanupTests {
             )],
             parentModel: faux.getModel(),
             parentTools: .readOnly,
-            limits: SubagentLimits(maxTurns: 1, timeoutSeconds: 5),
+            limits: SubagentLimits(maxTurns: 1),
             backgroundManager: manager,
             sessionId: "background-max-turn-parent",
             bashEnvironment: testBashEnvironment

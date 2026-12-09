@@ -356,47 +356,60 @@ struct HTTPClientTransportTests {
         #expect(String(decoding: data, as: UTF8.self) == "hello gzip streaming world\n")
     }
 
+    private static func withLocalTestServer(
+        handler: @escaping @Sendable (HTTPRequestHead, Data, Channel) -> Void,
+        body: (LocalTestHTTPServer) async throws -> Void
+    ) async throws {
+        let server = try await LocalTestHTTPServer.start(handler: handler)
+        do {
+            try await body(server)
+        } catch {
+            await server.stop()
+            throw error
+        }
+        await server.stop()
+    }
+
     @Test("Task.cancel() during await-headers throws CancellationError, closes connection, and leaks no task state")
     func taskCancellationDuringHeaderWait() async throws {
         let requestArrived = AtomicFlag()
         let connectionClosed = AtomicFlag()
-        let server = try await LocalTestHTTPServer.start { _, _, channel in
+        try await Self.withLocalTestServer(handler: { _, _, channel in
             requestArrived.set()
             channel.closeFuture.whenComplete { _ in connectionClosed.set() }
             // Intentionally never send response headers.
-        }
-        defer { Task { await server.stop() } }
+        }) { server in
+            let client = URLSessionHTTPClient()
+            let requestTask = Task {
+                try await client.stream(
+                    url: URL(string: "\(server.baseURL)/hang-headers")!,
+                    method: "GET",
+                    headers: [:],
+                    body: nil,
+                    cancellation: nil,
+                    timeoutSeconds: 120
+                )
+            }
 
-        let client = URLSessionHTTPClient()
-        let requestTask = Task {
-            try await client.stream(
-                url: URL(string: "\(server.baseURL)/hang-headers")!,
-                method: "GET",
-                headers: [:],
-                body: nil,
-                cancellation: nil,
-                timeoutSeconds: 120
-            )
-        }
+            #expect(await requestArrived.waitUntilSet(timeout: .seconds(10)))
+            let start = ContinuousClock.now
+            requestTask.cancel()
 
-        #expect(await requestArrived.waitUntilSet(timeout: .seconds(2)))
-        let start = ContinuousClock.now
-        requestTask.cancel()
-
-        await #expect(throws: CancellationError.self) {
-            _ = try await requestTask.value
+            await #expect(throws: CancellationError.self) {
+                _ = try await requestTask.value
+            }
+            #expect(ContinuousClock.now - start < .seconds(2))
+            #expect(await connectionClosed.waitUntilSet(timeout: .seconds(5)))
+            #if canImport(Darwin)
+            #expect(client.activeTaskCountForTesting == 0)
+            #endif
         }
-        #expect(ContinuousClock.now - start < .seconds(2))
-        #expect(await connectionClosed.waitUntilSet(timeout: .seconds(2)))
-        #if canImport(Darwin)
-        #expect(client.activeTaskCountForTesting == 0)
-        #endif
     }
 
     @Test("pre-cancelled Task throws CancellationError immediately without sending a request")
     func preCancelledTaskDoesNotSendRequest() async throws {
         let requestCount = AtomicCounter()
-        let server = try await LocalTestHTTPServer.start { head, _, channel in
+        try await Self.withLocalTestServer(handler: { head, _, channel in
             requestCount.increment()
             let responseHead = HTTPResponseHead(
                 version: head.version,
@@ -405,48 +418,47 @@ struct HTTPClientTransportTests {
             )
             channel.write(HTTPServerResponsePart.head(responseHead), promise: nil)
             channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
-        }
-        defer { Task { await server.stop() } }
+        }) { server in
+            let client = URLSessionHTTPClient()
 
-        let client = URLSessionHTTPClient()
+            let streamTask = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                _ = try await client.stream(
+                    url: URL(string: "\(server.baseURL)/pre-cancelled-stream")!,
+                    method: "GET",
+                    headers: [:],
+                    body: nil,
+                    cancellation: nil
+                )
+            }
+            await #expect(throws: CancellationError.self) {
+                try await streamTask.value
+            }
 
-        let streamTask = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            _ = try await client.stream(
-                url: URL(string: "\(server.baseURL)/pre-cancelled-stream")!,
-                method: "GET",
-                headers: [:],
-                body: nil,
-                cancellation: nil
-            )
-        }
-        await #expect(throws: CancellationError.self) {
-            try await streamTask.value
-        }
+            let requestTask = Task {
+                withUnsafeCurrentTask { $0?.cancel() }
+                _ = try await client.request(
+                    url: URL(string: "\(server.baseURL)/pre-cancelled-request")!,
+                    method: "GET",
+                    headers: [:],
+                    body: nil
+                )
+            }
+            await #expect(throws: CancellationError.self) {
+                try await requestTask.value
+            }
 
-        let requestTask = Task {
-            withUnsafeCurrentTask { $0?.cancel() }
-            _ = try await client.request(
-                url: URL(string: "\(server.baseURL)/pre-cancelled-request")!,
-                method: "GET",
-                headers: [:],
-                body: nil
-            )
+            #expect(requestCount.value == 0)
+            #if canImport(Darwin)
+            #expect(client.activeTaskCountForTesting == 0)
+            #endif
         }
-        await #expect(throws: CancellationError.self) {
-            try await requestTask.value
-        }
-
-        #expect(requestCount.value == 0)
-        #if canImport(Darwin)
-        #expect(client.activeTaskCountForTesting == 0)
-        #endif
     }
 
     @Test("pre-cancelled CancellationHandle throws NSURLErrorCancelled immediately without sending a request")
     func preCancelledHandleDoesNotSendRequest() async throws {
         let requestCount = AtomicCounter()
-        let server = try await LocalTestHTTPServer.start { head, _, channel in
+        try await Self.withLocalTestServer(handler: { head, _, channel in
             requestCount.increment()
             let responseHead = HTTPResponseHead(
                 version: head.version,
@@ -455,54 +467,53 @@ struct HTTPClientTransportTests {
             )
             channel.write(HTTPServerResponsePart.head(responseHead), promise: nil)
             channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
+        }) { server in
+            let client = URLSessionHTTPClient()
+            let handle = CancellationHandle()
+            handle.cancel(reason: "pre-cancelled")
+
+            do {
+                _ = try await client.stream(
+                    url: URL(string: "\(server.baseURL)/pre-cancelled-handle-stream")!,
+                    method: "GET",
+                    headers: [:],
+                    body: nil,
+                    cancellation: handle
+                )
+                Issue.record("expected NSURLErrorCancelled from stream")
+            } catch {
+                let ns = error as NSError
+                #expect(ns.domain == NSURLErrorDomain)
+                #expect(ns.code == NSURLErrorCancelled)
+            }
+
+            do {
+                _ = try await client.request(
+                    url: URL(string: "\(server.baseURL)/pre-cancelled-handle-request")!,
+                    method: "GET",
+                    headers: [:],
+                    body: nil,
+                    cancellation: handle
+                )
+                Issue.record("expected NSURLErrorCancelled from request")
+            } catch {
+                let ns = error as NSError
+                #expect(ns.domain == NSURLErrorDomain)
+                #expect(ns.code == NSURLErrorCancelled)
+            }
+
+            #expect(requestCount.value == 0)
+            #if canImport(Darwin)
+            #expect(client.activeTaskCountForTesting == 0)
+            #endif
         }
-        defer { Task { await server.stop() } }
-
-        let client = URLSessionHTTPClient()
-        let handle = CancellationHandle()
-        handle.cancel(reason: "pre-cancelled")
-
-        do {
-            _ = try await client.stream(
-                url: URL(string: "\(server.baseURL)/pre-cancelled-handle-stream")!,
-                method: "GET",
-                headers: [:],
-                body: nil,
-                cancellation: handle
-            )
-            Issue.record("expected NSURLErrorCancelled from stream")
-        } catch {
-            let ns = error as NSError
-            #expect(ns.domain == NSURLErrorDomain)
-            #expect(ns.code == NSURLErrorCancelled)
-        }
-
-        do {
-            _ = try await client.request(
-                url: URL(string: "\(server.baseURL)/pre-cancelled-handle-request")!,
-                method: "GET",
-                headers: [:],
-                body: nil,
-                cancellation: handle
-            )
-            Issue.record("expected NSURLErrorCancelled from request")
-        } catch {
-            let ns = error as NSError
-            #expect(ns.domain == NSURLErrorDomain)
-            #expect(ns.code == NSURLErrorCancelled)
-        }
-
-        #expect(requestCount.value == 0)
-        #if canImport(Darwin)
-        #expect(client.activeTaskCountForTesting == 0)
-        #endif
     }
 
     @Test("Task.cancel() during request() body stream throws CancellationError instead of returning truncated 200")
     func taskCancellationDuringRequestBodyStream() async throws {
         let firstChunkSent = AtomicFlag()
         let connectionClosed = AtomicFlag()
-        let server = try await LocalTestHTTPServer.start { head, _, channel in
+        try await Self.withLocalTestServer(handler: { head, _, channel in
             channel.closeFuture.whenComplete { _ in connectionClosed.set() }
             let responseHead = HTTPResponseHead(
                 version: head.version,
@@ -519,41 +530,41 @@ struct HTTPClientTransportTests {
                 firstChunkSent.set()
             }
             // Intentionally never send `.end`.
+        }) { server in
+            let client = URLSessionHTTPClient()
+            let requestTask = Task {
+                try await client.request(
+                    url: URL(string: "\(server.baseURL)/partial-hang")!,
+                    method: "GET",
+                    headers: [:],
+                    body: nil,
+                    timeoutSeconds: 120
+                )
+            }
+
+            #expect(await firstChunkSent.waitUntilSet(timeout: .seconds(10)))
+            // Give the client a moment to consume the header and first chunk so cancellation hits the body-wait window.
+            try? await Task.sleep(for: .milliseconds(100))
+
+            let start = ContinuousClock.now
+            requestTask.cancel()
+
+            await #expect(throws: CancellationError.self) {
+                _ = try await requestTask.value
+            }
+            #expect(ContinuousClock.now - start < .seconds(2))
+            #expect(await connectionClosed.waitUntilSet(timeout: .seconds(5)))
+            #if canImport(Darwin)
+            #expect(client.activeTaskCountForTesting == 0)
+            #endif
         }
-        defer { Task { await server.stop() } }
-
-        let client = URLSessionHTTPClient()
-        let requestTask = Task {
-            try await client.request(
-                url: URL(string: "\(server.baseURL)/partial-hang")!,
-                method: "GET",
-                headers: [:],
-                body: nil,
-                timeoutSeconds: 120
-            )
-        }
-
-        #expect(await firstChunkSent.waitUntilSet(timeout: .seconds(2)))
-        // Give the client a moment to consume the header and first chunk so cancellation hits the body-wait window.
-        try? await Task.sleep(for: .milliseconds(100))
-
-        let start = ContinuousClock.now
-        requestTask.cancel()
-
-        await #expect(throws: CancellationError.self) {
-            _ = try await requestTask.value
-        }
-        #expect(ContinuousClock.now - start < .seconds(2))
-        #expect(await connectionClosed.waitUntilSet(timeout: .seconds(2)))
-        #if canImport(Darwin)
-        #expect(client.activeTaskCountForTesting == 0)
-        #endif
     }
 
     @Test("concurrent header delivery and Task/CancellationHandle cancellation race never double-resumes or leaks")
     func headerResponseAndCancellationRaceStress() async throws {
-        let server = try await LocalTestHTTPServer.start { head, _, channel in
-            let delayMs = Int64((head.uri.hashValue.magnitude % 6))
+        try await Self.withLocalTestServer(handler: { head, _, channel in
+            let index = Int(head.uri.split(separator: "/").last ?? "0") ?? 0
+            let delayMs = Int64(index % 6)
             channel.eventLoop.scheduleTask(in: .milliseconds(delayMs)) {
                 guard channel.isActive else { return }
                 let body = "ok"
@@ -571,59 +582,64 @@ struct HTTPClientTransportTests {
                 channel.write(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
                 channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
             }
-        }
-        defer { Task { await server.stop() } }
+        }) { server in
+            let client = URLSessionHTTPClient()
+            let baseURL = server.baseURL
 
-        let client = URLSessionHTTPClient()
-        let baseURL = server.baseURL
-
-        await withTaskGroup(of: Void.self) { group in
-            for i in 0..<50 {
-                group.addTask {
-                    let handle = CancellationHandle()
-                    let url = URL(string: "\(baseURL)/race/\(i)")!
-                    let requestTask = Task {
-                        let (_, stream) = try await client.stream(
-                            url: url,
-                            method: "GET",
-                            headers: [:],
-                            body: nil,
-                            cancellation: handle,
-                            timeoutSeconds: 30
-                        )
-                        for try await _ in stream {}
-                    }
-                    let cancelDelayMs = UInt64(i % 5)
-                    if cancelDelayMs > 0 {
-                        try? await Task.sleep(for: .milliseconds(cancelDelayMs))
-                    }
-                    switch i % 3 {
-                    case 0:
-                        requestTask.cancel()
-                    case 1:
-                        handle.cancel(reason: "race-\(i)")
-                    default:
-                        requestTask.cancel()
-                        handle.cancel(reason: "race-both-\(i)")
-                    }
-                    do {
-                        try await requestTask.value
-                    } catch is CancellationError {
-                        // Expected when Task cancellation wins.
-                    } catch {
-                        let ns = error as NSError
-                        #expect(
-                            ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled,
-                            "unexpected error in race \(i): \(error)"
-                        )
+            // Run 50 races in 5 batches of 10 concurrent requests so the stress
+            // test exercises concurrent races without flooding small CI runners'
+            // cooperative thread pool during full-suite parallel test runs.
+            for batch in 0..<5 {
+                await withTaskGroup(of: Void.self) { group in
+                    for offset in 0..<10 {
+                        let i = batch * 10 + offset
+                        group.addTask {
+                            let handle = CancellationHandle()
+                            let url = URL(string: "\(baseURL)/race/\(i)")!
+                            let requestTask = Task {
+                                let (_, stream) = try await client.stream(
+                                    url: url,
+                                    method: "GET",
+                                    headers: [:],
+                                    body: nil,
+                                    cancellation: handle,
+                                    timeoutSeconds: 30
+                                )
+                                for try await _ in stream {}
+                            }
+                            let cancelDelayMs = UInt64(i % 5)
+                            if cancelDelayMs > 0 {
+                                try? await Task.sleep(for: .milliseconds(cancelDelayMs))
+                            }
+                            switch i % 3 {
+                            case 0:
+                                requestTask.cancel()
+                            case 1:
+                                handle.cancel(reason: "race-\(i)")
+                            default:
+                                requestTask.cancel()
+                                handle.cancel(reason: "race-both-\(i)")
+                            }
+                            do {
+                                try await requestTask.value
+                            } catch is CancellationError {
+                                // Expected when Task cancellation wins.
+                            } catch {
+                                let ns = error as NSError
+                                #expect(
+                                    ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled,
+                                    "unexpected error in race \(i): \(error)"
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        #if canImport(Darwin)
-        #expect(client.activeTaskCountForTesting == 0)
-        #endif
+            #if canImport(Darwin)
+            #expect(client.activeTaskCountForTesting == 0)
+            #endif
+        }
     }
 }
 

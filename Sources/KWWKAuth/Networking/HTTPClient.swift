@@ -203,16 +203,34 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
 
         let task = session.dataTask(with: request)
         let id = task.taskIdentifier
-        // Bridge external cancellation for the request's whole lifetime.
-        let cancelRegistration = cancellation?.onCancel { [weak task] _ in task?.cancel() }
-        // Register the body stream before `resume()` so early `didReceive`
-        // callbacks find a continuation to feed. The stream aborts the request
-        // when the consumer stops iterating (or its task is cancelled); either
-        // termination also retires the cancellation listener.
+        let cancelSlot = NIOLockedValueBox<(reg: CancellationRegistration?, retired: Bool)>((nil, false))
+        let retireCancellation: @Sendable () -> Void = {
+            let reg = cancelSlot.withLockedValue { slot -> CancellationRegistration? in
+                slot.retired = true
+                let r = slot.reg
+                slot.reg = nil
+                return r
+            }
+            reg?.cancel()
+        }
+        // Register the body stream before attaching external cancellation or
+        // calling `resume()` so an immediate `didCompleteWithError` always
+        // finds `states[id]`. The stream aborts the request when the consumer
+        // stops iterating (or its task is cancelled); either termination also
+        // retires the cancellation listener.
         let stream = delegate.makeBodyStream(for: id, onCancel: { [weak task] in
             task?.cancel()
-            cancelRegistration?.cancel()
+            retireCancellation()
         })
+        // Bridge external cancellation for the request's whole lifetime.
+        if let reg = cancellation?.onCancel({ [weak task] _ in task?.cancel() }) {
+            let shouldCancelNow = cancelSlot.withLockedValue { slot -> Bool in
+                if slot.retired { return true }
+                slot.reg = reg
+                return false
+            }
+            if shouldCancelNow { reg.cancel() }
+        }
         task.resume()
 
         do {
@@ -228,7 +246,7 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
             return (http, stream)
         } catch {
             task.cancel()
-            cancelRegistration?.cancel()
+            retireCancellation()
             delegate.terminateBody(for: id)
             throw error
         }
