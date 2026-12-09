@@ -267,8 +267,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -417,8 +416,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -456,8 +454,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -495,8 +492,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -606,8 +602,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -645,8 +640,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -800,8 +794,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -885,8 +878,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -924,8 +916,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -963,8 +954,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1002,8 +992,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1113,8 +1102,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1152,8 +1140,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1223,8 +1210,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1271,8 +1257,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1501,8 +1486,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.eu-central-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1620,8 +1604,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.eu-central-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1659,8 +1642,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.eu-central-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1698,8 +1680,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.eu-central-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1737,8 +1718,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.eu-central-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1848,8 +1828,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.eu-central-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -1887,8 +1866,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.eu-central-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -2162,8 +2140,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -2281,8 +2258,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -2320,8 +2296,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -2359,8 +2334,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -2398,8 +2372,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -2509,8 +2482,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -2548,8 +2520,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -2667,8 +2638,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -2714,8 +2684,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -2761,8 +2730,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -2808,8 +2776,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -2855,8 +2822,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -2902,8 +2868,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -2949,8 +2914,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -2996,8 +2960,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -3043,8 +3006,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -3090,8 +3052,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -3399,9 +3360,6 @@
     "in.anthropic.claude-opus-5" : {
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "compat" : {
-        "supportsTemperature" : false
-      },
       "contextWindow" : 1000000,
       "cost" : {
         "cacheRead" : 0.55,
@@ -3437,9 +3395,6 @@
     "in.anthropic.claude-sonnet-5" : {
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "compat" : {
-        "supportsTemperature" : false
-      },
       "contextWindow" : 1000000,
       "cost" : {
         "cacheRead" : 0.22,
@@ -3555,8 +3510,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -3602,8 +3556,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -3714,8 +3667,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -3762,8 +3714,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -3801,8 +3752,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -3840,8 +3790,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -3951,8 +3900,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -4599,8 +4547,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -4646,8 +4593,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -4693,8 +4639,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -4740,8 +4685,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -4787,8 +4731,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -4834,8 +4777,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -4881,8 +4823,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -4928,8 +4869,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -4975,8 +4915,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -5022,8 +4961,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -5069,8 +5007,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -5116,8 +5053,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -5790,8 +5726,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -5940,8 +5875,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -5979,8 +5913,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -6018,8 +5951,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -6057,8 +5989,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -6168,8 +6099,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -6207,8 +6137,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -6476,8 +6405,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6523,8 +6451,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6570,8 +6497,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6617,8 +6543,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6664,8 +6589,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6711,8 +6635,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6758,8 +6681,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6805,8 +6727,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6852,8 +6773,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6899,8 +6819,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6946,8 +6865,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -6993,8 +6911,7 @@
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -8608,8 +8525,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -8645,8 +8561,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -8682,8 +8597,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -8719,8 +8633,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -8756,8 +8669,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -8786,15 +8698,14 @@
       "provider" : "azure",
       "reasoning" : true,
       "thinkingLevelMap" : {
-        "off" : "none"
+        "off" : null
       }
     },
     "gpt-5.2" : {
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -8823,7 +8734,7 @@
       "provider" : "azure",
       "reasoning" : true,
       "thinkingLevelMap" : {
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -8831,8 +8742,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -8869,8 +8779,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -8899,7 +8808,7 @@
       "provider" : "azure",
       "reasoning" : true,
       "thinkingLevelMap" : {
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -8907,8 +8816,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -8946,7 +8854,7 @@
       "provider" : "azure",
       "reasoning" : true,
       "thinkingLevelMap" : {
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -8954,8 +8862,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -8984,7 +8891,7 @@
       "provider" : "azure",
       "reasoning" : true,
       "thinkingLevelMap" : {
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -8992,8 +8899,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -9022,7 +8928,7 @@
       "provider" : "azure",
       "reasoning" : true,
       "thinkingLevelMap" : {
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -9030,8 +8936,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9077,8 +8982,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9116,7 +9020,7 @@
       "provider" : "azure",
       "reasoning" : true,
       "thinkingLevelMap" : {
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -9124,8 +9028,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9173,8 +9076,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -9212,8 +9114,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9252,7 +9153,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "max" : "max",
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -9260,8 +9161,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9300,7 +9200,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "max" : "max",
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -9308,8 +9208,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9348,7 +9247,7 @@
       "reasoning" : true,
       "thinkingLevelMap" : {
         "max" : "max",
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -9356,8 +9255,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9408,8 +9306,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9455,8 +9352,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9502,8 +9398,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9554,8 +9449,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9606,8 +9500,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9658,8 +9551,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9705,8 +9597,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9757,8 +9648,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9809,8 +9699,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9856,8 +9745,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -9908,8 +9796,7 @@
       "api" : "azure-openai-responses",
       "baseUrl" : "",
       "compat" : {
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -10023,9 +9910,6 @@
     "o3" : {
       "api" : "azure-openai-responses",
       "baseUrl" : "",
-      "compat" : {
-        "supportsTemperature" : false
-      },
       "contextWindow" : 200000,
       "cost" : {
         "cacheRead" : 0.5,
@@ -10056,9 +9940,6 @@
     "o3-pro" : {
       "api" : "azure-openai-responses",
       "baseUrl" : "",
-      "compat" : {
-        "supportsTemperature" : false
-      },
       "contextWindow" : 200000,
       "cost" : {
         "cacheRead" : 0,
@@ -11566,8 +11447,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 128000,
       "cost" : {
@@ -11610,8 +11490,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 128000,
       "cost" : {
@@ -11654,8 +11533,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 128000,
       "cost" : {
@@ -11698,8 +11576,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 128000,
       "cost" : {
@@ -11733,7 +11610,7 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : "none",
+        "off" : null,
         "xhigh" : null
       }
     },
@@ -11742,8 +11619,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -11777,7 +11653,7 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -11786,8 +11662,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 128000,
       "cost" : {
@@ -11821,7 +11696,7 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -11830,8 +11705,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 128000,
       "cost" : {
@@ -11865,7 +11739,7 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -11874,8 +11748,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -11918,8 +11791,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -11953,7 +11825,7 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -11962,8 +11834,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -12006,8 +11877,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12050,7 +11920,7 @@
         "max" : "max",
         "medium" : "medium",
         "minimal" : null,
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -12059,8 +11929,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12103,7 +11972,7 @@
         "max" : "max",
         "medium" : "medium",
         "minimal" : null,
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -12112,8 +11981,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12156,7 +12024,7 @@
         "max" : "max",
         "medium" : "medium",
         "minimal" : null,
-        "off" : "none",
+        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -12165,8 +12033,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12218,8 +12085,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12271,8 +12137,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12324,8 +12189,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12377,8 +12241,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12430,8 +12293,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12483,8 +12345,7 @@
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -12535,8 +12396,7 @@
       "api" : "openai-responses",
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -12578,8 +12438,7 @@
       "api" : "openai-responses",
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -12610,8 +12469,7 @@
       "api" : "openai-responses",
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/openai",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -14910,6 +14768,40 @@
         "xhigh" : null
       }
     },
+    "accounts\/fireworks\/routers\/glm-5p3-flex-spot" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/api.fireworks.ai\/inference\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsLongCacheRetention" : false,
+        "supportsStore" : false,
+        "supportsStrictMode" : true
+      },
+      "contextWindow" : 1048573,
+      "cost" : {
+        "cacheRead" : 0.065000000000000002,
+        "cacheWrite" : 0,
+        "input" : 0.35,
+        "output" : 1.1
+      },
+      "id" : "accounts\/fireworks\/routers\/glm-5p3-flex-spot",
+      "input" : [
+        "text"
+      ],
+      "maxTokens" : 262144,
+      "name" : "GLM 5.3 Flex Spot",
+      "provider" : "fireworks",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
     "accounts\/fireworks\/routers\/glm-5p3-spot" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/api.fireworks.ai\/inference\/v1",
@@ -16242,8 +16134,7 @@
       "compat" : {
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -16294,8 +16185,7 @@
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 328000,
       "cost" : {
@@ -16355,8 +16245,7 @@
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -16417,8 +16306,7 @@
         "supportsMidConvoEffort" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -16479,8 +16367,7 @@
         "supportsMidConvoEffort" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -16541,8 +16428,7 @@
         "supportsMidConvoEffort" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -16603,8 +16489,7 @@
         "supportsMidConvoEffort" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -16665,8 +16550,7 @@
         "supportsMidConvoEffort" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -16727,8 +16611,7 @@
         "supportsMidConvoEffort" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -16790,8 +16673,7 @@
         "supportsMidConvoEffort" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -18139,6 +18021,172 @@
       }
     }
   },
+  "google-ai-ultra" : {
+    "gemini-3.5-flash-lite" : {
+      "api" : "google-interactions",
+      "baseUrl" : "https:\/\/generativelanguage.googleapis.com\/v1beta",
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "id" : "gemini-3.5-flash-lite",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "maxPerRequest" : 3600,
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        },
+        "maxRequestBytes" : 104857600
+      },
+      "maxTokens" : 65536,
+      "name" : "Gemini 3.5 Flash-Lite",
+      "provider" : "google-ai-ultra",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : null,
+        "medium" : "medium",
+        "minimal" : "minimal",
+        "off" : null,
+        "xhigh" : null
+      }
+    },
+    "gemini-4-carbon" : {
+      "api" : "google-interactions",
+      "baseUrl" : "https:\/\/generativelanguage.googleapis.com\/v1beta",
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "id" : "gemini-4-carbon",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "maxPerRequest" : 3600,
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        },
+        "maxRequestBytes" : 104857600
+      },
+      "maxTokens" : 65536,
+      "name" : "Gemini 4 Carbon",
+      "provider" : "google-ai-ultra",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : null,
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
+    "gemini-4-hydrogen" : {
+      "api" : "google-interactions",
+      "baseUrl" : "https:\/\/generativelanguage.googleapis.com\/v1beta",
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "id" : "gemini-4-hydrogen",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "maxPerRequest" : 3600,
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        },
+        "maxRequestBytes" : 104857600
+      },
+      "maxTokens" : 65536,
+      "name" : "Gemini 4 Hydrogen",
+      "provider" : "google-ai-ultra",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : null,
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
+    "gemini-4-neon" : {
+      "api" : "google-interactions",
+      "baseUrl" : "https:\/\/generativelanguage.googleapis.com\/v1beta",
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "id" : "gemini-4-neon",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "maxPerRequest" : 3600,
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        },
+        "maxRequestBytes" : 104857600
+      },
+      "maxTokens" : 65536,
+      "name" : "Gemini 4 Neon",
+      "provider" : "google-ai-ultra",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : null,
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    }
+  },
   "google-vertex" : {
     "gemini-3-flash-preview" : {
       "api" : "google-vertex",
@@ -19111,10 +19159,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.2,
+        "cacheRead" : 0.21,
         "cacheWrite" : 0,
-        "input" : 0.89,
-        "output" : 1.5069
+        "input" : 0.75726,
+        "output" : 1.5781
       },
       "id" : "deepseek-ai\/DeepSeek-V4-Pro",
       "input" : [
@@ -19173,10 +19221,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.017999999999999999,
+        "cacheRead" : 0.0019,
         "cacheWrite" : 0,
-        "input" : 0.050000000000000003,
-        "output" : 0.48
+        "input" : 0.0019,
+        "output" : 0.5
       },
       "id" : "deepseek-ai\/DeepSeek-V4.1-Flash",
       "input" : [
@@ -19356,10 +19404,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.038249999999999999,
+        "cacheRead" : 0.049000000000000002,
         "cacheWrite" : 0,
-        "input" : 0.076499999999999999,
-        "output" : 0.2295
+        "input" : 0.089999999999999997,
+        "output" : 0.27
       },
       "id" : "google\/gemma-4-26B-A4B-it",
       "input" : [
@@ -20773,10 +20821,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.076499999999999999,
+        "cacheRead" : 0.074999999999999997,
         "cacheWrite" : 0,
-        "input" : 0.085000000000000006,
-        "output" : 0.125
+        "input" : 0.083000000000000004,
+        "output" : 0.122
       },
       "id" : "Qwen\/Qwen3.5-9B",
       "input" : [
@@ -20947,10 +20995,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.104,
+        "cacheRead" : 0.035000000000000003,
         "cacheWrite" : 0,
-        "input" : 0.116,
-        "output" : 0.867
+        "input" : 0.1,
+        "output" : 0.89
       },
       "id" : "Qwen\/Qwen3.6-35B-A3B",
       "input" : [
@@ -21243,10 +21291,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.035700000000000003,
+        "cacheRead" : 0.042000000000000003,
         "cacheWrite" : 0,
-        "input" : 0.7089,
-        "output" : 2.12585
+        "input" : 0.834,
+        "output" : 2.501
       },
       "id" : "tencent\/Hy4",
       "input" : [
@@ -24628,8 +24676,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -24674,8 +24721,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -24720,8 +24766,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -24766,8 +24811,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -24812,8 +24856,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -24858,8 +24901,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -24904,8 +24946,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -24950,8 +24991,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -24997,8 +25037,7 @@
       "compat" : {
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 272000,
       "cost" : {
@@ -25053,8 +25092,7 @@
       "compat" : {
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -25099,8 +25137,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -25146,8 +25183,7 @@
       "compat" : {
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -25202,8 +25238,7 @@
       "compat" : {
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 272000,
       "cost" : {
@@ -25257,8 +25292,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -25313,8 +25347,7 @@
       "compat" : {
         "supportsExplicitPromptCacheMode" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -25363,7 +25396,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -25422,7 +25454,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -25481,7 +25512,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -25541,7 +25571,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -25596,8 +25625,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -25652,8 +25680,7 @@
       "compat" : {
         "supportsExplicitPromptCacheMode" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -25712,7 +25739,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -25772,7 +25798,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -25832,7 +25857,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -25887,8 +25911,7 @@
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -25947,7 +25970,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -26007,7 +26029,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -26063,8 +26084,7 @@
       "compat" : {
         "supportsExplicitPromptCacheMode" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -26123,7 +26143,6 @@
         "supportsMidConvoSystemMessages" : true,
         "supportsOpenAIGrammarTools" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "supportsToolSearch" : true
       },
       "contextWindow" : 272000,
@@ -26179,8 +26198,7 @@
       "compat" : {
         "supportsExplicitPromptCacheMode" : true,
         "supportsOpenAIGrammarTools" : true,
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -26332,8 +26350,7 @@
       "api" : "openai-responses",
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -26377,8 +26394,7 @@
       "api" : "openai-responses",
       "baseUrl" : "https:\/\/api.openai.com\/v1",
       "compat" : {
-        "supportsStrictMode" : true,
-        "supportsTemperature" : false
+        "supportsStrictMode" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -27748,7 +27764,7 @@
         "xhigh" : null
       }
     },
-    "flint-40b-free" : {
+    "flint-v1.1-free" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
@@ -27763,23 +27779,14 @@
         "input" : 0,
         "output" : 0
       },
-      "id" : "flint-40b-free",
+      "id" : "flint-v1.1-free",
       "input" : [
         "text"
       ],
-      "maxTokens" : 65536,
-      "name" : "Flint 40B Free",
+      "maxTokens" : 262144,
+      "name" : "Flint 1.1 Free",
       "provider" : "opencode",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : "max",
-        "medium" : "medium",
-        "minimal" : null,
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
+      "reasoning" : true
     },
     "gemini-3.5-flash" : {
       "api" : "google-generative-ai",
@@ -28214,8 +28221,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28258,8 +28264,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28302,8 +28307,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28346,8 +28350,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28390,8 +28393,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28434,8 +28436,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28478,8 +28479,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28522,8 +28522,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28566,8 +28565,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28610,8 +28608,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28655,8 +28652,7 @@
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 272000,
       "cost" : {
@@ -28709,8 +28705,7 @@
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28753,8 +28748,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -28798,8 +28792,7 @@
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -28843,8 +28836,7 @@
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -28896,8 +28888,7 @@
       "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -28942,8 +28933,7 @@
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -28997,8 +28987,7 @@
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -29052,8 +29041,7 @@
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -29107,8 +29095,7 @@
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -29162,8 +29149,7 @@
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -29217,8 +29203,7 @@
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -29272,8 +29257,7 @@
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -29327,8 +29311,7 @@
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -29382,8 +29365,7 @@
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
         "supportsMidConvoSystemMessages" : true,
-        "supportsOpenAIGrammarTools" : true,
-        "supportsTemperature" : false
+        "supportsOpenAIGrammarTools" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -30892,8 +30874,7 @@
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
-        "supportsMidConvoSystemMessages" : true,
-        "supportsTemperature" : false
+        "supportsMidConvoSystemMessages" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -30946,8 +30927,7 @@
       "compat" : {
         "sessionAffinityFormat" : "openai-nosession",
         "supportsAdditionalTools" : true,
-        "supportsMidConvoSystemMessages" : true,
-        "supportsTemperature" : false
+        "supportsMidConvoSystemMessages" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -31811,8 +31791,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
-        "forceAdaptiveThinking" : true,
-        "supportsTemperature" : false
+        "forceAdaptiveThinking" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -31854,8 +31833,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
-        "forceAdaptiveThinking" : true,
-        "supportsTemperature" : false
+        "forceAdaptiveThinking" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -31906,8 +31884,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
-        "forceAdaptiveThinking" : true,
-        "supportsTemperature" : false
+        "forceAdaptiveThinking" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -31949,8 +31926,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
-        "forceAdaptiveThinking" : true,
-        "supportsTemperature" : false
+        "forceAdaptiveThinking" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -32038,7 +32014,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1048576,
@@ -32087,9 +32062,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.29,
+        "cacheRead" : 0.13,
         "cacheWrite" : 0,
-        "input" : 0.2883,
+        "input" : 0.1294,
         "output" : 4.4
       },
       "id" : "~deepseek\/deepseek-pro-latest",
@@ -32458,7 +32433,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -32512,7 +32486,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -32566,7 +32539,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -32611,7 +32583,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -32665,7 +32636,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -32911,7 +32881,7 @@
           }
         }
       },
-      "maxTokens" : 131072,
+      "maxTokens" : 943718,
       "name" : "Z.ai: GLM Latest",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -33109,7 +33079,7 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.025627,
+        "cacheRead" : 0.029451999999999999,
         "cacheWrite" : 0,
         "input" : 0.765,
         "output" : 2.385
@@ -33259,8 +33229,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
-        "forceAdaptiveThinking" : true,
-        "supportsTemperature" : false
+        "forceAdaptiveThinking" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -33305,7 +33274,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -33349,8 +33317,7 @@
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
         "forceAdaptiveThinking" : true,
-        "supportsMidConvoEffort" : true,
-        "supportsTemperature" : false
+        "supportsMidConvoEffort" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -33395,7 +33362,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -33439,8 +33405,7 @@
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
         "forceAdaptiveThinking" : true,
-        "supportsMidConvoEffort" : true,
-        "supportsTemperature" : false
+        "supportsMidConvoEffort" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -33485,7 +33450,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -33650,7 +33614,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -33702,8 +33665,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
-        "forceAdaptiveThinking" : true,
-        "supportsTemperature" : false
+        "forceAdaptiveThinking" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -33746,8 +33708,7 @@
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
         "forceAdaptiveThinking" : true,
-        "supportsMidConvoEffort" : true,
-        "supportsTemperature" : false
+        "supportsMidConvoEffort" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -33790,8 +33751,7 @@
       "baseUrl" : "https:\/\/openrouter.ai\/api",
       "compat" : {
         "forceAdaptiveThinking" : true,
-        "supportsMidConvoEffort" : true,
-        "supportsTemperature" : false
+        "supportsMidConvoEffort" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -34098,7 +34058,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -34187,7 +34146,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -34276,7 +34234,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -34366,7 +34323,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -34572,7 +34528,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -34662,7 +34617,6 @@
         "cacheControlFormat" : "anthropic",
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -35290,16 +35244,16 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.035000000000000003,
+        "cacheRead" : 0.014999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.0458,
-        "output" : 0.27
+        "input" : 0.059999999999999998,
+        "output" : 0.18
       },
       "id" : "deepseek\/deepseek-v4-flash-0731",
       "input" : [
         "text"
       ],
-      "maxTokens" : 943718,
+      "maxTokens" : 384000,
       "name" : "DeepSeek: DeepSeek V4 Flash 0731",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -35403,10 +35357,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.2,
+        "cacheRead" : 0.21,
         "cacheWrite" : 0,
-        "input" : 0.89,
-        "output" : 1.5069
+        "input" : 0.67614,
+        "output" : 1.5498
       },
       "id" : "deepseek\/deepseek-v4-pro",
       "input" : [
@@ -35437,9 +35391,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.29,
+        "cacheRead" : 0.13,
         "cacheWrite" : 0,
-        "input" : 0.2883,
+        "input" : 0.1294,
         "output" : 4.4
       },
       "id" : "deepseek\/deepseek-v4-pro-0813",
@@ -35602,7 +35556,6 @@
         "requiresReasoningContentOnAssistantMessages" : true,
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1048576,
@@ -36358,7 +36311,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1048576,
@@ -36491,7 +36443,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1048576,
@@ -36580,7 +36531,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1048576,
@@ -36669,7 +36619,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1048576,
@@ -37272,10 +37221,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.044999999999999998,
+        "cacheRead" : 0.012500000000000001,
         "cacheWrite" : 0,
-        "input" : 0.089999999999999997,
-        "output" : 0.27
+        "input" : 0.044549999999999999,
+        "output" : 0.16335
       },
       "id" : "google\/gemma-4-26b-a4b-it",
       "input" : [
@@ -37342,9 +37291,9 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.011691,
+        "cacheRead" : 0.013446,
         "cacheWrite" : 0,
-        "input" : 0.043299999999999998,
+        "input" : 0.049799999999999997,
         "output" : 0.159
       },
       "id" : "google\/gemma-4-26b-a4b-it:tee",
@@ -37447,9 +37396,9 @@
       },
       "contextWindow" : 131072,
       "cost" : {
-        "cacheRead" : 0.056640000000000003,
+        "cacheRead" : 0.065135999999999999,
         "cacheWrite" : 0,
-        "input" : 0.096000000000000002,
+        "input" : 0.1104,
         "output" : 0.296
       },
       "id" : "google\/gemma-4-31b-it:tee",
@@ -38558,10 +38507,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.014999999999999999,
+        "cacheRead" : 0.0074999999999999997,
         "cacheWrite" : 0,
-        "input" : 0.15,
-        "output" : 0.6
+        "input" : 0.074999999999999997,
+        "output" : 0.3
       },
       "id" : "minimax\/minimax-m3.1-flash",
       "input" : [
@@ -40278,7 +40227,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40323,7 +40271,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40368,7 +40315,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40413,7 +40359,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40458,7 +40403,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40503,7 +40447,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40548,7 +40491,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40593,7 +40535,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40638,7 +40579,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40683,7 +40623,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40728,7 +40667,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40773,7 +40711,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40818,7 +40755,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40863,7 +40799,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40908,7 +40843,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 128000,
@@ -40947,7 +40881,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -40992,7 +40925,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -41037,7 +40969,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -41082,7 +41013,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -41127,7 +41057,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -41173,7 +41102,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41228,7 +41156,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -41273,7 +41200,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -41318,7 +41244,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -41363,7 +41288,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -41409,7 +41333,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41463,7 +41386,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41517,7 +41439,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41572,7 +41493,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41626,7 +41546,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41680,7 +41599,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41734,7 +41652,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41788,7 +41705,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -41843,7 +41759,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41897,7 +41812,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -41951,7 +41865,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42005,7 +41918,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42060,7 +41972,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42114,7 +42025,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42168,7 +42078,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42222,7 +42131,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42277,7 +42185,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42331,7 +42238,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42385,7 +42291,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42439,7 +42344,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42494,7 +42398,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42548,7 +42451,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42602,7 +42504,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42656,7 +42557,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42711,7 +42611,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42765,7 +42664,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42819,7 +42717,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42873,7 +42770,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42928,7 +42824,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -42982,7 +42877,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43036,7 +42930,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43090,7 +42983,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43145,7 +43037,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43199,7 +43090,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43253,7 +43143,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43307,7 +43196,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43362,7 +43250,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43416,7 +43303,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43470,7 +43356,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43524,7 +43409,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43579,7 +43463,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43633,7 +43516,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43687,7 +43569,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43741,7 +43622,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43796,7 +43676,6 @@
         "sendSessionAffinityHeaders" : true,
         "supportsMidConvoSystemMessages" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43850,7 +43729,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43904,7 +43782,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -43958,7 +43835,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1050000,
@@ -44060,7 +43936,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 400000,
@@ -44255,7 +44130,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 200000,
@@ -44294,7 +44168,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 200000,
@@ -44333,7 +44206,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 200000,
@@ -45193,10 +45065,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.074999999999999997,
+        "cacheRead" : 0.072999999999999995,
         "cacheWrite" : 0,
-        "input" : 0.083000000000000004,
-        "output" : 0.122
+        "input" : 0.081000000000000003,
+        "output" : 0.119
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -45266,7 +45138,7 @@
         "cacheRead" : 0.017999999999999999,
         "cacheWrite" : 0,
         "input" : 0.18,
-        "output" : 1.5
+        "output" : 1.725
       },
       "id" : "qwen\/qwen3.5-27b:tee",
       "input" : [
@@ -45596,9 +45468,9 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.050000000000000003,
+        "cacheRead" : 0.108,
         "cacheWrite" : 0,
-        "input" : 0.1,
+        "input" : 0.12,
         "output" : 0.9
       },
       "id" : "qwen\/qwen3.6-35b-a3b",
@@ -45616,7 +45488,7 @@
           }
         }
       },
-      "maxTokens" : 235929,
+      "maxTokens" : 65536,
       "name" : "Qwen: Qwen3.6 35B A3B",
       "provider" : "openrouter",
       "reasoning" : true
@@ -45997,7 +45869,7 @@
         "cacheRead" : 0.016320000000000001,
         "cacheWrite" : 0,
         "input" : 0.034000000000000002,
-        "output" : 1.25
+        "output" : 1.44
       },
       "id" : "qwen\/qwen3.8-27b:tee",
       "input" : [
@@ -46531,7 +46403,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -46576,7 +46447,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -46630,7 +46500,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -46684,7 +46553,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 262144,
@@ -46729,7 +46597,6 @@
       "compat" : {
         "sendSessionAffinityHeaders" : true,
         "supportsStrictMode" : true,
-        "supportsTemperature" : false,
         "thinkingFormat" : "openrouter"
       },
       "contextWindow" : 1000000,
@@ -46846,10 +46713,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.033000000000000002,
+        "cacheRead" : 0.020625000000000001,
         "cacheWrite" : 0,
-        "input" : 0.132,
-        "output" : 0.528
+        "input" : 0.082500000000000004,
+        "output" : 0.33
       },
       "id" : "tencent\/hy3",
       "input" : [
@@ -46948,39 +46815,6 @@
       "provider" : "openrouter",
       "reasoning" : true
     },
-    "tencent\/hy4-preview" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.042000000000000003,
-        "cacheWrite" : 0,
-        "input" : 0.834,
-        "output" : 2.501
-      },
-      "id" : "tencent\/hy4-preview",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 262144,
-      "name" : "Tencent: Hy4 preview",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : null,
-        "minimal" : null,
-        "off" : "none",
-        "xhigh" : null
-      }
-    },
     "thinkingmachines\/inkling" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
@@ -46991,10 +46825,10 @@
       },
       "contextWindow" : 524288,
       "cost" : {
-        "cacheRead" : 0.17,
+        "cacheRead" : 0.2125,
         "cacheWrite" : 0,
-        "input" : 1,
-        "output" : 4.05
+        "input" : 1.25,
+        "output" : 5.0625
       },
       "id" : "thinkingmachines\/inkling",
       "input" : [
@@ -48182,10 +48016,10 @@
       },
       "contextWindow" : 202752,
       "cost" : {
-        "cacheRead" : 0.26,
+        "cacheRead" : 0.17446,
         "cacheWrite" : 0,
-        "input" : 1.4,
-        "output" : 4.4
+        "input" : 0.9394,
+        "output" : 2.9524
       },
       "id" : "z-ai\/glm-5.1",
       "input" : [
@@ -49063,6 +48897,51 @@
       "provider" : "qwen-token-plan",
       "reasoning" : true
     },
+    "kimi-k3.1-pro" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/token-plan.maas.qwencloudapi.com\/compatible-mode\/v1",
+      "compat" : {
+        "supportsReasoningEffort" : true,
+        "supportsStore" : false,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "qwen"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "id" : "kimi-k3.1-pro",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 1048576,
+      "name" : "Kimi K3.1 Pro",
+      "provider" : "qwen-token-plan",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
     "qwen3.6-flash" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/token-plan.maas.qwencloudapi.com\/compatible-mode\/v1",
@@ -49742,6 +49621,51 @@
       "name" : "Kimi K2.7 Code",
       "provider" : "qwen-token-plan-cn",
       "reasoning" : true
+    },
+    "kimi-k3.1-pro" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/token-plan.maas.qianwenaiapi.com\/compatible-mode\/v1",
+      "compat" : {
+        "supportsReasoningEffort" : true,
+        "supportsStore" : false,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "qwen"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "id" : "kimi-k3.1-pro",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 1048576,
+      "name" : "Kimi K3.1 Pro",
+      "provider" : "qwen-token-plan-cn",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
     },
     "qwen3.6-flash" : {
       "api" : "openai-completions",
@@ -59588,8 +59512,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59622,8 +59545,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59656,8 +59578,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59690,8 +59611,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59724,8 +59644,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59758,8 +59677,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59792,8 +59710,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59826,8 +59743,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59860,8 +59776,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59894,8 +59809,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59928,8 +59842,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59962,8 +59875,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -59996,8 +59908,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60030,8 +59941,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60064,8 +59974,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60098,8 +60007,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60132,8 +60040,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60169,8 +60076,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60206,8 +60112,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60243,8 +60148,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60280,8 +60184,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60317,8 +60220,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60354,8 +60256,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60391,8 +60292,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -60437,8 +60337,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -60483,8 +60382,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -60520,8 +60418,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60557,8 +60454,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60594,8 +60490,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60631,8 +60526,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60668,8 +60562,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 400000,
       "cost" : {
@@ -60705,8 +60598,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -60751,8 +60643,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -60797,8 +60688,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -60843,8 +60733,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -60880,8 +60769,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -60929,8 +60817,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -60975,8 +60862,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61021,8 +60907,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61067,8 +60952,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61113,8 +60997,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61159,8 +61042,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61205,8 +61087,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61251,8 +61132,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61297,8 +61177,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61343,8 +61222,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61389,8 +61267,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61435,8 +61312,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61481,8 +61357,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61527,8 +61402,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61573,8 +61447,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61619,8 +61492,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61665,8 +61537,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61711,8 +61582,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61757,8 +61627,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61803,8 +61672,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61849,8 +61717,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61895,8 +61762,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61941,8 +61807,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -61987,8 +61852,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -62033,8 +61897,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -62079,8 +61942,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -62125,8 +61987,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -62171,8 +62032,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 1050000,
       "cost" : {
@@ -62305,8 +62165,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -62339,8 +62198,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -62373,8 +62231,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -62407,8 +62264,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -62430,8 +62286,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 200000,
       "cost" : {
@@ -62464,8 +62319,7 @@
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
       "compat" : {
-        "allowEmptySignature" : true,
-        "supportsTemperature" : false
+        "allowEmptySignature" : true
       },
       "contextWindow" : 200000,
       "cost" : {
