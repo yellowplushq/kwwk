@@ -297,7 +297,7 @@ struct NativeAgentDriverTests {
         // Exact caller tool list only: zero `session_history`, zero `host_tool`, zero `tool_search`.
         let toolNames = nativeSession.agent.state.tools.map(\.name)
         #expect(toolNames == ["caller_tool"])
-        #expect(!toolNames.contains(SessionHistoryTool.toolName))
+        #expect(!toolNames.contains("session_history"))
         #expect(!toolNames.contains("host_tool"))
         #expect(!toolNames.contains("tool_search"))
 
@@ -322,10 +322,11 @@ struct NativeAgentDriverTests {
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
         #expect(files.isEmpty)
         #expect(!FileManager.default.fileExists(atPath: chain.chainFileURL.path))
-        #expect(!FileManager.default.fileExists(atPath: chain.keptTranscript.fileURL.path))
+        #expect(!FileManager.default.fileExists(atPath: chain.sessionFileURL.path))
         #expect(try await !chain.isActive())
-        #expect(try await !chain.hasPriorCrossRuntimeHistory())
-        #expect(try await chain.makeSessionHistoryAgentToolIfNeeded() == nil)
+        #expect(try await !chain.hasPriorHistory())
+        #expect(try await chain.loadNativeContextMessages().isEmpty)
+        #expect(try await chain.buildExternalHandoffPrompt() == nil)
     }
 
     @Test("Native maxTurns preserves reachedMaxTurns, stopReason, errorMessage, turns, and avoids synthetic ProviderFailure")

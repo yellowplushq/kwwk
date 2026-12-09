@@ -139,13 +139,23 @@ struct ToolCatalogLifecycleTests {
         }
         #expect(names.count == 2)
 
-        let again = try await search.execute("s2", ["query": "cloudflare docs"], nil, nil)
-        guard case .text(let text)? = again.content.first else { throw CancellationError() }
-        #expect(text.text == "Already loaded (call directly): mcp__cloudflare__docs, mcp__cloudflare__workers_list"
+        let againAll = try await search.execute("s2", ["query": "cloudflare"], nil, nil)
+        guard case .text(let textAll)? = againAll.content.first else { throw CancellationError() }
+        #expect(textAll.text == "Already loaded (call directly): mcp__cloudflare__docs, mcp__cloudflare__workers_list"
             + "\n\nNot connected: linear_work (requires authorization)")
-        #expect(again.details == .object([
+        #expect(againAll.details == .object([
             "loaded": .array([]),
             "alreadyLoaded": .array([.string("mcp__cloudflare__docs"), .string("mcp__cloudflare__workers_list")]),
+        ]))
+
+        // A specific query only reports the high-relevance loaded match.
+        let againDocs = try await search.execute("s2b", ["query": "cloudflare docs"], nil, nil)
+        guard case .text(let textDocs)? = againDocs.content.first else { throw CancellationError() }
+        #expect(textDocs.text == "Already loaded (call directly): mcp__cloudflare__docs"
+            + "\n\nNot connected: linear_work (requires authorization)")
+        #expect(againDocs.details == .object([
+            "loaded": .array([]),
+            "alreadyLoaded": .array([.string("mcp__cloudflare__docs")]),
         ]))
         #expect(catalog.loadedMatches(query: "docs", limit: 1) == ["mcp__cloudflare__docs"])
         // Nothing new was loaded.
@@ -205,5 +215,52 @@ struct ToolCatalogLifecycleTests {
         let compacted = agent.state.messages
         #expect(compacted.filter { $0.role == .system }.count == 1)
         #expect(TranscriptTools.currentTools(in: compacted).map(\.name) == ["mcp__gh__used"])
+    }
+
+    @Test("childFilter hides parent-only deferred tools and parentInstructions from children")
+    func childFilterIsolatesParentOnlyTools() async {
+        let catalog = ToolCatalog(
+            instructions: "<mcp/>",
+            parentInstructions: "<deferred-builtins/>",
+            owns: { $0.hasPrefix("mcp__") || $0 == "delete_project" },
+            childFilter: { $0.hasPrefix("mcp__") }
+        )
+        catalog.setTools([
+            deferredTool("delete_project", "delete a project"),
+            deferredTool("mcp__linear__list_issues", "list linear project issues"),
+        ])
+
+        #expect(catalog.instructions == "<deferred-builtins/>\n\n<mcp/>")
+        #expect(Set(catalog.registeredTools.map(\.name)) == ["delete_project", "mcp__linear__list_issues"])
+
+        let child = catalog.makeChild()
+        #expect(child.instructions == "<mcp/>")
+        #expect(child.registeredTools.map(\.name) == ["mcp__linear__list_issues"])
+
+        let parentMatches = await catalog.search(query: "project", limit: 5)
+        #expect(Set(parentMatches.map(\.name)) == ["delete_project", "mcp__linear__list_issues"])
+
+        let childMatches = await child.search(query: "project", limit: 5)
+        #expect(childMatches.map(\.name) == ["mcp__linear__list_issues"])
+        #expect(child.tools.map(\.name) == ["mcp__linear__list_issues"])
+
+        // Restoring a transcript containing both tools only restores allowed tools on the child.
+        let childRestored = catalog.makeChild()
+        childRestored.restore(from: [
+            .system(SystemMessage(toolsAdded: [
+                deferredTool("delete_project", "delete a project").toKWWKAITool(),
+                deferredTool("mcp__linear__list_issues", "list linear project issues").toKWWKAITool(),
+            ])),
+        ])
+        #expect(childRestored.tools.map(\.name) == ["mcp__linear__list_issues"])
+
+        // Updating shared instructions keeps parentInstructions intact on root while updating child.
+        catalog.setInstructions("<mcp-v2/>")
+        #expect(catalog.instructions == "<deferred-builtins/>\n\n<mcp-v2/>")
+        #expect(child.instructions == "<mcp-v2/>")
+
+        catalog.setInstructions(nil)
+        #expect(catalog.instructions == "<deferred-builtins/>")
+        #expect(child.instructions == nil)
     }
 }

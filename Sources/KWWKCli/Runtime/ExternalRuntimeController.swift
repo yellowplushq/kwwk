@@ -80,11 +80,11 @@ final class ExternalRuntimeController {
         await closeOutgoingSession()
         activeRuntime = .native
         currentModel = nativeAgent.state.model.id
-        if !nativeAgent.state.tools.contains(where: { $0.name == SessionHistoryTool.toolName }),
-           let historyTool = try? await sessionChain.makeSessionHistoryAgentToolIfNeeded() {
-            var updated = nativeAgent.state.tools
-            updated.append(historyTool)
-            nativeAgent.state.tools = updated
+        // Reload the canonical `SessionStore` transcript directly into
+        // `nativeAgent.state.messages` — zero synthetic handoff, zero extra tools.
+        if let canonicalMessages = try? await sessionChain.loadNativeContextMessages(),
+           !canonicalMessages.isEmpty {
+            nativeAgent.state.messages = canonicalMessages
         }
         if (try? await sessionChain.isActive()) == true {
             _ = try? await sessionChain.rollSegment(
@@ -146,31 +146,6 @@ final class ExternalRuntimeController {
             currentModel = nativeAgent.state.model.id
             return "failed to reopen \(wasRuntime.rawValue) for new session (\(error.displayDescription)) — switched back to native"
         }
-    }
-
-    /// Record a native TUI user prompt or steer into `sessionChain` when a
-    /// cross-runtime chain is already active (preserving zero-footprint for
-    /// native-only sessions).
-    func recordNativeUserTurnIfChainActive(text: String, model: String) {
-        guard !isExternalActive, !text.isEmpty else { return }
-        enqueueChainRecord(role: .user, text: text, runtimeId: .native, model: model, onlyIfActive: true)
-    }
-
-    /// Record the final native assistant text on `.agentEnd` into `sessionChain`
-    /// when a cross-runtime chain is already active.
-    func recordNativeAssistantTurnIfChainActive(messages: [Message], fallbackModel: String) {
-        guard !isExternalActive else { return }
-        guard let lastAssistant = messages.reversed().compactMap({ msg -> AssistantMessage? in
-            if case .assistant(let assistant) = msg { return assistant }
-            return nil
-        }).first else { return }
-        let finalText = lastAssistant.content.compactMap { block -> String? in
-            if case .text(let t) = block { return t.text }
-            return nil
-        }.joined()
-        guard !finalText.isEmpty else { return }
-        let model = lastAssistant.model.isEmpty ? fallbackModel : lastAssistant.model
-        enqueueChainRecord(role: .assistant, text: finalText, runtimeId: .native, model: model, onlyIfActive: true)
     }
 
     /// Wait for any in-flight `RuntimeSessionChain.recordTurn` writes to finish.
@@ -235,13 +210,11 @@ final class ExternalRuntimeController {
             await closeOutgoingSession()
             activeRuntime = .native
             currentModel = nativeAgent.state.model.id
-            // Expose `session_history` on the native agent if prior cross-runtime
-            // turns exist so it can inspect what happened in the external runtime.
-            if !nativeAgent.state.tools.contains(where: { $0.name == SessionHistoryTool.toolName }),
-               let historyTool = try? await sessionChain.makeSessionHistoryAgentToolIfNeeded() {
-                var updated = nativeAgent.state.tools
-                updated.append(historyTool)
-                nativeAgent.state.tools = updated
+            // Reload the canonical `SessionStore` transcript directly into
+            // `nativeAgent.state.messages` — zero synthetic handoff, zero extra tools.
+            if let canonicalMessages = try? await sessionChain.loadNativeContextMessages(),
+               !canonicalMessages.isEmpty {
+                nativeAgent.state.messages = canonicalMessages
             }
             if (try? await sessionChain.isActive()) == true {
                 _ = try? await sessionChain.rollSegment(
@@ -253,7 +226,8 @@ final class ExternalRuntimeController {
             return true
         }
 
-        // Validate target availability BEFORE tearing down any live outgoing session.
+        // Validate target availability BEFORE tearing down any live outgoing session
+        // or writing to `.chain.json`.
         var binaryOverride: String?
         var agyUnauthenticated = false
         if target == .agy {
@@ -285,8 +259,6 @@ final class ExternalRuntimeController {
             )
         }
 
-        // Switching from `.native` (or cold start) to an external runtime:
-        // lazily seed bounded kept turns from native messages if any exist.
         let wasNative = activeRuntime == .native
 
         // Tear down the outgoing session and reset to `.native` before opening
@@ -296,30 +268,28 @@ final class ExternalRuntimeController {
         activeRuntime = .native
         currentModel = nativeAgent.state.model.id
 
-        if wasNative {
-            let existingKept = (try? await sessionChain.keptTranscript.count()) ?? 0
-            if existingKept == 0 && !nativeAgent.state.messages.isEmpty {
-                _ = try? await sessionChain.seedFromNativeMessages(
-                    nativeAgent.state.messages,
-                    runtimeSessionId: nativeAgent.sessionId,
-                    model: nativeAgent.state.model.id,
-                    recordNativeSegmentIfEmpty: true
-                )
-            }
+        // Switching from `.native` (or cold start) to an external runtime:
+        // ensure any in-memory native messages are flushed to the canonical
+        // `SessionStore` before building the external handoff prompt.
+        if wasNative, !nativeAgent.state.messages.isEmpty {
+            _ = try? await sessionChain.syncNativeMessages(
+                nativeAgent.state.messages,
+                cwd: cwd,
+                runtimeSessionId: nativeAgent.sessionId,
+                model: nativeAgent.state.model.id,
+                provider: nativeAgent.state.model.provider,
+                recordNativeSegmentIfEmpty: true
+            )
         }
 
-        var sessionTools = hostTools
-        if let historyTool = try? await sessionChain.makeSessionHistoryAgentToolIfNeeded(),
-           !sessionTools.contains(where: { $0.name == historyTool.name }) {
-            sessionTools.append(historyTool)
-        }
-
+        let initialHandoff = try? await sessionChain.buildExternalHandoffPrompt()
         let requestedModel = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let config = RuntimeSessionConfig(
             sessionId: sessionChain.sessionId,
             cwd: cwd,
             model: requestedModel,
-            tools: sessionTools
+            initialContextHandoff: initialHandoff,
+            tools: hostTools
         )
 
         let session = try await driver.openSession(config)
@@ -398,7 +368,7 @@ final class ExternalRuntimeController {
         if isStreaming {
             queuedSteers.append(text)
             onUpdateUI()
-            enqueueChainRecord(role: .user, text: text, runtimeId: runtime, model: model, onlyIfActive: false)
+            enqueueChainRecord(role: .user, text: text, runtimeId: runtime, model: model)
             Task.detached {
                 do {
                     try await session.steer(text)
@@ -413,7 +383,7 @@ final class ExternalRuntimeController {
 
         isStreaming = true
         onUpdateUI()
-        enqueueChainRecord(role: .user, text: text, runtimeId: runtime, model: model, onlyIfActive: false)
+        enqueueChainRecord(role: .user, text: text, runtimeId: runtime, model: model)
         let handlePromptError: @MainActor @Sendable (String) -> Void = { [weak self] message in
             self?.isStreaming = false
             self?.queuedSteers.removeAll()
@@ -588,16 +558,15 @@ final class ExternalRuntimeController {
                 reachedMaxTurns: info.reachedMaxTurns
             )))
 
-            // Persist the assistant reply into the cross-runtime kept transcript
-            // so switching back to `.native` (or another runtime) retains context.
+            // Persist the assistant reply into the canonical `SessionStore`
+            // transcript so switching back to `.native` (or another runtime) retains context.
             let recordedText = info.finalText ?? turnText
             if !recordedText.isEmpty {
                 enqueueChainRecord(
                     role: .assistant,
                     text: recordedText,
                     runtimeId: activeRuntime,
-                    model: currentModel,
-                    onlyIfActive: false
+                    model: currentModel
                 )
             }
             return false
@@ -630,21 +599,19 @@ final class ExternalRuntimeController {
         role: Role,
         text: String,
         runtimeId: RuntimeIdentifier,
-        model: String,
-        onlyIfActive: Bool
+        model: String
     ) {
         let chain = sessionChain
+        let cwd = self.cwd
         let previous = pendingChainRecordTask
         pendingChainRecordTask = Task.detached {
             await previous?.value
-            if onlyIfActive, (try? await chain.isActive()) != true {
-                return
-            }
             _ = try? await chain.recordTurn(
                 role: role,
                 text: text,
                 runtimeId: runtimeId,
-                model: model
+                model: model,
+                cwd: cwd
             )
         }
     }

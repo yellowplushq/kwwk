@@ -2205,11 +2205,10 @@ internal struct SubagentInvocationRunner: Sendable {
         tools.append(createSubagentYieldTool(capture: yieldCapture))
         // A child that may change things gets the parent's deferred tools
         // (e.g. MCP); a read-only one must not, since they can do anything.
+        // Binding `toolCatalog` below adds the matching `tool_search` (and
+        // `call_tool` in static-proxy mode) via `AgentState.effectiveTools`.
         let toolCatalog = selectedTools.isMutating ? parent.toolCatalog?.makeChild() : nil
-        if let toolCatalog {
-            toolCatalog.restore(from: resumeMessages ?? [])
-            tools.append(makeToolSearchTool(catalog: toolCatalog))
-        }
+        toolCatalog?.restore(from: resumeMessages ?? [])
         let systemPrompt = SubagentPromptBuilder.systemPrompt(
             definition: definition,
             cwd: cwd,

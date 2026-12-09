@@ -67,6 +67,55 @@ public struct OAuthUsageSnapshot: Codable, Sendable, Equatable, Hashable {
     public func ageSeconds(now: Date = Date()) -> TimeInterval {
         max(0, now.timeIntervalSince1970 - Double(fetchedAt) / 1000.0)
     }
+
+    /// Merge a newer or equal-timestamp (possibly partial, e.g. passive
+    /// `5h`/`7d` header) snapshot into `self` by `(window, limitID)`,
+    /// preserving active non-overlapping windows such as model-scoped buckets
+    /// (`Fable`, `sonnet`, etc.) as well as optional metadata (`resetsAt`,
+    /// `windowSeconds`, `limitName`) omitted by a partial header.
+    public func merging(_ incoming: OAuthUsageSnapshot, now: Date = Date()) -> OAuthUsageSnapshot {
+        guard !incoming.windows.isEmpty else { return self }
+        if incoming.fetchedAt < fetchedAt {
+            return self
+        }
+        struct WindowKey: Hashable {
+            let window: OAuthUsageWindowKind
+            let limitID: String?
+
+            init(_ w: OAuthUsageWindow) {
+                self.window = w.window
+                let trimmed = w.limitID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                self.limitID = (trimmed?.isEmpty == false) ? trimmed : nil
+            }
+        }
+        let nowMs = Int64(now.timeIntervalSince1970 * 1000)
+        var merged: [OAuthUsageWindow] = []
+        for w in windows {
+            if let resetsAt = w.resetsAt, resetsAt <= nowMs { continue }
+            let key = WindowKey(w)
+            merged.removeAll { WindowKey($0) == key }
+            merged.append(w)
+        }
+        for w in incoming.windows {
+            if let resetsAt = w.resetsAt, resetsAt <= nowMs { continue }
+            let key = WindowKey(w)
+            let previous = merged.first { WindowKey($0) == key }
+            let combined = OAuthUsageWindow(
+                window: w.window,
+                usedPercent: w.usedPercent,
+                resetsAt: w.resetsAt ?? previous?.resetsAt,
+                windowSeconds: w.windowSeconds ?? previous?.windowSeconds,
+                limitID: w.limitID ?? previous?.limitID,
+                limitName: w.limitName ?? previous?.limitName
+            )
+            merged.removeAll { WindowKey($0) == key }
+            merged.append(combined)
+        }
+        return OAuthUsageSnapshot(
+            windows: merged,
+            fetchedAt: max(fetchedAt, incoming.fetchedAt)
+        )
+    }
 }
 
 /// Why a usage read produced nothing. Neither case says anything about the

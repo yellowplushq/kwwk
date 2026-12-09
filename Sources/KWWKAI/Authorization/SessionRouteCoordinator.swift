@@ -88,7 +88,8 @@ public actor SessionRouteCoordinator {
                let pinned = enriched.first(where: { $0.accountId == pin.accountId }),
                pinned.enabled,
                pinned.status == .active,
-               (pinned.cooldownUntil == nil || pinned.cooldownUntil! <= currentNow) {
+               (pinned.cooldownUntil == nil || pinned.cooldownUntil! <= currentNow),
+               !AccountLoadBalancer.isExhausted(pinned, modelId: model.id, now: currentNow) {
                 return pinned
             }
         }
@@ -169,9 +170,9 @@ public actor SessionRouteCoordinator {
                 if let resetsAt = failure.resetsAt, resetsAt > currentNow.timeIntervalSince1970 {
                     until = Date(timeIntervalSince1970: resetsAt)
                 } else {
-                    // Progressive fallback when upstream omits reset time:
-                    // 10m -> 30m -> 60m -> 120m (cap 6h).
-                    let ladder: [TimeInterval] = [10 * 60, 30 * 60, 60 * 60, 120 * 60]
+                    // Progressive local fallback when upstream omits reset time:
+                    // 5m -> 15m -> 30m -> 60m.
+                    let ladder: [TimeInterval] = [5 * 60, 15 * 60, 30 * 60, 60 * 60]
                     let backoff = ladder[min(previousCount, ladder.count - 1)]
                     until = currentNow.addingTimeInterval(backoff)
                 }
@@ -181,33 +182,37 @@ public actor SessionRouteCoordinator {
             {
                 let delaySeconds: TimeInterval
                 if let retryAfterMs = failure.retryAfterMs, retryAfterMs > 0 {
-                    delaySeconds = min(6 * 3600.0, max(5.0, retryAfterMs / 1000.0))
+                    delaySeconds = min(300.0, max(5.0, retryAfterMs / 1000.0))
                 } else if let resetMs = failure.rateLimitResetMs, resetMs > 0 {
-                    delaySeconds = min(6 * 3600.0, max(5.0, resetMs / 1000.0))
+                    delaySeconds = min(300.0, max(5.0, resetMs / 1000.0))
                 } else {
-                    // Sub2API-aligned default 429 fallback: short 5s backoff for
-                    // transient burst/RPM limits, escalating on repeated hits
-                    // (5s -> 15s -> 60s -> 300s).
-                    let ladder: [TimeInterval] = [5, 15, 60, 300]
+                    // Tight local 429 burst backoff: 5s -> 15s -> 30s -> 60s.
+                    let ladder: [TimeInterval] = [5, 15, 30, 60]
                     delaySeconds = ladder[min(previousCount, ladder.count - 1)]
                 }
                 return (currentNow.addingTimeInterval(delaySeconds), "rate_limited")
             }()
         case .server where failure.httpStatus == 529:
             {
-                // Sub2API-aligned 529 overload cooldown (default 10m).
+                // Tight local 529 overload backoff (omp/pi-style quick recovery):
+                // 15s -> 30s -> 60s -> 120s (cap 5m when Retry-After is present).
                 let delaySeconds: TimeInterval
                 if let retryAfterMs = failure.retryAfterMs, retryAfterMs > 0 {
-                    delaySeconds = min(3600.0, max(30.0, retryAfterMs / 1000.0))
+                    delaySeconds = min(300.0, max(15.0, retryAfterMs / 1000.0))
                 } else {
-                    delaySeconds = 10 * 60
+                    let ladder: [TimeInterval] = [15, 30, 60, 120]
+                    delaySeconds = ladder[min(previousCount, ladder.count - 1)]
                 }
                 return (currentNow.addingTimeInterval(delaySeconds), "overloaded")
             }()
         case .authentication:
-            // Sub2API-aligned temporary auth cooldown (10m); cleared immediately
-            // when credential-changed signal or re-login arrives.
-            (currentNow.addingTimeInterval(10 * 60), "authentication_failed")
+            {
+                // Short local auth cooldown (60s -> 5m); cleared immediately
+                // when credential-changed signal or re-login arrives.
+                let ladder: [TimeInterval] = [60, 5 * 60]
+                let backoff = ladder[min(previousCount, ladder.count - 1)]
+                return (currentNow.addingTimeInterval(backoff), "authentication_failed")
+            }()
         default:
             nil
         }
@@ -238,15 +243,17 @@ public actor SessionRouteCoordinator {
         windows: [OAuthUsageWindow]
     ) {
         guard !windows.isEmpty else { return }
+        let currentNow = now()
         let snap = OAuthUsageSnapshot(
             windows: windows,
-            fetchedAt: Int64(now().timeIntervalSince1970 * 1000)
+            fetchedAt: Int64(currentNow.timeIntervalSince1970 * 1000)
         )
         let key = AccountKey(providerId: providerId, accountId: accountId)
-        if let existing = observedUsage[key], existing.fetchedAt > snap.fetchedAt {
-            return
+        if let existing = observedUsage[key] {
+            observedUsage[key] = existing.merging(snap, now: currentNow)
+        } else {
+            observedUsage[key] = snap
         }
-        observedUsage[key] = snap
     }
 
     /// Notify that `sessionId` just completed context compaction (prompt cache
@@ -286,6 +293,37 @@ public actor SessionRouteCoordinator {
         pins[AffinityKey(sessionId: sessionId, providerId: providerId)]?.accountId
     }
 
+    /// Return `accounts` overlaid with any active local runtime cooldowns and
+    /// passively observed usage windows without mutating routing state.
+    public func enrichedAccounts(
+        providerId: String,
+        accounts: [ProviderAccountDescriptor]
+    ) -> [ProviderAccountDescriptor] {
+        enrich(accounts, providerId: providerId, now: now())
+    }
+
+    /// Pure check for whether another immediately available (non-cooled)
+    /// account exists in `accounts` after applying local cooldown overlays,
+    /// without mutating pins or LRU.
+    public func hasAlternativeAccount(
+        providerId: String,
+        model: Model,
+        accounts: [ProviderAccountDescriptor],
+        excluding: Set<String>
+    ) -> Bool {
+        let currentNow = now()
+        let enriched = enrich(accounts, providerId: providerId, now: currentNow)
+        let state = buildSelectionState(providerId: providerId, now: currentNow)
+        return AccountLoadBalancer.select(
+            from: enriched,
+            modelId: model.id,
+            excluding: excluding,
+            state: state,
+            allowTransientCooldownFallback: false,
+            now: currentNow
+        ) != nil
+    }
+
     private func enrich(
         _ accounts: [ProviderAccountDescriptor],
         providerId: String,
@@ -307,9 +345,7 @@ public actor SessionRouteCoordinator {
             }
             if let observed = observedUsage[key] {
                 if let existing = copy.usage {
-                    if observed.fetchedAt >= existing.fetchedAt {
-                        copy.usage = observed
-                    }
+                    copy.usage = existing.merging(observed, now: now)
                 } else {
                     copy.usage = observed
                 }

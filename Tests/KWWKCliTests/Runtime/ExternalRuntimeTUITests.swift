@@ -40,7 +40,7 @@ struct ExternalRuntimeTUITests {
     }
 
     @MainActor
-    @Test("ExternalRuntimeController switches native <-> agy, streams events into TranscriptRenderer, switches models, and seeds session_history")
+    @Test("ExternalRuntimeController switches native <-> agy, injects one-shot handoff on first turn, and merges external turns back into nativeAgent with zero extra tools")
     func externalRuntimeTUIBridgeAndSwitching() async throws {
         guard let python = Self.pythonPath else { return }
         let fm = FileManager.default
@@ -146,7 +146,7 @@ struct ExternalRuntimeTUITests {
         #expect(switchedToAgy)
         #expect(controller.activeRuntime == .agy)
         #expect(controller.currentModel == "gemini-4-neon-high")
-        #expect(try await controller.sessionChain.hasPriorCrossRuntimeHistory())
+        #expect(try await controller.sessionChain.hasPriorHistory())
 
         // Switch model via `/model` slash command.
         let modal = ModalHost(
@@ -192,9 +192,37 @@ struct ExternalRuntimeTUITests {
         #expect(turnEndCount == 1)
         let joined = committedLines.map { ANSI.stripEscapes($0) }.joined(separator: "\n")
         #expect(joined.contains("Hello agy"))
-        #expect(joined.contains("Agy[claude-opus-5-5-high]: Hello agy"))
+        #expect(joined.contains("Agy[claude-opus-5-5-high]:"))
+        // Turn 1 on the fresh external `agy` session must automatically carry
+        // the inline `<context_handoff>` with prior native turns.
+        #expect(joined.contains("<context_handoff>"))
+        #expect(joined.contains("Earlier native question"))
+        #expect(joined.contains("Earlier native answer"))
 
-        // Switch back to `.native`: `session_history` must now be attached to nativeAgent!
+        // Turn 2 on the same `agy` session must NOT resend `<context_handoff>`.
+        committedLines.removeAll()
+        controller.submit(
+            text: "Second turn on agy",
+            images: [],
+            renderer: renderer,
+            onUpdateUI: {
+                committedLines.append(contentsOf: renderer.drainCommits())
+            },
+            onError: { err in
+                Issue.record("unexpected error: \(err)")
+            }
+        )
+        let deadline2 = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
+        while turnEndCount < 2 && DispatchTime.now().uptimeNanoseconds < deadline2 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(turnEndCount == 2)
+        let joined2 = committedLines.map { ANSI.stripEscapes($0) }.joined(separator: "\n")
+        #expect(joined2.contains("Agy[claude-opus-5-5-high]: Second turn on agy"))
+        #expect(!joined2.contains("<context_handoff>"))
+
+        // Switch back to `.native`: zero extra tools, and `.agy` turns are
+        // automatically merged into `nativeAgent.state.messages`!
         let switchedBack = try await controller.switchRuntime(
             to: .native,
             nativeAgent: nativeAgent,
@@ -204,7 +232,17 @@ struct ExternalRuntimeTUITests {
         )
         #expect(switchedBack)
         #expect(controller.activeRuntime == .native)
-        #expect(nativeAgent.state.tools.contains(where: { $0.name == SessionHistoryTool.toolName }))
+        #expect(!nativeAgent.state.tools.contains(where: { $0.name == "session_history" }))
+        let nativeTexts = nativeAgent.state.messages.compactMap { msg -> String? in
+            switch msg {
+            case .user(let u): return u.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined()
+            case .assistant(let a): return a.content.compactMap { if case .text(let t) = $0 { return t.text }; return nil }.joined()
+            case .toolResult, .system: return nil
+            }
+        }.joined(separator: "\n")
+        #expect(nativeTexts.contains("Earlier native question"))
+        #expect(nativeTexts.contains("Hello agy"))
+        #expect(nativeTexts.contains("Second turn on agy"))
 
         await controller.close()
     }
@@ -425,8 +463,8 @@ struct ExternalRuntimeTUITests {
     }
 
     @MainActor
-    @Test("Multi-hop native <-> agy records subsequent native TUI turns into RuntimeSessionChain while preserving zero-footprint before first switch")
-    func multiHopNativeTurnRecording() async throws {
+    @Test("Multi-hop native <-> agy <-> native <-> agy preserves canonical SessionStore turns in FIFO order and keeps zero-footprint on failed unavailable switch")
+    func multiHopCanonicalSessionContinuity() async throws {
         guard let python = Self.pythonPath else { return }
         let fm = FileManager.default
         let tmp = fm.temporaryDirectory
@@ -434,9 +472,12 @@ struct ExternalRuntimeTUITests {
         try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: tmp) }
 
+        let receivedPromptsFile = tmp.appendingPathComponent("prompts.jsonl")
         let fakeAgyScript = """
         #!\(python)
         import json, sys
+
+        prompts_path = \(String(reflecting: receivedPromptsFile.path))
 
         def send(obj):
             sys.stdout.write(json.dumps(obj) + "\\n")
@@ -449,10 +490,20 @@ struct ExternalRuntimeTUITests {
             msg = json.loads(line)
             method = msg.get("method")
             mid = msg.get("id")
+            params = msg.get("params") or {}
             if method == "initialize":
                 send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
             elif method == "session/new":
                 send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "agy-hop-1", "modelId": "gemini-4-neon-high"}})
+            elif method == "session/prompt":
+                blocks = params.get("prompt") or []
+                text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                with open(prompts_path, "a") as f:
+                    f.write(json.dumps(text) + "\\n")
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Agy hop reply"}}
+                }})
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
         """
         let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-hop", in: tmp)
 
@@ -461,12 +512,25 @@ struct ExternalRuntimeTUITests {
             sessionId: "hop-sess",
             cwd: tmp.path
         ))
+        nativeAgent.state.messages = [
+            .user(UserMessage(content: [.text(TextContent(text: "Hop 1 native prompt"))])),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "Hop 1 native answer"))],
+                api: "anthropic-messages",
+                provider: "mock",
+                model: "mock-native",
+                stopReason: .stop
+            )),
+        ]
         let controller = ExternalRuntimeController(
             cwd: tmp.path,
             sessionDirectory: tmp,
             sessionId: "hop-sess",
-            driverFactory: { _, bin in
-                AgyDriver(config: AgyDriverConfig(
+            driverFactory: { runtime, bin in
+                if runtime == .codex {
+                    return UnavailableRuntimeDriver(id: .codex)
+                }
+                return AgyDriver(config: AgyDriverConfig(
                     binary: bin ?? fakeAgy.path,
                     wireStopHook: false,
                     materializeSkills: false
@@ -476,19 +540,46 @@ struct ExternalRuntimeTUITests {
             agyAuthStatus: { AgyAuthStatus(source: .hostDefault) }
         )
 
-        // Before any cross-runtime switch, native recording is a zero-footprint no-op.
-        controller.recordNativeUserTurnIfChainActive(text: "Native-only turn", model: "mock-native")
-        await controller.flushPendingChainRecords()
+        // Failed switch from `.native` to an unavailable runtime must preserve zero-footprint.
+        await #expect(throws: RuntimeError.self) {
+            _ = try await controller.switchRuntime(
+                to: .codex,
+                nativeAgent: nativeAgent,
+                hostTools: [],
+                onEvent: { _ in },
+                onStatus: { _ in }
+            )
+        }
         #expect(try await !controller.sessionChain.isActive())
 
-        // Switch native -> agy -> native to activate the chain.
+        // Hop 1 -> 2: switch native -> agy and run one agy turn.
+        let renderer = TranscriptRenderer()
+        var turnCount = 0
         _ = try await controller.switchRuntime(
             to: .agy,
             nativeAgent: nativeAgent,
             hostTools: [],
-            onEvent: { _ in },
+            onEvent: { event in
+                controller.applyRuntimeEvent(event, to: renderer)
+                if case .turnEnd = event { turnCount += 1 }
+            },
             onStatus: { _ in }
         )
+        controller.submit(
+            text: "Hop 2 agy prompt",
+            images: [],
+            renderer: renderer,
+            onUpdateUI: {},
+            onError: { msg in Issue.record("unexpected agy error: \(msg)") }
+        )
+        let deadline1 = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
+        while turnCount < 1 && DispatchTime.now().uptimeNanoseconds < deadline1 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(turnCount == 1)
+
+        // Hop 2 -> 3: switch agy -> native immediately; switchRuntime flushes pending
+        // FIFO chain writes before loading canonical messages back into nativeAgent.
         _ = try await controller.switchRuntime(
             to: .native,
             nativeAgent: nativeAgent,
@@ -497,37 +588,58 @@ struct ExternalRuntimeTUITests {
             onStatus: { _ in }
         )
         #expect(try await controller.sessionChain.isActive())
+        #expect(nativeAgent.state.messages.count == 4)
 
-        // Now record a native user turn + steer + assistant reply on `.agentEnd`.
-        controller.recordNativeUserTurnIfChainActive(text: "Second hop native prompt", model: "mock-native")
-        controller.recordNativeUserTurnIfChainActive(text: "Second hop native steer", model: "mock-native")
-        controller.recordNativeAssistantTurnIfChainActive(
-            messages: [
-                .assistant(AssistantMessage(
-                    content: [.text(TextContent(text: "Second hop native answer"))],
-                    api: "anthropic-messages",
-                    provider: "mock",
-                    model: "mock-native",
-                    stopReason: .stop
-                )),
-            ],
-            fallbackModel: "mock-native"
+        // Simulate a subsequent native turn on hop 3.
+        nativeAgent.state.messages.append(contentsOf: [
+            .user(UserMessage(content: [.text(TextContent(text: "Hop 3 native prompt"))])),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "Hop 3 native answer"))],
+                api: "anthropic-messages",
+                provider: "mock",
+                model: "mock-native",
+                stopReason: .stop
+            )),
+        ])
+
+        // Hop 3 -> 4: switch native -> agy again; syncNativeMessages flushes hop 3
+        // delta and handoff prompt includes all prior native + agy turns without duplicates.
+        _ = try await controller.switchRuntime(
+            to: .agy,
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { event in
+                controller.applyRuntimeEvent(event, to: renderer)
+                if case .turnEnd = event { turnCount += 1 }
+            },
+            onStatus: { _ in }
         )
+        controller.submit(
+            text: "Hop 4 agy prompt",
+            images: [],
+            renderer: renderer,
+            onUpdateUI: {},
+            onError: { msg in Issue.record("unexpected agy error: \(msg)") }
+        )
+        let deadline2 = DispatchTime.now().uptimeNanoseconds + 5_000_000_000
+        while turnCount < 2 && DispatchTime.now().uptimeNanoseconds < deadline2 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        #expect(turnCount == 2)
         await controller.flushPendingChainRecords()
 
-        let kept = try await controller.sessionChain.keptTranscript.read(offset: 0, limit: 50)
-        let hasPrompt = kept.contains { turn in
-            turn.role == .user && turn.text == "Second hop native prompt" && turn.runtimeId == RuntimeIdentifier.native
-        }
-        let hasSteer = kept.contains { turn in
-            turn.role == .user && turn.text == "Second hop native steer" && turn.runtimeId == RuntimeIdentifier.native
-        }
-        let hasAnswer = kept.contains { turn in
-            turn.role == .assistant && turn.text == "Second hop native answer" && turn.runtimeId == RuntimeIdentifier.native
-        }
-        #expect(hasPrompt)
-        #expect(hasSteer)
-        #expect(hasAnswer)
+        let canonical = try await controller.sessionChain.loadNativeContextMessages()
+        #expect(canonical.count == 8)
+
+        let rawPrompts = try String(contentsOf: receivedPromptsFile, encoding: .utf8)
+            .split(separator: "\n")
+            .map { try JSONDecoder().decode(String.self, from: Data($0.utf8)) }
+        #expect(rawPrompts.count == 2)
+        #expect(rawPrompts[1].contains("Hop 1 native prompt"))
+        #expect(rawPrompts[1].contains("Hop 2 agy prompt"))
+        #expect(rawPrompts[1].contains("Agy hop reply"))
+        #expect(rawPrompts[1].contains("Hop 3 native prompt"))
+        #expect(rawPrompts[1].contains("Hop 3 native answer"))
 
         await controller.close()
     }

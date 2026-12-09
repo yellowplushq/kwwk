@@ -41,19 +41,22 @@ public final class NativeAgentDriver: RuntimeDriver {
         let model = try await modelResolver(config.model)
         let chain = sessionChainFactory?(config)
         var effectiveConfig = config
-        // Only inject `session_history` when non-empty prior cross-runtime
-        // history actually exists; ordinary `.native` sessions receive the
-        // exact caller tool list with zero extra tools and zero sidecar writes.
+        // When opening a `.native` session on an active chain without caller-
+        // supplied messages, load the canonical `SessionStore` transcript
+        // directly (zero synthetic handoff, zero extra tools). Ordinary pure
+        // `.native` sessions with no prior file stay untouched and dormant.
         if let chain,
-           !effectiveConfig.tools.contains(where: { $0.name == SessionHistoryTool.toolName }),
-           let historyTool = try? await chain.makeSessionHistoryAgentToolIfNeeded() {
-            effectiveConfig.tools.append(historyTool)
+           effectiveConfig.initialMessages.isEmpty,
+           let storedMessages = try? await chain.loadNativeContextMessages(),
+           !storedMessages.isEmpty {
+            effectiveConfig.initialMessages = storedMessages
         }
         let agent = try await agentFactory(effectiveConfig, model)
         return NativeAgentSession(
             agent: agent,
             modelResolver: modelResolver,
             sessionChain: chain,
+            recordToSessionChain: true,
             onTurnStart: config.onTurnStart
         )
     }
@@ -65,15 +68,19 @@ public final class NativeAgentDriver: RuntimeDriver {
     }
 
     /// Wrap an already-constructed `Agent` directly without rebuilding it.
+    /// Set `recordToSessionChain: false` when the host already attaches its own
+    /// `SessionRecorder` to the same canonical `SessionStore` file.
     public func wrap(
         agent: Agent,
         sessionChain: RuntimeSessionChain? = nil,
+        recordToSessionChain: Bool = true,
         onTurnStart: (@Sendable () async -> Void)? = nil
     ) -> NativeAgentSession {
         NativeAgentSession(
             agent: agent,
             modelResolver: modelResolver,
             sessionChain: sessionChain,
+            recordToSessionChain: recordToSessionChain,
             onTurnStart: onTurnStart
         )
     }
@@ -101,7 +108,8 @@ public final class NativeAgentDriver: RuntimeDriver {
             initialState: AgentInitialState(
                 systemPrompt: prompt,
                 model: model,
-                tools: config.tools
+                tools: config.tools,
+                messages: config.initialMessages
             ),
             sessionId: config.sessionId,
             cwd: config.cwd
@@ -116,6 +124,7 @@ public final class NativeAgentSession: RuntimeSession {
 
     private let modelResolver: NativeModelResolver
     private let sessionChain: RuntimeSessionChain?
+    private let recordToSessionChain: Bool
     private let onTurnStart: (@Sendable () async -> Void)?
     private let eventHub = RuntimeEventHub()
     private let state: NIOLockedValueBox<State>
@@ -130,11 +139,13 @@ public final class NativeAgentSession: RuntimeSession {
         agent: Agent,
         modelResolver: @escaping NativeModelResolver = NativeAgentDriver.defaultModelResolver,
         sessionChain: RuntimeSessionChain? = nil,
+        recordToSessionChain: Bool = true,
         onTurnStart: (@Sendable () async -> Void)? = nil
     ) {
         self.agent = agent
         self.modelResolver = modelResolver
         self.sessionChain = sessionChain
+        self.recordToSessionChain = recordToSessionChain
         self.onTurnStart = onTurnStart
         self.state = NIOLockedValueBox(State())
 
@@ -179,12 +190,13 @@ public final class NativeAgentSession: RuntimeSession {
         guard !state.withLockedValue({ $0.closed }) else {
             throw RuntimeError.sessionClosed
         }
-        if let sessionChain, (try? await sessionChain.isActive()) == true {
+        if recordToSessionChain, let sessionChain, (try? await sessionChain.isActive()) == true {
             _ = try? await sessionChain.recordTurn(
                 role: .user,
                 text: text,
                 runtimeId: .native,
-                model: agent.state.model.id
+                model: agent.state.model.id,
+                cwd: agent.cwd ?? ""
             )
         }
         try await agent.prompt(text, images: options.images)
@@ -195,12 +207,13 @@ public final class NativeAgentSession: RuntimeSession {
         guard !state.withLockedValue({ $0.closed }) else {
             throw RuntimeError.sessionClosed
         }
-        if let sessionChain, (try? await sessionChain.isActive()) == true {
+        if recordToSessionChain, let sessionChain, (try? await sessionChain.isActive()) == true {
             _ = try? await sessionChain.recordTurn(
                 role: .user,
                 text: text,
                 runtimeId: .native,
-                model: agent.state.model.id
+                model: agent.state.model.id,
+                cwd: agent.cwd ?? ""
             )
         }
         if agent.state.isStreaming {
@@ -331,13 +344,23 @@ public final class NativeAgentSession: RuntimeSession {
                 finalText = state.withLockedValue { $0.accumulatedAssistantText }
             }
 
-            if let sessionChain, !finalText.isEmpty, (try? await sessionChain.isActive()) == true {
-                _ = try? await sessionChain.recordTurn(
-                    role: .assistant,
-                    text: finalText,
-                    runtimeId: .native,
-                    model: lastAssistant?.model ?? agent.state.model.id
-                )
+            if recordToSessionChain, let sessionChain, (try? await sessionChain.isActive()) == true {
+                if let lastAssistant {
+                    try? await sessionChain.recordMessage(
+                        .assistant(lastAssistant),
+                        cwd: agent.cwd ?? "",
+                        model: lastAssistant.model,
+                        provider: lastAssistant.provider
+                    )
+                } else if !finalText.isEmpty {
+                    try? await sessionChain.recordTurn(
+                        role: .assistant,
+                        text: finalText,
+                        runtimeId: .native,
+                        model: agent.state.model.id,
+                        cwd: agent.cwd ?? ""
+                    )
+                }
             }
 
             // Preserve the exact structured failure (if any) without fabricating

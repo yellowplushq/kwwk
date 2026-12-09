@@ -402,7 +402,11 @@ public struct MCPToolBudgetFitter: Sendable {
     }
 
     /// Search overflow tools by query using BM25 ranking with a substring fallback.
-    public func searchOverflow(query: String, in overflowTools: [MCPTool], limit: Int = 10) -> [MCPTool] {
+    public func searchOverflow(
+        query: String,
+        in overflowTools: [MCPTool],
+        limit: Int = defaultToolSearchLimit
+    ) -> [MCPTool] {
         guard !overflowTools.isEmpty, limit > 0 else { return [] }
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -471,7 +475,7 @@ public struct MCPToolBudgetFitter: Sendable {
                         : ["type": "string", "description": "Search keywords (empty lists tools)"]),
                     "limit": .object(ultraCompact
                         ? ["type": "integer"]
-                        : ["type": "integer", "description": "Max tools to return (default 10)"]),
+                        : ["type": "integer", "description": .string("Max tools to return (default \(defaultToolSearchLimit))")]),
                 ]),
                 "required": .array([.string("query")]),
             ])

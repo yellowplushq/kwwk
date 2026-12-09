@@ -546,12 +546,8 @@ func runCodingTUIInternal(
                 switch event {
                 case .agentStart:
                     break
-                case let .agentEnd(endMessages, summary):
+                case let .agentEnd(_, summary):
                     frameStatus.mode = .idle
-                    externalRuntime.recordNativeAssistantTurnIfChainActive(
-                        messages: endMessages.isEmpty ? agent.state.messages : endMessages,
-                        fallbackModel: agent.state.model.id
-                    )
                     // A genuine failure (retries exhausted, turn cap, abort) returns
                     // NORMALLY from `agent.prompt()` — the executor error is caught
                     // inside `runLifecycle` and surfaced as a synthetic `.agentEnd`
@@ -831,10 +827,6 @@ func runCodingTUIInternal(
         retry.failed = false
         goalStore.resetAutoContinue()
         let submittedAgent = agent
-        externalRuntime.recordNativeUserTurnIfChainActive(
-            text: text,
-            model: submittedAgent.state.model.id
-        )
         Task.detached {
             do {
                 try await promptPreservingContention(
@@ -1357,10 +1349,6 @@ func runCodingTUIInternal(
                 if shouldSteer {
                     var blocks: [UserBlock] = [.text(TextContent(text: built.text))]
                     blocks.append(contentsOf: built.images.map(UserBlock.image))
-                    externalRuntime.recordNativeUserTurnIfChainActive(
-                        text: built.text,
-                        model: submittedAgent.state.model.id
-                    )
                     submittedAgent.steer(.user(UserMessage(content: blocks)))
                     submittedAgent.resumeQueuedWork()
                     retry.trackedActive = true

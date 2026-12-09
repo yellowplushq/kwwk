@@ -1,6 +1,13 @@
 import Foundation
 import KWWKAI
 import NIOConcurrencyHelpers
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 /// SDK-safe default shell for command execution. CLI entry points may override
 /// this with the user's configured shell after explicitly opting into CLI
@@ -855,7 +862,7 @@ private func runBashForegroundWithFlip(
     hardTimeoutSeconds: Int,
     cancellation: CancellationHandle?
 ) async throws -> AgentToolResult {
-    let outputFile = await manager.allocateForegroundOutputFile()
+    let outputFile = await manager.allocateForegroundOutputFile(createFile: false)
 
     // posix_spawn onto the output file (own process group, stdout+stderr → file,
     // stdin ← /dev/null). `cd`-prefix the command since posix_spawn has no cwd
@@ -899,7 +906,7 @@ private func runBashForegroundWithFlip(
         // routinely lands there. Untruncated output needs no artifact.
         let output = bundle.readOutput(fullOutputPath: outputFile.path)
         if !output.truncated {
-            try? FileManager.default.removeItem(at: outputFile)
+            _ = unlink(outputFile.path)
         }
         if cancellation?.isCancelled == true {
             throw CodingToolError.aborted
@@ -1129,19 +1136,24 @@ extension BackgroundTaskManager {
     /// registering a task. Used by the foreground-with-flip paths (bash and
     /// agent) so the adopted file lives under the same directory as spawned
     /// ones.
-    func allocateForegroundOutputFile() -> URL {
-        try? FileManager.default.createDirectory(
-            at: outputDir,
-            withIntermediateDirectories: true,
-            attributes: [.posixPermissions: 0o700]
-        )
+    func allocateForegroundOutputFile(createFile: Bool = true) -> URL {
+        if !outputDirCreated {
+            try? FileManager.default.createDirectory(
+                at: outputDir,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            outputDirCreated = true
+        }
         let id = "fg_\(UUID().uuidString.prefix(8))"
         let url = outputDir.appendingPathComponent("\(id).log")
-        FileManager.default.createFile(
-            atPath: url.path,
-            contents: nil,
-            attributes: [.posixPermissions: 0o600]
-        )
+        if createFile {
+            FileManager.default.createFile(
+                atPath: url.path,
+                contents: nil,
+                attributes: [.posixPermissions: 0o600]
+            )
+        }
         return url
     }
 }

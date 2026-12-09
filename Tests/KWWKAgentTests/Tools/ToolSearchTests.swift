@@ -70,6 +70,93 @@ struct ToolSearchRankingTests {
         )
         #expect(matches.map(\.name) == ["mcp__db__run"])
     }
+
+    @Test("BM25 relative-score threshold drops unrelated generic-verb tail matches")
+    func relativeScoreThresholdFiltersNoise() {
+        let tools = [
+            namedTool("list_schedules", "List scheduled tasks for this project or team"),
+            namedTool("create_schedule", "Create a new scheduled task with cron expression"),
+            namedTool("update_schedule", "Update an existing scheduled task"),
+            namedTool("delete_schedule", "Delete a scheduled task by ID"),
+            namedTool("list_models", "List available AI models for agents"),
+            namedTool("set_model", "Change the AI model used by an agent"),
+            namedTool("list_projects", "List all projects in this workspace"),
+            namedTool("list_team_members", "List all human and agent members in the team"),
+            namedTool("bot_list_channels", "List chat channels the bot can access"),
+            namedTool("list_agent_templates", "List available agent templates"),
+            namedTool("connection", "Manage external MCP server connections and list integrations"),
+            namedTool("update_profile", "Update agent profile settings and list display fields"),
+        ]
+        let documents = tools.map(ToolSearchDocument.init(tool:))
+
+        let scheduleMatches = ToolSearchRanker().rank(query: "list schedules", documents: documents, limit: 10)
+        #expect(Set(scheduleMatches.map(\.name)) == [
+            "list_schedules", "create_schedule", "update_schedule", "delete_schedule",
+        ])
+
+        let modelMatches = ToolSearchRanker().rank(query: "list models", documents: documents, limit: 10)
+        #expect(Set(modelMatches.map(\.name)) == ["list_models", "set_model"])
+
+        // Disabling the threshold restores all positive-score tail hits.
+        let unfiltered = ToolSearchRanker(minRelativeScore: 0).rank(query: "list schedules", documents: documents, limit: 10)
+        #expect(unfiltered.count > scheduleMatches.count)
+    }
+
+    @Test("default tool_search limit is 5 and repeat searches do not slide into unrelated tail tools")
+    func defaultLimitAndRepeatSearchGuard() async throws {
+        #expect(defaultToolSearchLimit == 5)
+
+        let catalog = ToolCatalog()
+        catalog.setTools([
+            namedTool("list_schedules", "List scheduled tasks for this project"),
+            namedTool("create_schedule", "Create a new scheduled task with cron"),
+            namedTool("update_schedule", "Update an existing scheduled task"),
+            namedTool("delete_schedule", "Delete a scheduled task"),
+            namedTool("list_projects", "List all projects in this workspace"),
+            namedTool("list_models", "List available AI models"),
+            namedTool("list_team_members", "List team members"),
+            namedTool("list_agent_templates", "List agent templates"),
+            namedTool("bot_list_channels", "List chat channels"),
+            namedTool("connection", "Manage external connections and list integrations"),
+            namedTool("open_preview", "Open a live preview URL"),
+            namedTool("voice_call_user", "Start a voice call"),
+        ])
+        let search = catalog.searchTool
+
+        // First search loads only the 4 schedule tools, not unrelated list_* tools.
+        let first = try await search.execute("s1", ["query": "list schedules"], nil, nil)
+        guard case .object(let firstDetails)? = first.details,
+              case .array(let firstLoaded)? = firstDetails["loaded"] else {
+            throw TestFailure()
+        }
+        #expect(Set(firstLoaded.compactMap { if case .string(let s) = $0 { return s }; return nil }) == [
+            "list_schedules", "create_schedule", "update_schedule", "delete_schedule",
+        ])
+
+        // Repeating the same query must report already-loaded matches rather than
+        // sliding down into unrelated list_* tools.
+        let second = try await search.execute("s2", ["query": "list schedules"], nil, nil)
+        guard case .object(let secondDetails)? = second.details,
+              case .array(let secondLoaded)? = secondDetails["loaded"],
+              case .array(let alreadyLoaded)? = secondDetails["alreadyLoaded"] else {
+            throw TestFailure()
+        }
+        #expect(secondLoaded.isEmpty)
+        #expect(Set(alreadyLoaded.compactMap { if case .string(let s) = $0 { return s }; return nil }) == [
+            "list_schedules", "create_schedule", "update_schedule", "delete_schedule",
+        ])
+        #expect(catalog.tools.count == 4)
+
+        // With >5 equally relevant tools, default limit caps each load at 5, and a
+        // follow-up search loads the remaining relevant tools cleanly.
+        let manyCatalog = ToolCatalog()
+        manyCatalog.setTools((1...7).map { namedTool("mcp__gh__issue_\($0)", "Manage GitHub issue \($0)") })
+        let manySearch = manyCatalog.searchTool
+        _ = try await manySearch.execute("m1", ["query": "github issue"], nil, nil)
+        #expect(manyCatalog.tools.count == defaultToolSearchLimit)
+        _ = try await manySearch.execute("m2", ["query": "github issue"], nil, nil)
+        #expect(manyCatalog.tools.count == 7)
+    }
 }
 
 @Suite("Tool catalog and transcript tool changes")
@@ -313,5 +400,229 @@ struct ToolCatalogTests {
         let loaded = try await store.load(id: id, scope: .context)
         #expect(TranscriptTools.currentTools(in: loaded.messages).map(\.name) == ["mcp__early__tool", "mcp__late__tool"])
         #expect(loaded.messages.count == 4)
+    }
+
+    @Test("staticProxy mode keeps top-level tools identical across tool_search and call_tool")
+    func staticProxyKeepsToolsStatic() async throws {
+        let faux = await registerFauxProvider()
+        defer { faux.unregister() }
+        let log = ContextLog()
+        faux.setResponses([
+            .factory { context, _, _, _ in
+                await log.record(context)
+                return fauxAssistantMessage(
+                    blocks: [fauxToolCall(
+                        name: toolSearchToolName,
+                        arguments: ["query": "list schedules"],
+                        id: "search-1"
+                    )],
+                    stopReason: .toolUse
+                )
+            },
+            .factory { context, _, _, _ in
+                await log.record(context)
+                return fauxAssistantMessage(
+                    blocks: [fauxToolCall(
+                        name: callDeferredToolName,
+                        arguments: ["name": "list_schedules", "arguments": .object(["scope": .string("team")])],
+                        id: "call-1"
+                    )],
+                    stopReason: .toolUse
+                )
+            },
+            .factory { context, _, _, _ in
+                await log.record(context)
+                return fauxAssistantMessage("done")
+            },
+        ])
+
+        let scheduleTool = AgentTool(
+            name: "list_schedules",
+            label: "List schedules",
+            description: "List scheduled tasks for this project or team.",
+            parameters: .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "scope": .object(["type": .string("string"), "description": .string("project or team")]),
+                ]),
+                "required": .array([.string("scope")]),
+            ]),
+            execute: { _, args, _, _ in
+                let scope: String = if case .object(let obj) = args, case .string(let s)? = obj["scope"] { s } else { "none" }
+                return AgentToolResult(
+                    content: [.text(TextContent(text: "schedules:\(scope)"))],
+                    details: .object(["scope": .string(scope)]),
+                    uiDisplay: ["listed \(scope) schedules"]
+                )
+            }
+        )
+
+        let catalog = ToolCatalog(exposureMode: .staticProxy)
+        catalog.setTools([
+            scheduleTool,
+            namedTool("list_projects", "List all projects in this workspace"),
+            namedTool("list_models", "List available AI models"),
+            namedTool("list_team_members", "List team members"),
+            namedTool("bot_list_channels", "List chat channels"),
+        ])
+
+        let agent = Agent(initialState: AgentInitialState(
+            model: faux.getModel(),
+            tools: [makeCalculateTool()]
+        ))
+        catalog.bind(to: agent)
+
+        try await agent.prompt("show team schedules")
+
+        let contexts = await log.contexts
+        try #require(contexts.count == 3)
+        // Top-level tools MUST remain byte-for-byte identical on every turn!
+        #expect(contexts[0].tools == contexts[1].tools)
+        #expect(contexts[1].tools == contexts[2].tools)
+        #expect((contexts[0].tools ?? []).map(\.name) == ["calculate", toolSearchToolName, callDeferredToolName])
+        // Only the initial tool declaration exists; zero mid-conversation changes.
+        let declarations = agent.state.messages.filter { $0.role == .system }
+        #expect(declarations.count == 1)
+        // tool_search returned the schema and did not load into catalog.tools.
+        #expect(catalog.tools.isEmpty)
+        let searchResult = agent.state.messages.compactMap { message -> ToolResultMessage? in
+            if case .toolResult(let result) = message, result.toolCallId == "search-1" { return result }
+            return nil
+        }.first
+        let searchText = searchResult?.content.compactMap { block -> String? in
+            if case .text(let t) = block { return t.text }
+            return nil
+        }.joined() ?? ""
+        #expect(searchText.contains("### list_schedules"))
+        #expect(searchText.contains(#""required":["scope"]"#))
+        #expect(searchText.contains(callDeferredToolName))
+        // call_tool executed the target tool and preserved its output + details.
+        let callResult = agent.state.messages.compactMap { message -> ToolResultMessage? in
+            if case .toolResult(let result) = message, result.toolCallId == "call-1" { return result }
+            return nil
+        }.first
+        #expect(callResult?.isError == false)
+        #expect(callResult?.details == .object(["scope": .string("team")]))
+        let callText = callResult?.content.compactMap { block -> String? in
+            if case .text(let t) = block { return t.text }
+            return nil
+        }.joined() ?? ""
+        #expect(callText == "schedules:team")
+    }
+
+    @Test("call_tool validates arguments, enforces childFilter, and handles JSON-string arguments")
+    func callToolValidationAndChildFilter() async throws {
+        var strictTool = AgentTool(
+            name: "create_schedule",
+            label: "Create schedule",
+            description: "Create a scheduled run",
+            parameters: .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "cron": .object(["type": .string("string")]),
+                    "label": .object(["type": .string("string")]),
+                ]),
+                "required": .array([.string("cron")]),
+            ]),
+            execute: { _, args, _, _ in
+                guard case .object(let obj) = args, case .string(let cron)? = obj["cron"] else {
+                    throw TestFailure()
+                }
+                let hasLabel = obj["label"] != nil
+                return AgentToolResult(content: [.text(TextContent(text: "cron=\(cron),label=\(hasLabel)"))])
+            }
+        )
+        strictTool.omitsBlankOptionalArguments = true
+
+        let catalog = ToolCatalog(
+            childFilter: { $0.hasPrefix("mcp__") },
+            exposureMode: .staticProxy
+        )
+        catalog.setTools([
+            strictTool,
+            namedTool("mcp__gh__ping", "Ping GitHub MCP"),
+        ])
+
+        let parentCall = catalog.staticProxyCallTool
+        // Missing required parameter fails schema validation.
+        await #expect(throws: CodingToolError.self) {
+            _ = try await parentCall.execute("c1", .object(["name": .string("create_schedule"), "arguments": .object([:])]), nil, nil)
+        }
+        // Blank optional argument is omitted when target tool opts in.
+        let ok = try await parentCall.execute(
+            "c2",
+            .object([
+                "name": .string("create_schedule"),
+                "arguments": .object(["cron": .string("0 9 * * *"), "label": .string("   ")]),
+            ]),
+            nil,
+            nil
+        )
+        guard case .text(let okText)? = ok.content.first else { throw TestFailure() }
+        #expect(okText.text == "cron=0 9 * * *,label=false")
+
+        // Stringified JSON object arguments are accepted defensively.
+        let stringified = try await parentCall.execute(
+            "c3",
+            .object([
+                "name": .string("create_schedule"),
+                "arguments": .string(#"{"cron":"*/5 * * * *"}"#),
+            ]),
+            nil,
+            nil
+        )
+        guard case .text(let strText)? = stringified.content.first else { throw TestFailure() }
+        #expect(strText.text == "cron=*/5 * * * *,label=false")
+
+        // Child catalog inherits exposureMode and blocks parent-only tools via call_tool.
+        let child = catalog.makeChild()
+        #expect(child.exposureMode == .staticProxy)
+        let childCall = child.staticProxyCallTool
+        await #expect(throws: CodingToolError.self) {
+            _ = try await childCall.execute("c4", .object(["name": .string("create_schedule"), "arguments": .object(["cron": .string("0 9 * * *")])]), nil, nil)
+        }
+        let childAllowed = try await childCall.execute("c5", .object(["name": .string("mcp__gh__ping")]), nil, nil)
+        guard case .text(let childText)? = childAllowed.content.first else { throw TestFailure() }
+        #expect(childText.text == "mcp__gh__ping ran")
+    }
+
+    @Test("automatic exposureMode selects staticProxy for relay models and dynamic for in-place tool models")
+    func automaticExposureModePerModel() async {
+        let faux = await registerFauxProvider()
+        defer { faux.unregister() }
+
+        let relayModel = faux.getModel() // compat == nil -> supportsInPlaceToolChanges == false
+        var anthropicModel = faux.getModel()
+        var anthropicCompat = ModelCompat()
+        anthropicCompat.supportsMidConvoSystemMessages = true
+        anthropicCompat.supportsMidConvoToolChanges = true
+        anthropicModel.compat = anthropicCompat
+        var responsesModel = faux.getModel()
+        var responsesCompat = ModelCompat()
+        responsesCompat.supportsAdditionalTools = true
+        responsesModel.compat = responsesCompat
+
+        #expect(!relayModel.supportsInPlaceToolChanges)
+        #expect(anthropicModel.supportsInPlaceToolChanges)
+        #expect(responsesModel.supportsInPlaceToolChanges)
+
+        let catalog = ToolCatalog(exposureMode: .automatic)
+        catalog.setTools([namedTool("list_schedules", "List schedules")])
+        let agent = Agent(initialState: AgentInitialState(model: relayModel, tools: [makeCalculateTool()]))
+        catalog.bind(to: agent)
+
+        // Relay model gets tool_search + call_tool (staticProxy).
+        #expect(agent.state.effectiveTools.map(\.name) == ["calculate", toolSearchToolName, callDeferredToolName])
+        // Switching to direct Anthropic switches to dynamic mode seamlessly.
+        agent.state.model = anthropicModel
+        #expect(agent.state.effectiveTools.map(\.name) == ["calculate", toolSearchToolName])
+        _ = await catalog.search(query: "schedule", limit: 5)
+        #expect(agent.state.effectiveTools.map(\.name) == ["calculate", toolSearchToolName, "list_schedules"])
+        // Switching back to relay model hides loaded tools behind call_tool again.
+        agent.state.model = relayModel
+        #expect(agent.state.effectiveTools.map(\.name) == ["calculate", toolSearchToolName, callDeferredToolName])
+        // Switching to OpenAI Responses (additional_tools) uses dynamic mode.
+        agent.state.model = responsesModel
+        #expect(agent.state.effectiveTools.map(\.name) == ["calculate", toolSearchToolName, "list_schedules"])
     }
 }

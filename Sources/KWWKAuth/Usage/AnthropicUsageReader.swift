@@ -48,10 +48,9 @@ public struct AnthropicUsageReader: OAuthUsageReader {
         var sharedSevenDay: OAuthUsageWindow?
         var seen: Set<String> = []
         for limit in payload.limits ?? [] {
-            guard let percent = limit.percent else { continue }
             switch limit.kind {
             case "session":
-                guard sharedFiveHour == nil else { continue }
+                guard let percent = limit.percent, sharedFiveHour == nil else { continue }
                 sharedFiveHour = OAuthUsageWindow(
                     window: .fiveHour,
                     usedPercent: percent,
@@ -59,7 +58,7 @@ public struct AnthropicUsageReader: OAuthUsageReader {
                     windowSeconds: 5 * 60 * 60
                 )
             case "weekly_all":
-                guard sharedSevenDay == nil else { continue }
+                guard let percent = limit.percent, sharedSevenDay == nil else { continue }
                 sharedSevenDay = OAuthUsageWindow(
                     window: .sevenDay,
                     usedPercent: percent,
@@ -71,6 +70,10 @@ public struct AnthropicUsageReader: OAuthUsageReader {
                     .trimmingCharacters(in: .whitespacesAndNewlines), !name.isEmpty else { continue }
                 let id = "anthropic:weekly:" + name.lowercased()
                 guard seen.insert(id).inserted else { continue }
+                // A named model limit exists even when Anthropic leaves its
+                // `percent` out, which it does for a model with nothing used
+                // this week. Claude's own usage screen draws that row at 0%.
+                let percent = limit.percent ?? limit.usage.usedPercent
                 // is_active identifies the binding limit, not whether a quota
                 // exists. An inactive Fable limit still has usage to display.
                 windows.append(OAuthUsageWindow(
@@ -96,6 +99,17 @@ public struct AnthropicUsageReader: OAuthUsageReader {
             ].compactMap { $0 },
             at: 0
         )
+        // Flat Fable window, for a body whose `limits` does not name Fable.
+        if let fable = payload.sevenDayFable, seen.insert("anthropic:weekly:fable").inserted {
+            windows.append(OAuthUsageWindow(
+                window: .primary,
+                usedPercent: fable.usedPercent,
+                resetsAt: fable.resetsAtMillis,
+                windowSeconds: 7 * 24 * 60 * 60,
+                limitID: "anthropic:weekly:fable",
+                limitName: "Fable"
+            ))
+        }
         return windows
     }
 
@@ -131,10 +145,12 @@ public struct AnthropicUsageReader: OAuthUsageReader {
     private struct Payload: Decodable {
         let fiveHour: Window?
         let sevenDay: Window?
+        let sevenDayFable: Window?
         let limits: [Limit]?
 
         enum CodingKeys: String, CodingKey {
             case limits
+            case sevenDayFable = "seven_day_fable"
             case fiveHour = "five_hour"
             case sevenDay = "seven_day"
         }

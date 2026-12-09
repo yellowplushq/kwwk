@@ -73,7 +73,8 @@ public enum GenerateModelsCore {
         guard let parsedRoot = parsed as? [String: Any] else {
             throw GenerateModelsCoreError.conversion("top-level catalog is not an object")
         }
-        let overlaid = try overrides.map { try applying(overrides: $0, to: parsedRoot) } ?? parsedRoot
+        let flattened = flatteningTemperatureSupport(in: parsedRoot)
+        let overlaid = try overrides.map { try applying(overrides: $0, to: flattened) } ?? flattened
         let root = overlaid.mapValues(normalizeJSONNumbers)
 
         let outputData = try JSONSerialization.data(
@@ -82,6 +83,25 @@ public enum GenerateModelsCore {
         )
 
         return ModelGenerationResult(outputData: outputData, root: root)
+    }
+
+    /// pi writes `compat.supportsTemperature` as a Bool or as `"effort-none"`
+    /// (GPT-5.1+ and GPT-6 take a temperature only at reasoning effort none).
+    /// kwwk's `ModelCompat.supportsTemperature` is a Bool, so `"effort-none"`
+    /// becomes `false`, which is how pi reads it on Bool-only APIs. Without
+    /// this the bundled catalog would not decode.
+    static func flatteningTemperatureSupport(in root: [String: Any]) -> [String: Any] {
+        root.mapValues { provider in
+            guard let models = provider as? [String: Any] else { return provider }
+            return models.mapValues { model in
+                guard var row = model as? [String: Any],
+                      var compat = row["compat"] as? [String: Any],
+                      compat["supportsTemperature"] is String else { return model }
+                compat["supportsTemperature"] = false
+                row["compat"] = compat
+                return row
+            }
+        }
     }
 
     /// JSONSerialization may expand ordinary decimal prices such as `0.33`

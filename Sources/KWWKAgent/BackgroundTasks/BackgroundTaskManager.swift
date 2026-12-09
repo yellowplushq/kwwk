@@ -105,6 +105,9 @@ public actor BackgroundTaskManager {
     private var deliveringTaskId: String?
 
     public let outputDir: URL
+    /// Cached once `outputDir` has been created so foreground bash invocations
+    /// skip redundant `createDirectory` syscalls.
+    var outputDirCreated = false
     /// Time allowed for a runner to react to hard-timeout cancellation before
     /// the manager forces a terminal failure. This only controls registry
     /// settlement; stopping external resources remains the runner's job.

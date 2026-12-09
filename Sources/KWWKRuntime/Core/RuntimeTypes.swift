@@ -137,6 +137,14 @@ public struct RuntimeSessionConfig: Sendable {
     public var model: String
     public var systemPrompt: String?
     public var systemPromptAppend: String?
+    /// Optional runtime-layer context handoff text injected automatically once
+    /// into the first prompt of a newly opened external session (ignored on
+    /// resumed sessions).
+    public var initialContextHandoff: String?
+    /// Optional initial messages preloaded into a newly opened `.native`
+    /// session (e.g. reconstructed by `RuntimeSessionChain` after switching
+    /// from an external runtime).
+    public var initialMessages: [Message]
     public var tools: [AgentTool]
     public var toolPolicies: [String: RuntimeToolPolicy]
     public var toolCallInterceptor: MCPToolCallInterceptor?
@@ -161,6 +169,8 @@ public struct RuntimeSessionConfig: Sendable {
         model: String,
         systemPrompt: String? = nil,
         systemPromptAppend: String? = nil,
+        initialContextHandoff: String? = nil,
+        initialMessages: [Message] = [],
         tools: [AgentTool] = [],
         toolPolicies: [String: RuntimeToolPolicy] = [:],
         toolCallInterceptor: MCPToolCallInterceptor? = nil,
@@ -177,6 +187,8 @@ public struct RuntimeSessionConfig: Sendable {
         self.model = model
         self.systemPrompt = systemPrompt
         self.systemPromptAppend = systemPromptAppend
+        self.initialContextHandoff = initialContextHandoff
+        self.initialMessages = initialMessages
         self.tools = tools
         self.toolPolicies = toolPolicies
         self.toolCallInterceptor = toolCallInterceptor
@@ -231,8 +243,9 @@ public struct RuntimeSessionSegment: Codable, Sendable, Hashable {
     public var runtimeId: RuntimeIdentifier
     public var runtimeSessionId: String
     public var model: String
-    /// Number of kept transcript turns recorded before this segment started.
-    public var keptOffset: Int
+    /// Number of canonical `SessionStore` context messages present when this
+    /// segment started.
+    public var messageOffset: Int
     public var createdAt: Int64
     public var updatedAt: Int64
 
@@ -241,7 +254,7 @@ public struct RuntimeSessionSegment: Codable, Sendable, Hashable {
         runtimeId: RuntimeIdentifier,
         runtimeSessionId: String,
         model: String,
-        keptOffset: Int,
+        messageOffset: Int,
         createdAt: Int64 = Timestamp.now(),
         updatedAt: Int64 = Timestamp.now()
     ) {
@@ -249,7 +262,7 @@ public struct RuntimeSessionSegment: Codable, Sendable, Hashable {
         self.runtimeId = runtimeId
         self.runtimeSessionId = runtimeSessionId
         self.model = model
-        self.keptOffset = keptOffset
+        self.messageOffset = messageOffset
         self.createdAt = createdAt
         self.updatedAt = updatedAt
     }
