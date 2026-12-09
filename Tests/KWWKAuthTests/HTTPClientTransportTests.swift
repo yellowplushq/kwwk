@@ -31,7 +31,10 @@ private final class LocalTestHTTPServer: @unchecked Sendable {
         let channel = try await ServerBootstrap(group: group)
             .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
             .childChannelInitializer { ch in
-                ch.pipeline.configureHTTPServerPipeline().flatMap {
+                // Disable pipelining assistance so HTTPServerPipelineHandler
+                // does not suppress socket reads while a response is pending —
+                // otherwise client-initiated TCP FINs go unobserved by tests.
+                ch.pipeline.configureHTTPServerPipeline(withPipeliningAssistance: false).flatMap {
                     ch.pipeline.addHandler(ServerHandler(onRequest: handler))
                 }
             }
@@ -351,5 +354,310 @@ struct HTTPClientTransportTests {
         )
         #expect(response.statusCode == 200)
         #expect(String(decoding: data, as: UTF8.self) == "hello gzip streaming world\n")
+    }
+
+    @Test("Task.cancel() during await-headers throws CancellationError, closes connection, and leaks no task state")
+    func taskCancellationDuringHeaderWait() async throws {
+        let requestArrived = AtomicFlag()
+        let connectionClosed = AtomicFlag()
+        let server = try await LocalTestHTTPServer.start { _, _, channel in
+            requestArrived.set()
+            channel.closeFuture.whenComplete { _ in connectionClosed.set() }
+            // Intentionally never send response headers.
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+        let requestTask = Task {
+            try await client.stream(
+                url: URL(string: "\(server.baseURL)/hang-headers")!,
+                method: "GET",
+                headers: [:],
+                body: nil,
+                cancellation: nil,
+                timeoutSeconds: 120
+            )
+        }
+
+        #expect(await requestArrived.waitUntilSet(timeout: .seconds(2)))
+        let start = ContinuousClock.now
+        requestTask.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await requestTask.value
+        }
+        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(await connectionClosed.waitUntilSet(timeout: .seconds(2)))
+        #if canImport(Darwin)
+        #expect(client.activeTaskCountForTesting == 0)
+        #endif
+    }
+
+    @Test("pre-cancelled Task throws CancellationError immediately without sending a request")
+    func preCancelledTaskDoesNotSendRequest() async throws {
+        let requestCount = AtomicCounter()
+        let server = try await LocalTestHTTPServer.start { head, _, channel in
+            requestCount.increment()
+            let responseHead = HTTPResponseHead(
+                version: head.version,
+                status: .ok,
+                headers: HTTPHeaders([("Content-Length", "0")])
+            )
+            channel.write(HTTPServerResponsePart.head(responseHead), promise: nil)
+            channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+
+        let streamTask = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await client.stream(
+                url: URL(string: "\(server.baseURL)/pre-cancelled-stream")!,
+                method: "GET",
+                headers: [:],
+                body: nil,
+                cancellation: nil
+            )
+        }
+        await #expect(throws: CancellationError.self) {
+            try await streamTask.value
+        }
+
+        let requestTask = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            _ = try await client.request(
+                url: URL(string: "\(server.baseURL)/pre-cancelled-request")!,
+                method: "GET",
+                headers: [:],
+                body: nil
+            )
+        }
+        await #expect(throws: CancellationError.self) {
+            try await requestTask.value
+        }
+
+        #expect(requestCount.value == 0)
+        #if canImport(Darwin)
+        #expect(client.activeTaskCountForTesting == 0)
+        #endif
+    }
+
+    @Test("pre-cancelled CancellationHandle throws NSURLErrorCancelled immediately without sending a request")
+    func preCancelledHandleDoesNotSendRequest() async throws {
+        let requestCount = AtomicCounter()
+        let server = try await LocalTestHTTPServer.start { head, _, channel in
+            requestCount.increment()
+            let responseHead = HTTPResponseHead(
+                version: head.version,
+                status: .ok,
+                headers: HTTPHeaders([("Content-Length", "0")])
+            )
+            channel.write(HTTPServerResponsePart.head(responseHead), promise: nil)
+            channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+        let handle = CancellationHandle()
+        handle.cancel(reason: "pre-cancelled")
+
+        do {
+            _ = try await client.stream(
+                url: URL(string: "\(server.baseURL)/pre-cancelled-handle-stream")!,
+                method: "GET",
+                headers: [:],
+                body: nil,
+                cancellation: handle
+            )
+            Issue.record("expected NSURLErrorCancelled from stream")
+        } catch {
+            let ns = error as NSError
+            #expect(ns.domain == NSURLErrorDomain)
+            #expect(ns.code == NSURLErrorCancelled)
+        }
+
+        do {
+            _ = try await client.request(
+                url: URL(string: "\(server.baseURL)/pre-cancelled-handle-request")!,
+                method: "GET",
+                headers: [:],
+                body: nil,
+                cancellation: handle
+            )
+            Issue.record("expected NSURLErrorCancelled from request")
+        } catch {
+            let ns = error as NSError
+            #expect(ns.domain == NSURLErrorDomain)
+            #expect(ns.code == NSURLErrorCancelled)
+        }
+
+        #expect(requestCount.value == 0)
+        #if canImport(Darwin)
+        #expect(client.activeTaskCountForTesting == 0)
+        #endif
+    }
+
+    @Test("Task.cancel() during request() body stream throws CancellationError instead of returning truncated 200")
+    func taskCancellationDuringRequestBodyStream() async throws {
+        let firstChunkSent = AtomicFlag()
+        let connectionClosed = AtomicFlag()
+        let server = try await LocalTestHTTPServer.start { head, _, channel in
+            channel.closeFuture.whenComplete { _ in connectionClosed.set() }
+            let responseHead = HTTPResponseHead(
+                version: head.version,
+                status: .ok,
+                headers: HTTPHeaders([
+                    ("Content-Type", "text/plain"),
+                    ("Transfer-Encoding", "chunked"),
+                ])
+            )
+            channel.write(HTTPServerResponsePart.head(responseHead), promise: nil)
+            var buf = channel.allocator.buffer(capacity: 16)
+            buf.writeString("partial-body")
+            channel.writeAndFlush(HTTPServerResponsePart.body(.byteBuffer(buf))).whenComplete { _ in
+                firstChunkSent.set()
+            }
+            // Intentionally never send `.end`.
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+        let requestTask = Task {
+            try await client.request(
+                url: URL(string: "\(server.baseURL)/partial-hang")!,
+                method: "GET",
+                headers: [:],
+                body: nil,
+                timeoutSeconds: 120
+            )
+        }
+
+        #expect(await firstChunkSent.waitUntilSet(timeout: .seconds(2)))
+        // Give the client a moment to consume the header and first chunk so cancellation hits the body-wait window.
+        try? await Task.sleep(for: .milliseconds(100))
+
+        let start = ContinuousClock.now
+        requestTask.cancel()
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await requestTask.value
+        }
+        #expect(ContinuousClock.now - start < .seconds(2))
+        #expect(await connectionClosed.waitUntilSet(timeout: .seconds(2)))
+        #if canImport(Darwin)
+        #expect(client.activeTaskCountForTesting == 0)
+        #endif
+    }
+
+    @Test("concurrent header delivery and Task/CancellationHandle cancellation race never double-resumes or leaks")
+    func headerResponseAndCancellationRaceStress() async throws {
+        let server = try await LocalTestHTTPServer.start { head, _, channel in
+            let delayMs = Int64((head.uri.hashValue.magnitude % 6))
+            channel.eventLoop.scheduleTask(in: .milliseconds(delayMs)) {
+                guard channel.isActive else { return }
+                let body = "ok"
+                let responseHead = HTTPResponseHead(
+                    version: head.version,
+                    status: .ok,
+                    headers: HTTPHeaders([
+                        ("Content-Length", String(body.utf8.count)),
+                        ("Connection", "close"),
+                    ])
+                )
+                channel.write(HTTPServerResponsePart.head(responseHead), promise: nil)
+                var buf = channel.allocator.buffer(capacity: body.utf8.count)
+                buf.writeString(body)
+                channel.write(HTTPServerResponsePart.body(.byteBuffer(buf)), promise: nil)
+                channel.writeAndFlush(HTTPServerResponsePart.end(nil), promise: nil)
+            }
+        }
+        defer { Task { await server.stop() } }
+
+        let client = URLSessionHTTPClient()
+        let baseURL = server.baseURL
+
+        await withTaskGroup(of: Void.self) { group in
+            for i in 0..<50 {
+                group.addTask {
+                    let handle = CancellationHandle()
+                    let url = URL(string: "\(baseURL)/race/\(i)")!
+                    let requestTask = Task {
+                        let (_, stream) = try await client.stream(
+                            url: url,
+                            method: "GET",
+                            headers: [:],
+                            body: nil,
+                            cancellation: handle,
+                            timeoutSeconds: 30
+                        )
+                        for try await _ in stream {}
+                    }
+                    let cancelDelayMs = UInt64(i % 5)
+                    if cancelDelayMs > 0 {
+                        try? await Task.sleep(for: .milliseconds(cancelDelayMs))
+                    }
+                    switch i % 3 {
+                    case 0:
+                        requestTask.cancel()
+                    case 1:
+                        handle.cancel(reason: "race-\(i)")
+                    default:
+                        requestTask.cancel()
+                        handle.cancel(reason: "race-both-\(i)")
+                    }
+                    do {
+                        try await requestTask.value
+                    } catch is CancellationError {
+                        // Expected when Task cancellation wins.
+                    } catch {
+                        let ns = error as NSError
+                        #expect(
+                            ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled,
+                            "unexpected error in race \(i): \(error)"
+                        )
+                    }
+                }
+            }
+        }
+
+        #if canImport(Darwin)
+        #expect(client.activeTaskCountForTesting == 0)
+        #endif
+    }
+}
+
+private final class AtomicFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var flag = false
+
+    func set() {
+        lock.withLock { flag = true }
+    }
+
+    var value: Bool {
+        lock.withLock { flag }
+    }
+
+    func waitUntilSet(timeout: Duration = .seconds(2)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while !value {
+            if ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return true
+    }
+}
+
+private final class AtomicCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    func increment() {
+        lock.withLock { count += 1 }
+    }
+
+    var value: Int {
+        lock.withLock { count }
     }
 }
