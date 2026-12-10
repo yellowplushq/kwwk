@@ -14,10 +14,9 @@ public protocol HTTPClient: Sendable {
     /// initial HTTP response.
     ///
     /// The stream is single-consumer and finishes (optionally throwing) when the
-    /// request completes or errors. Cancelling the consuming task tears the
-    /// stream down, which aborts the underlying transport. `cancellation`
-    /// covers the window that consumer-task cancellation cannot reach: the
-    /// await for response headers, before any stream exists to tear down.
+    /// request completes or errors. Cancelling the consuming task aborts both
+    /// the await for response headers and the body stream; `cancellation`
+    /// additionally allows out-of-band cancellation from another task.
     func stream(
         url: URL,
         method: String,
@@ -151,6 +150,11 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
         )
     }
 
+    /// Internal for cancellation and leak tests (`@testable import KWWKAuth`).
+    var activeTaskCountForTesting: Int {
+        delegate.activeTaskCount
+    }
+
     public func stream(
         url: URL,
         method: String,
@@ -159,6 +163,15 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
         cancellation: CancellationHandle?,
         timeoutSeconds: TimeInterval
     ) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
+        try Task.checkCancellation()
+        if cancellation?.isCancelled == true {
+            throw NSError(
+                domain: NSURLErrorDomain,
+                code: NSURLErrorCancelled,
+                userInfo: [NSLocalizedDescriptionKey: "cancelled"]
+            )
+        }
+
         #if os(Linux)
         if useLinuxNIOTransport,
            let scheme = url.scheme?.lowercased(),
@@ -172,8 +185,11 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
                 timeoutSeconds: timeoutSeconds,
                 redirects: redirects
             )
+            try Task.checkCancellation()
             if http.statusCode >= 400 {
-                return (http, await ProviderErrorCapture.tee(method: method, url: url, response: http, body: stream))
+                let teed = await ProviderErrorCapture.tee(method: method, url: url, response: http, body: stream)
+                try Task.checkCancellation()
+                return (http, teed)
             }
             return (http, stream)
         }
@@ -187,30 +203,51 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
 
         let task = session.dataTask(with: request)
         let id = task.taskIdentifier
-        // Bridge external cancellation for the request's whole lifetime.
-        // `awaitHeader` below is resumed only by delegate callbacks, so a
-        // cancelled consumer task cannot interrupt it — only cancelling the
-        // URLSession task (which fires `didCompleteWithError`) can.
-        let cancelRegistration = cancellation?.onCancel { [weak task] _ in task?.cancel() }
-        // Register the body stream before `resume()` so early `didReceive`
-        // callbacks find a continuation to feed. The stream aborts the request
-        // when the consumer stops iterating (or its task is cancelled); either
-        // termination also retires the cancellation listener.
+        let cancelSlot = NIOLockedValueBox<(reg: CancellationRegistration?, retired: Bool)>((nil, false))
+        let retireCancellation: @Sendable () -> Void = {
+            let reg = cancelSlot.withLockedValue { slot -> CancellationRegistration? in
+                slot.retired = true
+                let r = slot.reg
+                slot.reg = nil
+                return r
+            }
+            reg?.cancel()
+        }
+        // Register the body stream before attaching external cancellation or
+        // calling `resume()` so an immediate `didCompleteWithError` always
+        // finds `states[id]`. The stream aborts the request when the consumer
+        // stops iterating (or its task is cancelled); either termination also
+        // retires the cancellation listener.
         let stream = delegate.makeBodyStream(for: id, onCancel: { [weak task] in
             task?.cancel()
-            cancelRegistration?.cancel()
+            retireCancellation()
         })
+        // Bridge external cancellation for the request's whole lifetime.
+        if let reg = cancellation?.onCancel({ [weak task] _ in task?.cancel() }) {
+            let shouldCancelNow = cancelSlot.withLockedValue { slot -> Bool in
+                if slot.retired { return true }
+                slot.reg = reg
+                return false
+            }
+            if shouldCancelNow { reg.cancel() }
+        }
         task.resume()
 
         do {
-            let http = try await delegate.awaitHeader(for: id)
+            let http = try await delegate.awaitHeader(for: id) { [weak task] in
+                task?.cancel()
+            }
+            try Task.checkCancellation()
             if http.statusCode >= 400 {
-                return (http, await ProviderErrorCapture.tee(method: method, url: url, response: http, body: stream))
+                let teed = await ProviderErrorCapture.tee(method: method, url: url, response: http, body: stream)
+                try Task.checkCancellation()
+                return (http, teed)
             }
             return (http, stream)
         } catch {
             task.cancel()
-            cancelRegistration?.cancel()
+            retireCancellation()
+            delegate.terminateBody(for: id)
             throw error
         }
     }
@@ -265,6 +302,10 @@ private final class StreamingSessionDelegate: NSObject, URLSessionDataDelegate, 
         self.redirects = redirects
     }
 
+    var activeTaskCount: Int {
+        states.withLockedValue { $0.count }
+    }
+
     // MARK: - Registration (called from `stream(...)`)
 
     func makeBodyStream(for id: Int, onCancel: @escaping @Sendable () -> Void) -> AsyncThrowingStream<Data, Error> {
@@ -288,31 +329,62 @@ private final class StreamingSessionDelegate: NSObject, URLSessionDataDelegate, 
                 if let err = pending { continuation.finish(throwing: err) }
                 else { continuation.finish() }
             }
-            continuation.onTermination = { _ in onCancel() }
+            continuation.onTermination = { [weak self] _ in
+                self?.terminateBody(for: id)
+                onCancel()
+            }
         }
     }
 
-    func awaitHeader(for id: Int) async throws -> HTTPURLResponse {
-        try await withCheckedThrowingContinuation { cont in
-            let pending: Result<HTTPURLResponse, Error>? = states.withLockedValue { states in
-                var st = states[id] ?? TaskState()
-                if let p = st.pendingHeader {
-                    st.pendingHeader = nil
-                    st.headerDelivered = true
+    func terminateBody(for id: Int) {
+        let bodyCont: AsyncThrowingStream<Data, Error>.Continuation? = states.withLockedValue { states in
+            guard var st = states[id] else { return nil }
+            let cont = st.bodyContinuation
+            st.bodyContinuation = nil
+            st.bodyFinished = true
+            states[id] = st
+            Self.removeIfDoneLocked(id, in: &states)
+            return cont
+        }
+        bodyCont?.finish()
+    }
+
+    func awaitHeader(
+        for id: Int,
+        onCancel: @escaping @Sendable () -> Void
+    ) async throws -> HTTPURLResponse {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { cont in
+                let pending: Result<HTTPURLResponse, Error>? = states.withLockedValue { states in
+                    var st = states[id] ?? TaskState()
+                    if let p = st.pendingHeader {
+                        st.pendingHeader = nil
+                        st.headerDelivered = true
+                        states[id] = st
+                        Self.removeIfDoneLocked(id, in: &states)
+                        return p
+                    }
+                    if Task.isCancelled {
+                        st.headerResolved = true
+                        st.headerDelivered = true
+                        states[id] = st
+                        Self.removeIfDoneLocked(id, in: &states)
+                        return .failure(CancellationError())
+                    }
+                    st.headerContinuation = cont
                     states[id] = st
-                    Self.removeIfDoneLocked(id, in: &states)
-                    return p
+                    return nil
                 }
-                st.headerContinuation = cont
-                states[id] = st
-                return nil
-            }
-            if let pending {
-                switch pending {
-                case .success(let http): cont.resume(returning: http)
-                case .failure(let err):  cont.resume(throwing: err)
+                if let pending {
+                    cont.resume(with: pending)
                 }
             }
+        } onCancel: {
+            // Resolve the header continuation with `CancellationError` BEFORE
+            // cancelling the URLSession task so `didCompleteWithError` cannot
+            // preempt it with `NSURLErrorCancelled` or double-resume.
+            self.deliverHeader(id, .failure(CancellationError()))
+            onCancel()
         }
     }
 
@@ -355,8 +427,8 @@ private final class StreamingSessionDelegate: NSObject, URLSessionDataDelegate, 
             completionHandler(.cancel)
             return
         }
-        deliverHeader(id, .success(http))
-        completionHandler(.allow)
+        let accepted = deliverHeader(id, .success(http))
+        completionHandler(accepted ? .allow : .cancel)
     }
 
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
@@ -424,29 +496,26 @@ private final class StreamingSessionDelegate: NSObject, URLSessionDataDelegate, 
 
     // MARK: - Helpers
 
-    private func deliverHeader(_ id: Int, _ result: Result<HTTPURLResponse, Error>) {
-        let continuation: CheckedContinuation<HTTPURLResponse, Error>? = states.withLockedValue { states in
-            var st = states[id] ?? TaskState()
-            guard !st.headerResolved else { states[id] = st; return nil }
+    @discardableResult
+    private func deliverHeader(_ id: Int, _ result: Result<HTTPURLResponse, Error>) -> Bool {
+        let outcome: (accepted: Bool, continuation: CheckedContinuation<HTTPURLResponse, Error>?) = states.withLockedValue { states in
+            guard var st = states[id], !st.headerResolved else { return (false, nil) }
             st.headerResolved = true
             if let cont = st.headerContinuation {
                 st.headerContinuation = nil
                 st.headerDelivered = true
                 states[id] = st
                 Self.removeIfDoneLocked(id, in: &states)
-                return cont
-            } else {
-                st.pendingHeader = result
-                states[id] = st
-                return nil
+                return (true, cont)
             }
+            st.pendingHeader = result
+            states[id] = st
+            return (true, nil)
         }
-        if let continuation {
-            switch result {
-            case .success(let http): continuation.resume(returning: http)
-            case .failure(let err):  continuation.resume(throwing: err)
-            }
+        if let continuation = outcome.continuation {
+            continuation.resume(with: result)
         }
+        return outcome.accepted
     }
 
     private static func removeIfDoneLocked(_ id: Int, in states: inout [Int: TaskState]) {
@@ -482,6 +551,7 @@ public extension HTTPClient {
         cancellation: CancellationHandle? = nil,
         timeoutSeconds: TimeInterval? = nil
     ) async throws -> (HTTPURLResponse, Data) {
+        try Task.checkCancellation()
         let (response, stream): (HTTPURLResponse, AsyncThrowingStream<Data, Error>)
         if let timeoutSeconds {
             (response, stream) = try await self.stream(
@@ -502,7 +572,11 @@ public extension HTTPClient {
             )
         }
         var buffer = Data()
-        for try await chunk in stream { buffer.append(chunk) }
+        for try await chunk in stream {
+            try Task.checkCancellation()
+            buffer.append(chunk)
+        }
+        try Task.checkCancellation()
         return (response, buffer)
     }
 }

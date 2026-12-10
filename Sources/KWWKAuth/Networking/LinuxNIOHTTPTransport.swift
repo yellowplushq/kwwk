@@ -65,7 +65,8 @@ final class LinuxNIOHTTPTransport: Sendable {
         var hops = 0
 
         while true {
-            if cancellation?.isCancelled == true || Task.isCancelled {
+            try Task.checkCancellation()
+            if cancellation?.isCancelled == true {
                 throw Self.urlError(NSURLErrorCancelled, "cancelled")
             }
 
@@ -139,7 +140,9 @@ final class LinuxNIOHTTPTransport: Sendable {
                     allowKeepAlive: true
                 )
             } catch {
-                if cancellation?.isCancelled == true || Task.isCancelled {
+                if error is CancellationError { throw error }
+                try Task.checkCancellation()
+                if cancellation?.isCancelled == true {
                     throw Self.urlError(NSURLErrorCancelled, "cancelled")
                 }
                 // Fall through to open a fresh connection.
@@ -169,7 +172,8 @@ final class LinuxNIOHTTPTransport: Sendable {
         cancellation: CancellationHandle?,
         timeoutSeconds: TimeInterval
     ) async throws -> Channel {
-        if cancellation?.isCancelled == true || Task.isCancelled {
+        try Task.checkCancellation()
+        if cancellation?.isCancelled == true {
             throw Self.urlError(NSURLErrorCancelled, "cancelled")
         }
 
@@ -204,23 +208,30 @@ final class LinuxNIOHTTPTransport: Sendable {
         }
         defer { cancelReg?.cancel() }
 
+        let channel: Channel
         do {
-            let channel = try await withTaskCancellationHandler {
+            channel = try await withTaskCancellationHandler {
                 try await connectFuture.get()
             } onCancel: {
                 connectFuture.whenSuccess { $0.close(promise: nil) }
             }
-            if cancellation?.isCancelled == true || Task.isCancelled {
-                channel.close(promise: nil)
-                throw Self.urlError(NSURLErrorCancelled, "cancelled")
-            }
-            return channel
         } catch {
-            if cancellation?.isCancelled == true || Task.isCancelled {
+            if error is CancellationError { throw error }
+            try Task.checkCancellation()
+            if cancellation?.isCancelled == true {
                 throw Self.urlError(NSURLErrorCancelled, "cancelled")
             }
             throw Self.mapError(error)
         }
+        if Task.isCancelled {
+            channel.close(promise: nil)
+            throw CancellationError()
+        }
+        if cancellation?.isCancelled == true {
+            channel.close(promise: nil)
+            throw Self.urlError(NSURLErrorCancelled, "cancelled")
+        }
+        return channel
     }
 
     private func executeOnChannel(
@@ -304,7 +315,11 @@ final class LinuxNIOHTTPTransport: Sendable {
             let response = try await withTaskCancellationHandler {
                 try await state.awaitResponseHead()
             } onCancel: {
-                state.abort(error: Self.urlError(NSURLErrorCancelled, "cancelled"))
+                // Settle the header continuation with `CancellationError` BEFORE
+                // closing the channel so `channelInactive` / `abort` cannot
+                // replace it with an `NSURLError`.
+                state.cancelResponseHead()
+                state.abort(error: CancellationError())
             }
             let abortClosure: @Sendable () -> Void = {
                 state.abort(error: Self.urlError(NSURLErrorCancelled, "cancelled"))
@@ -448,12 +463,10 @@ final class LinuxNIOHTTPTransport: Sendable {
         return NSError(domain: NSURLErrorDomain, code: code, userInfo: userInfo)
     }
 
-    static func mapError(_ error: Error) -> NSError {
+    static func mapError(_ error: Error) -> Error {
+        if error is CancellationError { return error }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain { return ns }
-        if error is CancellationError {
-            return urlError(NSURLErrorCancelled, "cancelled", underlying: error)
-        }
         if let sslError = error as? NIOSSLError {
             if case .uncleanShutdown = sslError {
                 return urlError(NSURLErrorNetworkConnectionLost, "TLS connection closed unexpectedly", underlying: error)
@@ -549,12 +562,32 @@ private final class RequestState: @unchecked Sendable {
         locked.withLockedValue { $0.cancelRegistration = reg }
     }
 
+    func cancelResponseHead() {
+        let cont: CheckedContinuation<HTTPURLResponse, Error>? = locked.withLockedValue { st in
+            st.aborted = true
+            guard !st.headerResolved else { return nil }
+            st.headerResolved = true
+            if let c = st.headerContinuation {
+                st.headerContinuation = nil
+                return c
+            }
+            st.pendingHeader = .failure(CancellationError())
+            return nil
+        }
+        cont?.resume(throwing: CancellationError())
+    }
+
     func awaitResponseHead() async throws -> HTTPURLResponse {
-        try await withCheckedThrowingContinuation { cont in
+        let response = try await withCheckedThrowingContinuation { cont in
             let immediate: Result<HTTPURLResponse, Error>? = locked.withLockedValue { st in
                 if let pending = st.pendingHeader {
                     st.pendingHeader = nil
                     return pending
+                }
+                if Task.isCancelled {
+                    st.aborted = true
+                    st.headerResolved = true
+                    return .failure(CancellationError())
                 }
                 st.headerContinuation = cont
                 return nil
@@ -563,6 +596,8 @@ private final class RequestState: @unchecked Sendable {
                 cont.resume(with: immediate)
             }
         }
+        try Task.checkCancellation()
+        return response
     }
 
     func attachBodyContinuation(_ continuation: AsyncThrowingStream<Data, Error>.Continuation) {

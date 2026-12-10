@@ -31,6 +31,14 @@ struct EnvAPIKeysTests {
         #expect(EnvAPIKeys.apiKey(for: "anthropic", env: env) == "oauth-tok")
     }
 
+    @Test("Google AI Studio accepts GEMINI_API_KEY, then GOOGLE_API_KEY")
+    func googleAIStudioKeys() {
+        #expect(EnvAPIKeys.apiKey(for: "google", env: ["GOOGLE_API_KEY": "g-key"]) == "g-key")
+        #expect(EnvAPIKeys.configuredProviders(env: ["GOOGLE_API_KEY": "g-key"]) == ["google"])
+        let both = ["GEMINI_API_KEY": "gemini-key", "GOOGLE_API_KEY": "google-key"]
+        #expect(EnvAPIKeys.apiKey(for: "google", env: both) == "gemini-key")
+    }
+
     @Test("empty env vars are treated as absent")
     func emptyIsAbsent() {
         #expect(EnvAPIKeys.apiKey(for: "xai", env: ["XAI_API_KEY": ""]) == nil)

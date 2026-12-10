@@ -48,6 +48,19 @@ public struct AgyDriverConfig: Sendable {
     /// Optional `--log-file <path>` passed to `agy acp` for CLI diagnostics.
     public var logFilePath: String?
 
+    /// Maximum duration (in milliseconds) allowed for each connect-phase ACP RPC
+    /// (`initialize`, `authenticate`, `session/new`, `session/resume`, `session/load`).
+    public var connectTimeoutMs: Int
+
+    /// Allow `agy acp` to open an interactive local browser OAuth loopback flow
+    /// during session startup when no valid cached credentials are available.
+    ///
+    /// Defaults to `false` so non-interactive `AgyDriver` sessions inject
+    /// `SSH_CONNECTION=1` (when `SSH_CONNECTION` is unset), allowing `agy acp`
+    /// to authenticate with cached/refreshable keyring tokens while failing fast
+    /// instead of hanging indefinitely on a browser sign-in callback.
+    public var allowInteractiveBrowserAuth: Bool
+
     public init(
         binary: String = "agy",
         appDataDir: String? = nil,
@@ -62,7 +75,9 @@ public struct AgyDriverConfig: Sendable {
         permissionHandler: (@Sendable (ACPRequestPermissionParams) async -> ACPPermissionOutcome)? = nil,
         stopHookGraceSeconds: TimeInterval = 2.0,
         dangerouslySkipPermissions: Bool? = nil,
-        logFilePath: String? = nil
+        logFilePath: String? = nil,
+        connectTimeoutMs: Int = 30_000,
+        allowInteractiveBrowserAuth: Bool = false
     ) {
         self.binary = binary
         self.appDataDir = appDataDir
@@ -78,6 +93,8 @@ public struct AgyDriverConfig: Sendable {
         self.stopHookGraceSeconds = max(0, stopHookGraceSeconds)
         self.dangerouslySkipPermissions = dangerouslySkipPermissions ?? false
         self.logFilePath = logFilePath
+        self.connectTimeoutMs = max(100, connectTimeoutMs)
+        self.allowInteractiveBrowserAuth = allowInteractiveBrowserAuth
     }
 }
 
@@ -278,6 +295,26 @@ public final class AgyDriver: RuntimeDriver {
         return (tempRoot, geminiDir)
     }
 
+    /// Resolve headless browser-auth suppression environment overrides for `agy acp`.
+    ///
+    /// When `allowInteractiveBrowserAuth` is `false` and `SSH_CONNECTION` is not
+    /// already set to a non-empty value in either `sessionEnvironment` or
+    /// `processEnvironment`, returns `["SSH_CONNECTION": "1"]` so `agy acp`
+    /// uses cached/refreshable keyring credentials and fails fast instead of
+    /// blocking on an interactive loopback browser sign-in flow.
+    public static func resolveHeadlessAuthEnvironment(
+        allowInteractiveBrowserAuth: Bool,
+        sessionEnvironment: [String: String],
+        processEnvironment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        guard !allowInteractiveBrowserAuth else { return [:] }
+        let existing = sessionEnvironment["SSH_CONNECTION"] ?? processEnvironment["SSH_CONNECTION"]
+        if let existing, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return [:]
+        }
+        return ["SSH_CONNECTION": "1"]
+    }
+
     private func startSession(
         config: RuntimeSessionConfig,
         resumeSessionId: String?
@@ -317,7 +354,10 @@ public final class AgyDriver: RuntimeDriver {
         }
 
         var args = ["acp"]
-        var isolatedEnv: [String: String] = [:]
+        var isolatedEnv: [String: String] = Self.resolveHeadlessAuthEnvironment(
+            allowInteractiveBrowserAuth: driverConfig.allowInteractiveBrowserAuth,
+            sessionEnvironment: config.environment
+        )
         if let appDataDir = effectiveStatePaths.appDataDir, !appDataDir.isEmpty {
             args.append(contentsOf: ["--app-data-dir", appDataDir])
             isolatedEnv["AGY_APP_DATA_DIR"] = appDataDir
@@ -346,6 +386,7 @@ public final class AgyDriver: RuntimeDriver {
             args: args,
             envRemovals: AgyAuthManager.conflictingAuthEnvKeys,
             capabilities: capabilities,
+            connectTimeoutMs: driverConfig.connectTimeoutMs,
             defaultStallTimeoutMs: driverConfig.defaultStallTimeoutMs,
             maxStallRecoveries: driverConfig.maxStallRecoveries,
             filterBuiltinCodingTools: true,

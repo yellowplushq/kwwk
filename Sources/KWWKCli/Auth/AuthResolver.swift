@@ -30,7 +30,8 @@ let cliAuthNotice: @Sendable (String) -> Void = { message in
 ///      unified cross-provider resolver; same-scope dual logins are
 ///      de-duplicated by priority. The highest-priority (or `provider/model`
 ///      override's) provider is the active model.
-///   2. Otherwise fall back to environment API keys (lowest priority).
+///   2. Otherwise — no logins, or none that could be registered — fall back
+///      to environment API keys (lowest priority).
 ///   3. Throw `noCredentials`.
 ///
 /// Registers every resolved provider on `APIRegistry.shared` as a side effect
@@ -57,13 +58,19 @@ func resolveAgentAuth(
     let all = await store.all()
 
     if !all.isEmpty {
-        return try await registerAllStored(
-            store: store,
-            modelOverride: modelOverride,
-            context1m: context1m,
-            routeCoordinator: cliRouteCoordinator,
-            notice: cliAuthNotice
-        )
+        do {
+            return try await registerAllStored(
+                store: store,
+                modelOverride: modelOverride,
+                context1m: context1m,
+                routeCoordinator: cliRouteCoordinator,
+                notice: cliAuthNotice
+            )
+        } catch AuthResolveError.noCredentials {
+            // Every stored entry was unusable (e.g. only logins for providers
+            // kwwk no longer wires up). Don't let that leftover state hide an
+            // exported API key: fall through to the env scan below.
+        }
     }
 
     // No stored login: fall back to environment API keys (lowest priority),
@@ -367,8 +374,20 @@ private func pickEnvModel(provider: String, id: String?) -> Model? {
             )
         }
     }
+    if let preferred = envDefaultModelIds[provider],
+       let model = ModelsCatalog.model(provider: provider, id: preferred) {
+        return model
+    }
     return models.first(where: { $0.reasoning }) ?? models.first
 }
+
+/// Default model per env provider where the catalog's alphabetical first
+/// reasoning model is the wrong pick. Google's sorts an old `gemini-2.5-*`
+/// first (and once sorted Interactions-only `deep-research-*` there); use the
+/// same default as the stored Google AI Studio login instead.
+private let envDefaultModelIds: [String: String] = [
+    "google": "gemini-3.1-pro-preview",
+]
 
 /// Register every wire `api` used by the provider, using the env key as the
 /// static credential. Returns false when none of the provider's wire protocols

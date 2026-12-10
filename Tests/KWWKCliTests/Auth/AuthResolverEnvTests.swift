@@ -21,6 +21,20 @@ struct AuthResolverEnvTests {
         await APIRegistry.shared.unregister(api: "bedrock-converse-stream")
     }
 
+    @Test("GOOGLE_API_KEY alone selects Google AI Studio on the Gemini wire")
+    func googleAPIKeySelectsAIStudio() async {
+        let resolved = await resolveEnvAuth(
+            modelOverride: nil,
+            environment: ["GOOGLE_API_KEY": "AIza-test-fake"]
+        )
+
+        #expect(resolved?.model.provider == "google")
+        #expect(resolved?.model.api == "google-generative-ai")
+        #expect(resolved?.model.baseURL.contains("generativelanguage.googleapis.com") == true)
+        // Not the alphabetically-first Google model.
+        #expect(resolved?.model.id == "gemini-3.1-pro-preview")
+    }
+
     @Test("Anthropic-compatible env providers use Bearer auth")
     func anthropicCompatibleUsesBearerAuth() async {
         await APIRegistry.shared.unregister(api: "anthropic-messages")

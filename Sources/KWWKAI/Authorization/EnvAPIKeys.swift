@@ -20,7 +20,9 @@ public enum EnvAPIKeys {
         "azure": ["AZURE_OPENAI_API_KEY"],
         "nvidia": ["NVIDIA_API_KEY"],
         "deepseek": ["DEEPSEEK_API_KEY"],
-        "google": ["GEMINI_API_KEY"],
+        // AI Studio keys: the dedicated var wins; GOOGLE_API_KEY is the name
+        // Google's own SDKs (and `registerBuiltins`) also accept.
+        "google": ["GEMINI_API_KEY", "GOOGLE_API_KEY"],
         "google-vertex": ["GOOGLE_CLOUD_API_KEY"],
         "groq": ["GROQ_API_KEY"],
         "cerebras": ["CEREBRAS_API_KEY"],

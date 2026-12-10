@@ -5,6 +5,13 @@ import KWWKAgent
 import KWWKRuntime
 import Testing
 @testable import KWWKCli
+#if canImport(Darwin)
+import Darwin
+#elseif canImport(Musl)
+import Musl
+#elseif canImport(Glibc)
+import Glibc
+#endif
 
 #if os(macOS) || os(Linux)
 @Suite("External runtime TUI bridge, /runtime, /model, and agy /login")
@@ -17,9 +24,25 @@ struct ExternalRuntimeTUITests {
         return StdioProcessSupervisor.findExecutable("python3")
     }
 
+    /// Writes through an `O_CLOEXEC` descriptor rather than Foundation's
+    /// atomic write, whose temp-file descriptor is inheritable on Linux: a
+    /// child process another test spawns meanwhile keeps it open for writing,
+    /// and exec'ing the script then fails with ETXTBSY ("Text file busy").
     private func writeExecutableScript(_ body: String, name: String, in dir: URL) throws -> URL {
         let url = dir.appendingPathComponent(name)
-        try body.write(to: url, atomically: true, encoding: .utf8)
+        let fd = open(url.path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0o755)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        defer { close(fd) }
+        let bytes = Array(body.utf8)
+        var offset = 0
+        while offset < bytes.count {
+            let n = bytes[offset...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+            if n < 0 {
+                if errno == EINTR { continue }
+                throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            }
+            offset += n
+        }
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path)
         return url
     }
