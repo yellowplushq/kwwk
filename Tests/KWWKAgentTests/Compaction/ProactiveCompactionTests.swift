@@ -149,7 +149,7 @@ struct ProactiveCompactionTests {
             let tracker = CallTracker()
             let history = Self.makeHistory(
                 model: model,
-                usageTokens: 1_100, // 55%: >= 50% opportunistic, < 75% hard
+                usageTokens: 1_300, // 65%: >= 60% opportunistic, < 75% hard
                 lastReplyAt: Date().addingTimeInterval(-600)
             )
             let agent = Agent(options: AgentOptions(
@@ -179,7 +179,7 @@ struct ProactiveCompactionTests {
             let tracker = CallTracker()
             let history = Self.makeHistory(
                 model: model,
-                usageTokens: 1_100,
+                usageTokens: 1_300,
                 lastReplyAt: Date().addingTimeInterval(-600)
             )
             let agent = Agent(options: AgentOptions(
