@@ -9838,6 +9838,57 @@
         "xhigh" : "xhigh"
       }
     },
+    "gpt-6.3-astra" : {
+      "api" : "azure-openai-responses",
+      "baseUrl" : "",
+      "compat" : {
+        "supportsOpenAIGrammarTools" : true
+      },
+      "contextWindow" : 1050000,
+      "cost" : {
+        "cacheRead" : 0.4,
+        "cacheWrite" : 10,
+        "input" : 8,
+        "output" : 40,
+        "tiers" : [
+          {
+            "cacheRead" : 0.8,
+            "cacheWrite" : 20,
+            "input" : 16,
+            "inputTokensAbove" : 272000,
+            "output" : 60
+          }
+        ]
+      },
+      "id" : "gpt-6.3-astra",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "GPT-6.3 Astra",
+      "provider" : "azure",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
     "gpt-daybreak-blue-latest" : {
       "api" : "azure-openai-responses",
       "baseUrl" : "",
@@ -19528,10 +19579,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.23,
+        "cacheRead" : 0.22,
         "cacheWrite" : 0,
-        "input" : 0.40067,
-        "output" : 1.5721
+        "input" : 0.62375,
+        "output" : 1.5016
       },
       "id" : "deepseek-ai\/DeepSeek-V4-Pro",
       "input" : [
@@ -19740,10 +19791,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.038249999999999999,
+        "cacheRead" : 0.035880000000000002,
         "cacheWrite" : 0,
-        "input" : 0.076499999999999999,
-        "output" : 0.2295
+        "input" : 0.06164,
+        "output" : 0.2668
       },
       "id" : "google\/gemma-4-26B-A4B-it",
       "input" : [
@@ -20229,10 +20280,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.01,
+        "cacheRead" : 0.040000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.4
+        "input" : 0.050000000000000003,
+        "output" : 0.12
       },
       "id" : "MiniMaxAI\/MiniMax-M3.1-Flash",
       "input" : [
@@ -20580,10 +20631,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.01,
+        "cacheRead" : 0.0050000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.050000000000000003,
-        "output" : 0.16
+        "input" : 0.025000000000000001,
+        "output" : 0.1
       },
       "id" : "nvidia\/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
       "input" : [
@@ -26502,6 +26553,65 @@
         "xhigh" : "xhigh"
       }
     },
+    "gpt-6.3-astra" : {
+      "api" : "openai-responses",
+      "baseUrl" : "https:\/\/api.openai.com\/v1",
+      "compat" : {
+        "supportsAdditionalTools" : true,
+        "supportsExplicitPromptCacheMode" : true,
+        "supportsMidConvoEffort" : true,
+        "supportsMidConvoSystemMessages" : true,
+        "supportsOpenAIGrammarTools" : true,
+        "supportsStrictMode" : true,
+        "supportsToolSearch" : true
+      },
+      "contextWindow" : 272000,
+      "cost" : {
+        "cacheRead" : 0.4,
+        "cacheWrite" : 10,
+        "input" : 8,
+        "output" : 40,
+        "tiers" : [
+          {
+            "cacheRead" : 0.8,
+            "cacheWrite" : 20,
+            "input" : 16,
+            "inputTokensAbove" : 272000,
+            "output" : 60
+          }
+        ]
+      },
+      "id" : "gpt-6.3-astra",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "maxPerRequest" : 1500,
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        },
+        "maxRequestBytes" : 536870912
+      },
+      "maxTokens" : 128000,
+      "name" : "GPT-6.3 Astra",
+      "provider" : "openai",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
     "gpt-daybreak-blue-latest" : {
       "api" : "openai-responses",
       "baseUrl" : "https:\/\/api.openai.com\/v1",
@@ -29655,6 +29765,60 @@
       },
       "maxTokens" : 128000,
       "name" : "GPT-6.2 Sol",
+      "provider" : "opencode",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
+    "gpt-6.3-astra" : {
+      "api" : "openai-responses",
+      "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
+      "compat" : {
+        "sessionAffinityFormat" : "openai-nosession",
+        "supportsAdditionalTools" : true,
+        "supportsMidConvoSystemMessages" : true,
+        "supportsOpenAIGrammarTools" : true
+      },
+      "contextWindow" : 1050000,
+      "cost" : {
+        "cacheRead" : 0.4,
+        "cacheWrite" : 10,
+        "input" : 8,
+        "output" : 40,
+        "tiers" : [
+          {
+            "cacheRead" : 0.8,
+            "cacheWrite" : 20,
+            "input" : 16,
+            "inputTokensAbove" : 272000,
+            "output" : 60
+          }
+        ]
+      },
+      "id" : "gpt-6.3-astra",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "GPT-6.3 Astra",
       "provider" : "opencode",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -35579,10 +35743,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.2,
+        "cacheRead" : 0.22,
         "cacheWrite" : 0,
-        "input" : 0.84683,
-        "output" : 1.5299
+        "input" : 0.55277,
+        "output" : 1.5439
       },
       "id" : "deepseek\/deepseek-v4-pro",
       "input" : [
@@ -35647,9 +35811,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0023999999999999998,
+        "cacheRead" : 0.017999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.12,
+        "input" : 0.050000000000000003,
         "output" : 0.48
       },
       "id" : "deepseek\/deepseek-v4.1-flash",
@@ -35667,7 +35831,7 @@
           }
         }
       },
-      "maxTokens" : 393216,
+      "maxTokens" : 943718,
       "name" : "DeepSeek: DeepSeek V4.1 Flash",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -37443,10 +37607,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.0092250000000000006,
+        "cacheRead" : 0.033750000000000002,
         "cacheWrite" : 0,
-        "input" : 0.032877999999999998,
-        "output" : 0.120553
+        "input" : 0.067500000000000004,
+        "output" : 0.2025
       },
       "id" : "google\/gemma-4-26b-a4b-it",
       "input" : [
@@ -37513,10 +37677,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.011691,
+        "cacheRead" : 0.0086400000000000001,
         "cacheWrite" : 0,
-        "input" : 0.043299999999999998,
-        "output" : 0.159
+        "input" : 0.032000000000000001,
+        "output" : 0.117
       },
       "id" : "google\/gemma-4-26b-a4b-it:tee",
       "input" : [
@@ -38729,10 +38893,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.014999999999999999,
+        "cacheRead" : 0.0074999999999999997,
         "cacheWrite" : 0,
-        "input" : 0.15,
-        "output" : 0.6
+        "input" : 0.074999999999999997,
+        "output" : 0.3
       },
       "id" : "minimax\/minimax-m3.1-flash",
       "input" : [
@@ -39449,10 +39613,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.16,
+        "cacheRead" : 0.15,
         "cacheWrite" : 0,
-        "input" : 0.95,
-        "output" : 4
+        "input" : 0.65,
+        "output" : 3.41
       },
       "id" : "moonshotai\/kimi-k2.6",
       "input" : [
@@ -39878,18 +40042,18 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 262144,
+      "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0050000000000000001,
+        "cacheRead" : 0.01,
         "cacheWrite" : 0,
-        "input" : 0.025000000000000001,
-        "output" : 0.1
+        "input" : 0.050000000000000003,
+        "output" : 0.16
       },
       "id" : "nvidia\/nemotron-3.5-lightning",
       "input" : [
         "text"
       ],
-      "maxTokens" : 235929,
+      "maxTokens" : 943718,
       "name" : "NVIDIA: Nemotron 3.5 Lightning",
       "provider" : "openrouter",
       "reasoning" : true
@@ -40497,7 +40661,7 @@
       },
       "contextWindow" : 400000,
       "cost" : {
-        "cacheRead" : 0.025000000000000001,
+        "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
         "input" : 0.25,
         "output" : 2
@@ -40517,52 +40681,8 @@
           }
         }
       },
-      "maxTokens" : 128000,
+      "maxTokens" : 360000,
       "name" : "OpenAI: GPT-5 Mini",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : null,
-        "xhigh" : null
-      }
-    },
-    "openai\/gpt-5-mini:batch" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0.012500000000000001,
-        "cacheWrite" : 0,
-        "input" : 0.125,
-        "output" : 1
-      },
-      "id" : "openai\/gpt-5-mini:batch",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "OpenAI: GPT-5 Mini (batch)",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -40585,7 +40705,7 @@
       },
       "contextWindow" : 400000,
       "cost" : {
-        "cacheRead" : 0.0050000000000000001,
+        "cacheRead" : 0.01,
         "cacheWrite" : 0,
         "input" : 0.050000000000000003,
         "output" : 0.4
@@ -40605,184 +40725,8 @@
           }
         }
       },
-      "maxTokens" : 128000,
+      "maxTokens" : 360000,
       "name" : "OpenAI: GPT-5 Nano",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : null,
-        "xhigh" : null
-      }
-    },
-    "openai\/gpt-5-nano:batch" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0.0025000000000000001,
-        "cacheWrite" : 0,
-        "input" : 0.025000000000000001,
-        "output" : 0.2
-      },
-      "id" : "openai\/gpt-5-nano:batch",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "OpenAI: GPT-5 Nano (batch)",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : null,
-        "xhigh" : null
-      }
-    },
-    "openai\/gpt-5-pro" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 15,
-        "output" : 120
-      },
-      "id" : "openai\/gpt-5-pro",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "OpenAI: GPT-5 Pro",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : null,
-        "max" : null,
-        "medium" : null,
-        "minimal" : null,
-        "off" : null,
-        "xhigh" : null
-      }
-    },
-    "openai\/gpt-5-pro:batch" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 7.5,
-        "output" : 60
-      },
-      "id" : "openai\/gpt-5-pro:batch",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "OpenAI: GPT-5 Pro (batch)",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : null,
-        "max" : null,
-        "medium" : null,
-        "minimal" : null,
-        "off" : null,
-        "xhigh" : null
-      }
-    },
-    "openai\/gpt-5:batch" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0.0625,
-        "cacheWrite" : 0,
-        "input" : 0.625,
-        "output" : 5
-      },
-      "id" : "openai\/gpt-5:batch",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "OpenAI: GPT-5 (batch)",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -44104,6 +44048,113 @@
         "xhigh" : "xhigh"
       }
     },
+    "openai\/gpt-6.3-astra" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsMidConvoSystemMessages" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1050000,
+      "cost" : {
+        "cacheRead" : 0.4,
+        "cacheWrite" : 10,
+        "input" : 8,
+        "output" : 40,
+        "tiers" : [
+          {
+            "cacheRead" : 0.8,
+            "cacheWrite" : 20,
+            "input" : 16,
+            "inputTokensAbove" : 272000,
+            "output" : 60
+          }
+        ]
+      },
+      "id" : "openai\/gpt-6.3-astra",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "OpenAI: GPT-6.3 Astra",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
+    "openai\/gpt-6.3-astra:batch" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1050000,
+      "cost" : {
+        "cacheRead" : 0.2,
+        "cacheWrite" : 5,
+        "input" : 4,
+        "output" : 20,
+        "tiers" : [
+          {
+            "cacheRead" : 0.4,
+            "cacheWrite" : 10,
+            "input" : 8,
+            "inputTokensAbove" : 272000,
+            "output" : 30
+          }
+        ]
+      },
+      "id" : "openai\/gpt-6.3-astra:batch",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "OpenAI: GPT-6.3 Astra (batch)",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
     "openai\/gpt-audio" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
@@ -44346,120 +44397,6 @@
         "off" : null
       }
     },
-    "openai\/o3" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 0.5,
-        "cacheWrite" : 0,
-        "input" : 2,
-        "output" : 8
-      },
-      "id" : "openai\/o3",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 100000,
-      "name" : "OpenAI: o3",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "off" : null
-      }
-    },
-    "openai\/o3-pro" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 20,
-        "output" : 80
-      },
-      "id" : "openai\/o3-pro",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 100000,
-      "name" : "OpenAI: o3 Pro",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "off" : null
-      }
-    },
-    "openai\/o3:batch" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 1,
-        "output" : 4
-      },
-      "id" : "openai\/o3:batch",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 100000,
-      "name" : "OpenAI: o3 (batch)",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "off" : null
-      }
-    },
     "openrouter\/auto" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
@@ -44490,7 +44427,7 @@
           }
         }
       },
-      "maxTokens" : 4096,
+      "maxTokens" : 128000,
       "name" : "Auto Router",
       "provider" : "openrouter",
       "reasoning" : true
@@ -45313,7 +45250,7 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.017999999999999999,
+        "cacheRead" : 0.044999999999999998,
         "cacheWrite" : 0,
         "input" : 0.18,
         "output" : 1.5
@@ -45956,10 +45893,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.058999999999999997,
+        "cacheRead" : 0.017999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.059999999999999998,
-        "output" : 1.96
+        "input" : 0.040000000000000001,
+        "output" : 1.35
       },
       "id" : "qwen\/qwen3.8-27b",
       "input" : [
@@ -45976,7 +45913,7 @@
           }
         }
       },
-      "maxTokens" : 235929,
+      "maxTokens" : 65536,
       "name" : "Qwen: Qwen3.8 27B",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -46046,7 +45983,7 @@
       "cost" : {
         "cacheRead" : 0.016320000000000001,
         "cacheWrite" : 0,
-        "input" : 0.034000000000000002,
+        "input" : 0.059999999999999998,
         "output" : 1.25
       },
       "id" : "qwen\/qwen3.8-27b:tee",
@@ -47058,7 +46995,7 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.0069890000000000004,
+        "cacheRead" : 0.011398999999999999,
         "cacheWrite" : 0,
         "input" : 0.0241,
         "output" : 0.096500000000000002
@@ -48185,7 +48122,7 @@
       },
       "contextWindow" : 202752,
       "cost" : {
-        "cacheRead" : 0.141,
+        "cacheRead" : 0.17014,
         "cacheWrite" : 0,
         "input" : 0.9399999999999999,
         "output" : 2.95
@@ -48662,7 +48599,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -48696,7 +48632,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -48730,7 +48665,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -48775,7 +48709,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -48820,7 +48753,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -49083,7 +49015,6 @@
         "max" : "max",
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -49094,7 +49025,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -49130,7 +49062,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -49166,7 +49099,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -49191,7 +49125,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -49261,7 +49196,6 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -49306,7 +49240,6 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -49387,7 +49320,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -49421,7 +49353,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -49455,7 +49386,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -49500,7 +49430,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -49545,7 +49474,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -49808,7 +49736,6 @@
         "max" : "max",
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -49819,7 +49746,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -49855,7 +49783,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -49891,7 +49820,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -49916,7 +49846,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -49986,7 +49917,6 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -50031,7 +49961,6 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -50112,7 +50041,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50146,7 +50074,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50180,7 +50107,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50225,7 +50151,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50270,7 +50195,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50349,7 +50273,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -50385,7 +50310,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -50410,7 +50336,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -50480,7 +50407,6 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -50525,7 +50451,6 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -50606,7 +50531,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50640,7 +50564,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50674,7 +50597,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50719,7 +50641,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50764,7 +50685,6 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
         "xhigh" : null
       }
     },
@@ -50843,7 +50763,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -50879,7 +50800,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -50904,7 +50826,8 @@
         "supportsReasoningEffort" : false,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "qwen"
+        "thinkingFormat" : "qwen",
+        "thinkingTokenBudgetField" : "thinking_budget"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -50974,7 +50897,6 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -51019,7 +50941,6 @@
         "max" : null,
         "medium" : "medium",
         "minimal" : null,
-        "off" : null,
         "xhigh" : "xhigh"
       }
     },
@@ -59508,7 +59429,7 @@
       },
       "contextWindow" : 400000,
       "cost" : {
-        "cacheRead" : 0.125,
+        "cacheRead" : 0.13,
         "cacheWrite" : 0,
         "input" : 1.25,
         "output" : 10
@@ -59530,39 +59451,6 @@
       },
       "maxTokens" : 128000,
       "name" : "GPT-5",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
-    "openai\/gpt-5-batch" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0.0625,
-        "cacheWrite" : 0,
-        "input" : 0.625,
-        "output" : 5
-      },
-      "id" : "openai\/gpt-5-batch",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "GPT-5 (Batch)",
       "provider" : "vercel-ai-gateway",
       "reasoning" : true
     },
@@ -59599,39 +59487,6 @@
       "provider" : "vercel-ai-gateway",
       "reasoning" : true
     },
-    "openai\/gpt-5-fast" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0.25,
-        "cacheWrite" : 0,
-        "input" : 2.5,
-        "output" : 20
-      },
-      "id" : "openai\/gpt-5-fast",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "GPT-5 (Fast)",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
     "openai\/gpt-5-mini" : {
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
@@ -59640,7 +59495,7 @@
       },
       "contextWindow" : 400000,
       "cost" : {
-        "cacheRead" : 0.025000000000000001,
+        "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
         "input" : 0.25,
         "output" : 2
@@ -59665,72 +59520,6 @@
       "provider" : "vercel-ai-gateway",
       "reasoning" : true
     },
-    "openai\/gpt-5-mini-batch" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0.012500000000000001,
-        "cacheWrite" : 0,
-        "input" : 0.125,
-        "output" : 1
-      },
-      "id" : "openai\/gpt-5-mini-batch",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "GPT-5 mini (Batch)",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
-    "openai\/gpt-5-mini-fast" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0.044999999999999998,
-        "cacheWrite" : 0,
-        "input" : 0.45,
-        "output" : 3.6
-      },
-      "id" : "openai\/gpt-5-mini-fast",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "GPT-5 mini (Fast)",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
     "openai\/gpt-5-nano" : {
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
@@ -59739,7 +59528,7 @@
       },
       "contextWindow" : 400000,
       "cost" : {
-        "cacheRead" : 0.0050000000000000001,
+        "cacheRead" : 0.01,
         "cacheWrite" : 0,
         "input" : 0.050000000000000003,
         "output" : 0.4
@@ -59761,105 +59550,6 @@
       },
       "maxTokens" : 128000,
       "name" : "GPT-5 nano",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
-    "openai\/gpt-5-nano-batch" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0.0025000000000000001,
-        "cacheWrite" : 0,
-        "input" : 0.025000000000000001,
-        "output" : 0.2
-      },
-      "id" : "openai\/gpt-5-nano-batch",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "GPT-5 nano (Batch)",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
-    "openai\/gpt-5-pro" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 15,
-        "output" : 120
-      },
-      "id" : "openai\/gpt-5-pro",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 272000,
-      "name" : "GPT-5 pro",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
-    "openai\/gpt-5-pro-batch" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 400000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 7.5,
-        "output" : 60
-      },
-      "id" : "openai\/gpt-5-pro-batch",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 272000,
-      "name" : "GPT-5 pro (Batch)",
       "provider" : "vercel-ai-gateway",
       "reasoning" : true
     },
@@ -62065,6 +61755,96 @@
         "xhigh" : "xhigh"
       }
     },
+    "openai\/gpt-6.3-astra" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
+      "compat" : {
+        "allowEmptySignature" : true
+      },
+      "contextWindow" : 1050000,
+      "cost" : {
+        "cacheRead" : 0.4,
+        "cacheWrite" : 10,
+        "input" : 8,
+        "output" : 40,
+        "tiers" : [
+          {
+            "cacheRead" : 0.8,
+            "cacheWrite" : 20,
+            "input" : 16,
+            "inputTokensAbove" : 272000,
+            "output" : 60
+          }
+        ]
+      },
+      "id" : "openai\/gpt-6.3-astra",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "GPT-6.3 Astra",
+      "provider" : "vercel-ai-gateway",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "xhigh" : "xhigh"
+      }
+    },
+    "openai\/gpt-6.3-astra-fast" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
+      "compat" : {
+        "allowEmptySignature" : true
+      },
+      "contextWindow" : 1050000,
+      "cost" : {
+        "cacheRead" : 0.8,
+        "cacheWrite" : 20,
+        "input" : 16,
+        "output" : 80,
+        "tiers" : [
+          {
+            "cacheRead" : 1.6,
+            "cacheWrite" : 40,
+            "input" : 32,
+            "inputTokensAbove" : 272000,
+            "output" : 120
+          }
+        ]
+      },
+      "id" : "openai\/gpt-6.3-astra-fast",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "GPT-6.3 Astra (Fast)",
+      "provider" : "vercel-ai-gateway",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "xhigh" : "xhigh"
+      }
+    },
     "openai\/gpt-oss-20b" : {
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
@@ -62186,72 +61966,6 @@
       "provider" : "vercel-ai-gateway",
       "reasoning" : true
     },
-    "openai\/o3" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 0.5,
-        "cacheWrite" : 0,
-        "input" : 2,
-        "output" : 8
-      },
-      "id" : "openai\/o3",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 100000,
-      "name" : "o3",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
-    "openai\/o3-fast" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 0.875,
-        "cacheWrite" : 0,
-        "input" : 3.5,
-        "output" : 14
-      },
-      "id" : "openai\/o3-fast",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 100000,
-      "name" : "o3 (Fast)",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
     "openai\/o3-mini" : {
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
@@ -62271,39 +61985,6 @@
       ],
       "maxTokens" : 100000,
       "name" : "o3-mini",
-      "provider" : "vercel-ai-gateway",
-      "reasoning" : true
-    },
-    "openai\/o3-pro" : {
-      "api" : "anthropic-messages",
-      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
-      "compat" : {
-        "allowEmptySignature" : true
-      },
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 20,
-        "output" : 80
-      },
-      "id" : "openai\/o3-pro",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 100000,
-      "name" : "o3 Pro",
       "provider" : "vercel-ai-gateway",
       "reasoning" : true
     },
@@ -62381,9 +62062,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.014999999999999999,
+        "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.125,
+        "input" : 0.070000000000000007,
         "output" : 0.5
       },
       "id" : "particle\/particle-1",
