@@ -25,19 +25,32 @@ public struct AnthropicOAuthProvider: OAuthProvider {
             "client_id": clientID,
             "refresh_token": credentials.refresh,
         ]
-        let json = try await OAuthRefreshError.postForToken(
+        let (_, data) = try await OAuthRefreshError.post(
             provider: id,
             url: tokenURL,
             headers: ["content-type": "application/json", "accept": "application/json"],
             body: try JSONSerialization.data(withJSONObject: body),
             client: client
         )
+        let json: OAuth.TokenResponse
+        do {
+            json = try JSONDecoder().decode(OAuth.TokenResponse.self, from: data)
+        } catch {
+            throw OAuthRefreshError(
+                providerId: id,
+                kind: .unavailable,
+                status: nil,
+                detail: "unreadable token response: \(String((String(data: data, encoding: .utf8) ?? "").prefix(300)))"
+            )
+        }
         let now = Int64(Date().timeIntervalSince1970 * 1000)
+        var extras = credentials.extras
+        AnthropicAccountProfileReader.profile(fromJSON: data)?.applying(to: &extras)
         return OAuthCredentials(
             access: json.accessToken,
             refresh: json.refreshToken ?? credentials.refresh,
             expires: now + Int64(json.expiresIn * 1000) - OAuth.expiryMarginMs,
-            extras: credentials.extras
+            extras: extras
         )
     }
 }
@@ -79,12 +92,14 @@ public struct OpenAICodexOAuthProvider: OAuthProvider {
         if let accountId = Self.extractAccountId(fromJWT: json.accessToken) {
             extras["accountId"] = .string(accountId)
         }
-        return OAuthCredentials(
+        var refreshed = OAuthCredentials(
             access: json.accessToken,
             refresh: json.refreshToken ?? credentials.refresh,
             expires: now + Int64(json.expiresIn * 1000) - OAuth.expiryMarginMs,
             extras: extras
         )
+        OpenAICodexAccountProfileReader().localProfile(from: refreshed)?.applying(to: &refreshed.extras)
+        return refreshed
     }
 
     /// Extract the ChatGPT account id from the access token JWT claim. Codex

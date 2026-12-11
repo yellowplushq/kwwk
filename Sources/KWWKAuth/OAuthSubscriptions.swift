@@ -34,17 +34,20 @@ public struct OAuthSubscriptionRegistration: Sendable {
     public let name: String
     public let renewal: Renewal
     public let login: LoginHandler
+    public let profileReader: (@Sendable () -> any OAuthAccountProfileReader)?
 
     public init(
         id: String,
         name: String,
         renewal: Renewal,
-        login: @escaping LoginHandler
+        login: @escaping LoginHandler,
+        profileReader: (@Sendable () -> any OAuthAccountProfileReader)? = nil
     ) {
         self.id = id
         self.name = name
         self.renewal = renewal
         self.login = login
+        self.profileReader = profileReader
     }
 
     public var upkeep: OAuthSubscriptions.Upkeep {
@@ -132,6 +135,9 @@ public enum OAuthSubscriptions {
                 entries.append(registration)
             }
         }
+        if let makeProfileReader = registration.profileReader {
+            OAuthAccountProfiles.register(makeProfileReader())
+        }
     }
 
     /// Remove a previously registered dynamic OAuth subscription.
@@ -139,6 +145,7 @@ public enum OAuthSubscriptions {
         dynamicRegistrations.withLockedValue { entries in
             entries.removeAll { $0.id == providerId }
         }
+        OAuthAccountProfiles.unregister(providerId: providerId)
     }
 
     private static func dynamicRegistration(for providerId: String) -> OAuthSubscriptionRegistration? {

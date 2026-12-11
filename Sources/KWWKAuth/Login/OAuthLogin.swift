@@ -130,7 +130,7 @@ public enum OAuthLogin {
             "redirect_uri": redirect,
             "code_verifier": pkce.verifier,
         ]
-        let response = try await postJSON(
+        let (response, responseBody) = try await postJSONWithBody(
             url: provider.tokenURL,
             body: body,
             client: client
@@ -139,7 +139,9 @@ public enum OAuthLogin {
               let refresh = response.refreshToken, !refresh.isEmpty else {
             throw OAuthError.invalidResponse("anthropic token response missing credentials")
         }
-        return credentials(from: response, fallbackRefresh: refresh)
+        var creds = credentials(from: response, fallbackRefresh: refresh)
+        AnthropicAccountProfileReader.profile(fromJSON: responseBody)?.applying(to: &creds.extras)
+        return creds
     }
 
     // MARK: - OpenAI Codex
@@ -208,12 +210,14 @@ public enum OAuthLogin {
         if let accountId = OpenAICodexOAuthProvider.extractAccountId(fromJWT: json.accessToken) {
             extras["accountId"] = .string(accountId)
         }
-        return OAuthCredentials(
+        var creds = OAuthCredentials(
             access: json.accessToken,
             refresh: refresh,
             expires: now + Int64(json.expiresIn * 1000) - 5 * 60 * 1000,
             extras: extras
         )
+        OpenAICodexAccountProfileReader().localProfile(from: creds)?.applying(to: &creds.extras)
+        return creds
     }
 
     // MARK: - Cursor (browser PKCE poll flow)
@@ -1182,11 +1186,11 @@ public enum OAuthLogin {
 
     // MARK: - JSON helpers
 
-    private static func postJSON(
+    private static func postJSONWithBody(
         url: URL,
         body: [String: Any],
         client: HTTPClient
-    ) async throws -> OAuth.TokenResponse {
+    ) async throws -> (OAuth.TokenResponse, Data) {
         let data = try JSONSerialization.data(withJSONObject: body)
         let (response, responseBody) = try await client.request(
             url: url, method: "POST",
@@ -1197,7 +1201,15 @@ public enum OAuthLogin {
             let text = String(data: responseBody, encoding: .utf8) ?? ""
             throw OAuthError.refreshFailed("\(url.host ?? "oauth") \(response.statusCode): \(text)")
         }
-        return try OAuth.decodeTokenResponse(responseBody)
+        return (try OAuth.decodeTokenResponse(responseBody), responseBody)
+    }
+
+    private static func postJSON(
+        url: URL,
+        body: [String: Any],
+        client: HTTPClient
+    ) async throws -> OAuth.TokenResponse {
+        try await postJSONWithBody(url: url, body: body, client: client).0
     }
 
     private static func credentials(

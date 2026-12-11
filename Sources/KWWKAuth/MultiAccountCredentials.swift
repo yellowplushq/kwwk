@@ -358,6 +358,9 @@ extension OAuthStore: MultiAccountCredentialSource {
     }
 
     private func primaryLabel(for credentials: OAuthCredentials) -> String? {
+        if let preferred = OAuthAccountProfiles.genericLocalProfile(from: credentials)?.preferredLabel {
+            return preferred
+        }
         for key in ["email", "accountName", "accountId"] {
             if case .string(let value)? = credentials.extras[key], !value.isEmpty {
                 return value
