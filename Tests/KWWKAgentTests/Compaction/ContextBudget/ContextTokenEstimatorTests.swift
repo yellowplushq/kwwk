@@ -144,4 +144,90 @@ struct ContextTokenEstimatorTests {
         #expect(estimate.providerReported == nil)
         #expect(estimate.effective == estimate.locallyEstimated)
     }
+
+    @Test("provider anchor wins over inflated full-transcript local estimate")
+    func providerAnchorWinsOverLocalOverestimate() {
+        let model = Model(id: "sonnet", name: "sonnet", api: "faux", provider: "faux", contextWindow: 400_000)
+        // Older thinking text in transcript inflates full-transcript heuristic,
+        // while Anthropic strips prior thinking and reports the true prompt size.
+        let prior = Message.assistant(AssistantMessage(
+            content: [
+                .thinking(ThinkingContent(
+                    thinking: String(repeating: "step ", count: 2_000),
+                    thinkingSignature: String(repeating: "A", count: 8_000)
+                )),
+                .text(TextContent(text: "done")),
+            ],
+            api: "faux",
+            provider: "faux",
+            model: "sonnet",
+            usage: Usage(input: 100, output: 20, cacheRead: 1_000, cacheWrite: 80, totalTokens: 1_200),
+            timestamp: 100
+        ))
+        let trailing = Message.user(UserMessage(text: "next", timestamp: 200))
+
+        let estimate = ContextTokenEstimator.estimate(messages: [prior, trailing], model: model)
+        let trailingTokens = ContextTokenEstimator.estimate(message: trailing)
+
+        #expect(estimate.locallyEstimated > 1_200 + trailingTokens)
+        #expect(estimate.providerReported == 1_200 + trailingTokens)
+        #expect(estimate.effective == 1_200 + trailingTokens)
+    }
+
+    @Test("opaque signatures and local toolResult details do not inflate token estimates")
+    func nonPromptMetadataExcludedFromLocalEstimate() {
+        let cleanAssistant = Message.assistant(AssistantMessage(
+            content: [
+                .thinking(ThinkingContent(thinking: "reason")),
+                .text(TextContent(text: "answer")),
+                .toolCall(ToolCall(id: "c1", name: "read", arguments: .object(["path": .string("a.swift")]))),
+            ],
+            api: "faux",
+            provider: "faux",
+            model: "faux"
+        ))
+        let signedAssistant = Message.assistant(AssistantMessage(
+            content: [
+                .thinking(ThinkingContent(
+                    thinking: "reason",
+                    thinkingSignature: String(repeating: "X", count: 16_000)
+                )),
+                .text(TextContent(
+                    text: "answer",
+                    textSignature: String(repeating: "Y", count: 4_000)
+                )),
+                .toolCall(ToolCall(
+                    id: "c1",
+                    name: "read",
+                    arguments: .object(["path": .string("a.swift")]),
+                    thoughtSignature: String(repeating: "Z", count: 4_000)
+                )),
+            ],
+            api: "faux",
+            provider: "faux",
+            model: "faux"
+        ))
+        #expect(ContextTokenEstimator.estimate(message: signedAssistant) == ContextTokenEstimator.estimate(message: cleanAssistant))
+
+        let plainResult = Message.toolResult(ToolResultMessage(
+            toolCallId: "c1",
+            toolName: "read",
+            content: [.text(TextContent(text: "ok"))]
+        ))
+        let detailedResult = Message.toolResult(ToolResultMessage(
+            toolCallId: "c1",
+            toolName: "read",
+            content: [.text(TextContent(text: "ok", textSignature: String(repeating: "W", count: 2_000)))],
+            details: .object(["diff": .string(String(repeating: "+line\n", count: 2_000))])
+        ))
+        #expect(ContextTokenEstimator.estimate(message: detailedResult) == ContextTokenEstimator.estimate(message: plainResult))
+    }
+
+    @Test("default opportunistic compaction threshold is 60% of window")
+    func defaultOpportunisticThresholdIsSixtyPercent() {
+        let options = AgentCompactionOptions()
+        #expect(!options.isOpportunisticThresholdReached(by: AgentContextUsage(tokens: 200_000, window: 400_000)))
+        #expect(!options.isOpportunisticThresholdReached(by: AgentContextUsage(tokens: 239_999, window: 400_000)))
+        #expect(options.isOpportunisticThresholdReached(by: AgentContextUsage(tokens: 240_000, window: 400_000)))
+    }
 }

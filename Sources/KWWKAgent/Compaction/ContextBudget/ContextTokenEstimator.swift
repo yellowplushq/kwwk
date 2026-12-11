@@ -5,8 +5,12 @@ struct ContextTokenEstimate: Sendable, Equatable {
     let providerReported: Int?
     let locallyEstimated: Int
 
+    /// Mirrors pi / oh-my-pi `estimateContextTokens`: trust the latest valid
+    /// provider usage anchor plus locally estimated trailing messages appended
+    /// after it; fall back to the full local transcript estimate only when no
+    /// valid provider anchor exists yet.
     var effective: Int {
-        max(providerReported ?? 0, locallyEstimated)
+        providerReported ?? locallyEstimated
     }
 }
 
@@ -60,7 +64,6 @@ enum ContextTokenEstimator {
                 switch block {
                 case .text(let text):
                     tokens += estimate(text: text.text)
-                    tokens += estimate(text: text.textSignature ?? "")
                 case .image:
                     tokens += imageTokenAllowance
                 }
@@ -73,30 +76,23 @@ enum ContextTokenEstimator {
                     tokens += 8 + estimate(text: fallback.from.model) + estimate(text: fallback.to.model)
                 case .text(let text):
                     tokens += estimate(text: text.text)
-                    tokens += estimate(text: text.textSignature ?? "")
                 case .thinking(let thinking):
                     tokens += estimate(text: thinking.thinking)
-                    tokens += estimate(text: thinking.thinkingSignature ?? "")
                 case .toolCall(let call):
                     tokens += 8
                     tokens += estimate(text: call.id)
                     tokens += estimate(text: call.name)
                     tokens += estimate(json: call.arguments)
-                    tokens += estimate(text: call.thoughtSignature ?? "")
                 }
             }
 
         case .toolResult(let result):
             tokens += estimate(text: result.toolCallId)
             tokens += estimate(text: result.toolName)
-            if let details = result.details {
-                tokens += estimate(json: details)
-            }
             for block in result.content {
                 switch block {
                 case .text(let text):
                     tokens += estimate(text: text.text)
-                    tokens += estimate(text: text.textSignature ?? "")
                 case .image:
                     tokens += imageTokenAllowance
                 }
@@ -138,8 +134,8 @@ enum ContextTokenEstimator {
     static func latestValidProviderUsage(in messages: [Message], model: Model? = nil) -> Int? {
         let recapTimestamp: Int64? = {
             guard let first = messages.first,
-                  CompactionPlanner.summaryText(from: first) != nil,
-                  case .user(let user) = first else {
+                  case .user(let user) = first,
+                  user.source == .compaction || user.nativeCompaction != nil || CompactionPlanner.summaryText(from: first) != nil else {
                 return nil
             }
             return user.timestamp

@@ -8,8 +8,8 @@ public enum AgentCompactionThreshold: Sendable, Equatable {
     case ratio(Double)
     /// Absolute estimated prompt tokens, independent of the model's window.
     case tokens(Int)
-    /// Fraction of `AgentCompactionOptions.threshold` (for example `2.0 / 3.0`
-    /// of `0.75` = `0.50`). Scales automatically when `threshold` is tuned.
+    /// Fraction of `AgentCompactionOptions.threshold` (for example `0.8`
+    /// of `0.75` = `0.60`). Scales automatically when `threshold` is tuned.
     case fractionOfHard(Double)
 
     func isReached(by usage: AgentContextUsage, hardThreshold: Double? = nil) -> Bool {
@@ -23,7 +23,7 @@ public enum AgentCompactionThreshold: Sendable, Equatable {
             guard fraction.isFinite, fraction > 0,
                   let hard = hardThreshold, hard.isFinite, hard > 0,
                   usage.window > 0 else { return false }
-            return usage.ratio >= hard * fraction
+            return Double(usage.tokens) >= (Double(usage.window) * hard) * fraction
         }
     }
 }
@@ -131,7 +131,7 @@ public struct AgentCompactionOptions: Sendable {
     public var threshold: Double?
 
     /// Lower watermark shared by `coldCacheOnWake` and `idle` compaction
-    /// (default `2/3` of `threshold`, i.e. `50%` when `threshold` is `0.75`).
+    /// (default `4/5` of `threshold`, i.e. `60%` when `threshold` is `0.75`).
     public var opportunisticThreshold: AgentCompactionThreshold
 
     /// Synchronous preflight compaction at `threshold`, plus input-budget
@@ -175,7 +175,7 @@ public struct AgentCompactionOptions: Sendable {
 
     public init(
         threshold: Double? = 0.75,
-        opportunisticThreshold: AgentCompactionThreshold = .fractionOfHard(2.0 / 3.0),
+        opportunisticThreshold: AgentCompactionThreshold = .fractionOfHard(0.8),
         preflight: Bool = true,
         coldCacheOnWake: Bool = false,
         postRun: AgentPostRunCompaction? = nil,
