@@ -671,49 +671,5 @@
         "off": null
       }
     }
-  },
-  "openai": {
-    "$note": "Temporary GPT-6.3 Astra bridge (2026-12-11) until pi adds gpt-6.3-astra to SHORT_CONTEXT_CAPPED_MODEL_IDS, OPENAI_TOOL_SEARCH_MODEL_IDS, OPENAI_MID_CONVO_EFFORT_MODEL_IDS, and OPENAI_MID_CONVO_MODEL_IDS; matches gpt-6.2-astra and omp 94bc2f29. Drop on the next regeneration after pi catches up.",
-    "gpt-6.3-astra": {
-      "compat": {
-        "supportsAdditionalTools": true,
-        "supportsMidConvoEffort": true,
-        "supportsMidConvoSystemMessages": true,
-        "supportsToolSearch": true
-      },
-      "contextWindow": 272000
-    }
-  },
-  "azure": {
-    "$note": "Temporary GPT-6.3 Astra bridge (2026-12-11) until pi adds gpt-6.3-astra to GPT_6_MODEL_IDS and GPT_6_NO_NONE_EFFORT_MODEL_IDS (Azure clones openai without a direct models.dev source, so applyOpenAiFamilyRules supplies its thinkingLevelMap); matches gpt-6.2-astra. Drop after pi catches up.",
-    "gpt-6.3-astra": {
-      "thinkingLevelMap": {
-        "$replace": true,
-        "high": "high",
-        "low": "low",
-        "max": "max",
-        "medium": "medium",
-        "minimal": null,
-        "off": null,
-        "xhigh": "xhigh"
-      }
-    }
-  },
-  "opencode": {
-    "$note": "Temporary GPT-6.3 Astra bridge (2026-12-11) until pi adds gpt-6.3-astra to OPENAI_MID_CONVO_MODEL_IDS and OPENAI_TOOL_SEARCH_MODEL_IDS; matches gpt-6.2-astra. Drop after pi catches up.",
-    "gpt-6.3-astra": {
-      "compat": {
-        "supportsAdditionalTools": true,
-        "supportsMidConvoSystemMessages": true
-      }
-    }
-  },
-  "openrouter": {
-    "$note": "Temporary GPT-6.3 Astra bridge (2026-12-11) until pi adds gpt-6.3-astra to OPENAI_MID_CONVO_MODEL_IDS; matches openai/gpt-6.2-astra. Drop after pi catches up.",
-    "openai/gpt-6.3-astra": {
-      "compat": {
-        "supportsMidConvoSystemMessages": true
-      }
-    }
   }
 }

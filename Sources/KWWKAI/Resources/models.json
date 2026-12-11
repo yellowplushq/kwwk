@@ -9844,7 +9844,7 @@
       "compat" : {
         "supportsOpenAIGrammarTools" : true
       },
-      "contextWindow" : 1050000,
+      "contextWindow" : 272000,
       "cost" : {
         "cacheRead" : 0.4,
         "cacheWrite" : 10,
@@ -27361,6 +27361,61 @@
         "off" : null,
         "xhigh" : "xhigh"
       }
+    },
+    "gpt-6.3-astra" : {
+      "api" : "openai-codex-responses",
+      "baseUrl" : "https:\/\/chatgpt.com\/backend-api",
+      "compat" : {
+        "supportsAdditionalTools" : true,
+        "supportsMidConvoEffort" : true,
+        "supportsMidConvoSystemMessages" : true,
+        "supportsOpenAIGrammarTools" : true,
+        "supportsToolSearch" : true
+      },
+      "contextWindow" : 272000,
+      "cost" : {
+        "cacheRead" : 0.4,
+        "cacheWrite" : 10,
+        "input" : 8,
+        "output" : 40,
+        "tiers" : [
+          {
+            "cacheRead" : 0.8,
+            "cacheWrite" : 20,
+            "input" : 16,
+            "inputTokensAbove" : 272000,
+            "output" : 60
+          }
+        ]
+      },
+      "id" : "gpt-6.3-astra",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "GPT-6.3 Astra",
+      "provider" : "openai-codex",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : "low",
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
     }
   },
   "opencode" : {
@@ -35745,8 +35800,8 @@
       "cost" : {
         "cacheRead" : 0.22,
         "cacheWrite" : 0,
-        "input" : 0.55277,
-        "output" : 1.5439
+        "input" : 0.523832,
+        "output" : 1.5651
       },
       "id" : "deepseek\/deepseek-v4-pro",
       "input" : [
@@ -42142,17 +42197,17 @@
       },
       "contextWindow" : 1050000,
       "cost" : {
-        "cacheRead" : 0.55,
-        "cacheWrite" : 6.875,
-        "input" : 5.5,
-        "output" : 33,
+        "cacheRead" : 0.5,
+        "cacheWrite" : 6.25,
+        "input" : 5,
+        "output" : 30,
         "tiers" : [
           {
-            "cacheRead" : 1.1,
-            "cacheWrite" : 13.75,
-            "input" : 11,
+            "cacheRead" : 1,
+            "cacheWrite" : 12.5,
+            "input" : 10,
             "inputTokensAbove" : 272000,
-            "output" : 49.5
+            "output" : 45
           }
         ]
       },
@@ -45583,10 +45638,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.108,
+        "cacheRead" : 0.102,
         "cacheWrite" : 0,
-        "input" : 0.12,
-        "output" : 0.9
+        "input" : 0.113,
+        "output" : 0.848
       },
       "id" : "qwen\/qwen3.6-35b-a3b",
       "input" : [
