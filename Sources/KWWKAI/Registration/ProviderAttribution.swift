@@ -37,6 +37,7 @@ public enum ProviderAttribution {
         "fireworks": "Fireworks",
         "github-copilot": "GitHub Copilot",
         "google": "Google Gemini",
+        "google-ai-ultra": "Google AI Ultra plan",
         "google-vertex": "Google Vertex AI",
         "groq": "Groq",
         "huggingface": "Hugging Face",

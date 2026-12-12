@@ -213,6 +213,13 @@ package let builtInProviderDirectory: [ProviderDescriptor] = [
         formTitle: nil
     ),
     ProviderDescriptor(
+        storeId: "google-ai-ultra",
+        scope: "google-ai-ultra",
+        catalogKey: "google-ai-ultra",
+        displayName: "Google AI Ultra plan",
+        formTitle: nil
+    ),
+    ProviderDescriptor(
         storeId: "zai",
         scope: "zai",
         catalogKey: "zai",

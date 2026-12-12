@@ -110,6 +110,11 @@ let loginProviders: [LoginEntry] = [
         flow: .oauth
     ),
     LoginEntry(
+        id: GoogleAiUltraOAuth.providerId,
+        display: "Google AI Ultra plan (Gemini 4 on your Google subscription)",
+        flow: .oauth
+    ),
+    LoginEntry(
         id: "zai",
         display: "Z.AI GLM Coding Plan (chat.z.ai sign-in)",
         flow: .oauth

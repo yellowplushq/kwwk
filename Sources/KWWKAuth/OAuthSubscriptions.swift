@@ -117,6 +117,7 @@ public enum OAuthSubscriptions {
         Provider(id: KimiSite.china.id, name: KimiSite.china.name, upkeep: .refreshed),
         Provider(id: KimiSite.global.id, name: KimiSite.global.name, upkeep: .refreshed),
         Provider(id: "xai", name: "Grok", upkeep: .refreshed),
+        Provider(id: GoogleAiUltraOAuth.providerId, name: GoogleAiUltraOAuth.name, upkeep: .refreshed),
         Provider(id: "zai", name: "Z.ai Coding Plan", upkeep: .permanent),
         Provider(id: ZaiSite.china.id, name: "BigModel Coding Plan", upkeep: .permanent),
         Provider(id: "openrouter", name: "OpenRouter", upkeep: .permanent),
@@ -238,6 +239,8 @@ public enum OAuthSubscriptions {
             )
         case "xai":
             return try await OAuthLogin.loginXai(callbacks: callbacks, client: client)
+        case GoogleAiUltraOAuth.providerId:
+            return try await OAuthLogin.loginGoogleAiUltra(callbacks: callbacks, client: client)
         case ZaiSite.global.id:
             return try await OAuthLogin.loginZai(site: .global, callbacks: callbacks, client: client)
         case ZaiSite.china.id:
@@ -282,6 +285,7 @@ public enum OAuthSubscriptions {
         case KimiSite.china.id, KimiSite.global.id:
             return KimiCodingOAuthProvider(site: KimiSite.site(id: providerId)!, identity: kimiIdentity)
         case "xai": return XaiOAuthProvider()
+        case GoogleAiUltraOAuth.providerId: return GoogleAiUltraOAuthProvider()
         default: return nil
         }
     }

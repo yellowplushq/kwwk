@@ -34,6 +34,7 @@ struct ProviderDirectoryTests {
         ("kimi-coding", "kimi-coding", "kimi-coding", "Kimi For Coding", nil),
         ("kimi-coding-ai", "kimi-coding-ai", "kimi-coding-ai", "Kimi For Coding Global", nil),
         ("xai", "xai", "xai", "xAI Grok", nil),
+        ("google-ai-ultra", "google-ai-ultra", "google-ai-ultra", "Google AI Ultra plan", nil),
         ("zai", "zai", "zai", "Z.AI Coding Plan", nil),
         ("zai-coding-cn", "zai-coding-cn", "zai-coding-cn", "Z.AI Coding Plan (China)", "Z.AI API key (China)"),
         ("opencode-go", "opencode-go", "opencode-go", "OpenCode Go", "OpenCode Go API key"),

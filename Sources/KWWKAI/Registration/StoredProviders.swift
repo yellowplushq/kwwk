@@ -225,6 +225,8 @@ public func registerStored(
             modelOverride: modelOverride,
             primeToken: primeToken
         )
+    case GoogleAiUltraOAuth.providerId:
+        return await registerGoogleAiUltra(manager: manager, modelOverride: modelOverride, primeToken: primeToken)
     case "zai", "zai-coding-cn":
         return await registerZai(storeId: storeId, manager: manager, creds: creds, modelOverride: modelOverride)
     case OpenCodePlan.go.id, OpenCodePlan.zen.id:
@@ -662,6 +664,45 @@ private func registerXaiGrok(
         model: model,
         modelLabel: "\(modelId) · xAI Grok",
         authResolver: manager.resolver(for: "xai")
+    )
+}
+
+// MARK: - Google AI Ultra plan (Google OAuth + DPoP)
+
+private func registerGoogleAiUltra(
+    manager: OAuthManager,
+    modelOverride: String? = nil,
+    primeToken: Bool = true
+) async -> ResolvedAuth {
+    let storeId = GoogleAiUltraOAuth.providerId
+    if primeToken {
+        _ = try? await manager.apiKey(for: storeId)
+    }
+    // The plan's access token is a plain Bearer token on the Interactions
+    // API's per-user-quota endpoint; the resolver supplies it per request.
+    await APIRegistry.shared.register(GoogleInteractionsProvider(), scope: storeId)
+
+    let modelId = modelOverride ?? "gemini-4-hydrogen"
+    let catalog = ModelsCatalog.model(provider: storeId, id: modelId)
+    let model = Model(
+        id: modelId,
+        name: catalog?.name ?? modelId,
+        api: GoogleInteractionsProvider.apiName,
+        provider: storeId,
+        baseURL: catalog?.baseURL ?? GoogleInteractionsProvider.defaultBaseURL,
+        reasoning: catalog?.reasoning ?? true,
+        input: catalog?.input ?? [.text, .image],
+        cost: catalog?.cost ?? ModelCost(),
+        contextWindow: catalog?.contextWindow ?? 1_048_576,
+        maxTokens: catalog?.maxTokens ?? 65_536,
+        headers: catalog?.headers,
+        compat: catalog?.compat,
+        thinkingLevelMap: catalog?.thinkingLevelMap
+    )
+    return ResolvedAuth(
+        model: model,
+        modelLabel: "\(modelId) · Google AI Ultra",
+        authResolver: manager.resolver(for: storeId)
     )
 }
 
