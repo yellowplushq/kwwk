@@ -952,10 +952,21 @@ public final class OpenAIResponsesProvider:
             case "response.output_text.delta":
                 if case .int(let outputIndex) = obj["output_index"] ?? .null,
                    case .string(let delta) = obj["delta"] ?? .null {
-                    if let index = state.textIndex(for: outputIndex) {
-                        state.appendText(at: index, text: delta)
-                        out.push(.textDelta(contentIndex: index, delta: delta, partial: state.snapshot()))
+                    let index: Int
+                    if let existing = state.textIndex(for: outputIndex) {
+                        index = existing
+                    } else {
+                        // Some relays stream output_text.delta directly after
+                        // output_item.added without a content_part.added event.
+                        index = state.noteTextPart(outputIndex: outputIndex)
+                        if !emittedStart {
+                            out.push(.start(partial: state.snapshot()))
+                            emittedStart = true
+                        }
+                        out.push(.textStart(contentIndex: index, partial: state.snapshot()))
                     }
+                    state.appendText(at: index, text: delta)
+                    out.push(.textDelta(contentIndex: index, delta: delta, partial: state.snapshot()))
                 }
 
             case "response.reasoning_summary_text.delta",
