@@ -428,6 +428,48 @@ struct OpenAIResponsesParityTests {
             message: "The encrypted content could not be verified.", httpStatus: 500)))
     }
 
+    @Test("empty assistant turns do not replay dangling reasoning items, while text and tool-call turns still do")
+    func emptyAssistantTurnSkipsDanglingReasoningReplay() async throws {
+        let client = ScriptedResponsesClient([.init(body: OpenAIResponsesTests.textSSE)])
+        let toolTurnItem = #"{"type":"reasoning","id":"rs_tool","summary":[],"encrypted_content":"sealed-tool"}"#
+        let toolTurn = Message.assistant(AssistantMessage(
+            content: [
+                .thinking(ThinkingContent(thinking: "", thinkingSignature: toolTurnItem)),
+                .toolCall(ToolCall(id: "call_1", name: "bot_send_message", arguments: .object(["text": .string("hi")])))
+            ],
+            api: Self.codex.api,
+            provider: Self.codex.provider,
+            model: Self.codex.id
+        ))
+        let history: [Message] = [
+            .user(UserMessage(text: "first")),
+            Self.reasoningTurn("sealed-empty", answer: ""),
+            .user(UserMessage(text: "second")),
+            Self.reasoningTurn("sealed-whitespace", answer: "   \n"),
+            .user(UserMessage(text: "third")),
+            Self.reasoningTurn("sealed-text", answer: "real answer"),
+            .user(UserMessage(text: "fourth")),
+            toolTurn,
+            .toolResult(ToolResultMessage(toolCallId: "call_1", toolName: "bot_send_message", content: [.text(TextContent(text: "ok"))], isError: false)),
+            .user(UserMessage(text: "fifth")),
+        ]
+        _ = await Self.run(client, messages: history)
+        let input = try client.input(0)
+        let replayedSeals = input
+            .filter { $0["type"] as? String == "reasoning" }
+            .compactMap { $0["encrypted_content"] as? String }
+        #expect(replayedSeals == ["sealed-text", "sealed-tool"])
+        #expect(Self.types(input) == [
+            "message", // first
+            "message", // second
+            "message", // third
+            "reasoning", "message", // real answer
+            "message", // fourth
+            "reasoning", "function_call", "function_call_output", // tool turn
+            "message", // fifth
+        ])
+    }
+
     @Test("Responses honors sendSessionAffinityHeaders, sessionAffinityFormat, sendsPromptCacheKey, and model.headers")
     func responsesSessionAffinityAndModelHeaders() async throws {
         let client = ScriptedResponsesClient([.init(body: OpenAIResponsesTests.textSSE)])

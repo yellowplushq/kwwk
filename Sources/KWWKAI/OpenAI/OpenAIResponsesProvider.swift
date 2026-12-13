@@ -1671,6 +1671,35 @@ public final class OpenAIResponsesProvider:
                 out.append(.object(["type": .string("message"), "role": .string("user"), "content": .array(parts)]))
 
             case .assistant(let a):
+                // Collect visible text and tool calls first so an empty turn
+                // (e.g. a silent stop that produced only encrypted reasoning)
+                // never replays a dangling reasoning item with no paired output
+                // before the next user message.
+                let textParts: [JSONValue] = a.content.compactMap { block in
+                    guard case .text(let t) = block,
+                          !t.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                    return .object(["type": .string("output_text"), "text": .string(t.text)])
+                }
+                let toolCallItems: [JSONValue] = a.content.compactMap { block in
+                    guard case .toolCall(let tc) = block else { return nil }
+                    let argsString: String = {
+                        if let data = try? JSONSerialization.data(
+                            withJSONObject: anyFromJSONValue(tc.arguments) ?? [:] as Any,
+                            options: [.sortedKeys]
+                        ) {
+                            return String(data: data, encoding: .utf8) ?? "{}"
+                        }
+                        return "{}"
+                    }()
+                    return .object([
+                        "type": .string("function_call"),
+                        "call_id": .string(boundCallId(tc.id)),
+                        "name": .string(tc.name),
+                        "arguments": .string(argsString),
+                    ])
+                }
+                guard !textParts.isEmpty || !toolCallItems.isEmpty else { break }
+
                 // Replay captured encrypted reasoning items so the model keeps
                 // its prior chain-of-thought across turns. Only valid for the
                 // same model/api/provider (encrypted_content is model-bound) and
@@ -1692,10 +1721,6 @@ public final class OpenAIResponsesProvider:
                         out.append(.object(item))
                     }
                 }
-                let textParts: [JSONValue] = a.content.compactMap { block in
-                    guard case .text(let t) = block, !t.text.isEmpty else { return nil }
-                    return .object(["type": .string("output_text"), "text": .string(t.text)])
-                }
                 if !textParts.isEmpty {
                     out.append(.object([
                         "type": .string("message"),
@@ -1703,25 +1728,7 @@ public final class OpenAIResponsesProvider:
                         "content": .array(textParts),
                     ]))
                 }
-                for block in a.content {
-                    if case .toolCall(let tc) = block {
-                        let argsString: String = {
-                            if let data = try? JSONSerialization.data(
-                                withJSONObject: anyFromJSONValue(tc.arguments) ?? [:] as Any,
-                                options: [.sortedKeys]
-                            ) {
-                                return String(data: data, encoding: .utf8) ?? "{}"
-                            }
-                            return "{}"
-                        }()
-                        out.append(.object([
-                            "type": .string("function_call"),
-                            "call_id": .string(boundCallId(tc.id)),
-                            "name": .string(tc.name),
-                            "arguments": .string(argsString),
-                        ]))
-                    }
-                }
+                out.append(contentsOf: toolCallItems)
 
             case .toolResult(let tr):
                 let text = tr.content.compactMap { block -> String? in
