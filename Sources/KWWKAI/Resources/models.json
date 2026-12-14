@@ -19530,10 +19530,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.02504,
+        "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
         "input" : 0.8,
-        "output" : 2.4
+        "output" : 2.5
       },
       "id" : "Amazon-FMR\/Ergo",
       "input" : [
@@ -19766,8 +19766,8 @@
       "cost" : {
         "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0.888188,
-        "output" : 1.5069
+        "input" : 0.82317,
+        "output" : 1.5534
       },
       "id" : "deepseek-ai\/DeepSeek-V4-Pro",
       "input" : [
@@ -19976,10 +19976,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.033750000000000002,
+        "cacheRead" : 0.035880000000000002,
         "cacheWrite" : 0,
-        "input" : 0.067500000000000004,
-        "output" : 0.2025
+        "input" : 0.06164,
+        "output" : 0.2668
       },
       "id" : "google\/gemma-4-26B-A4B-it",
       "input" : [
@@ -20648,10 +20648,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.3,
+        "cacheRead" : 0.15,
         "cacheWrite" : 0,
-        "input" : 0.45,
-        "output" : 3.5
+        "input" : 1.5,
+        "output" : 7.5
       },
       "id" : "moonshotai\/Kimi-K3",
       "input" : [
@@ -20988,8 +20988,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.12,
-        "output" : 0.24
+        "input" : 0.18,
+        "output" : 0.36
       },
       "id" : "Qwen\/Qwen3-14B",
       "input" : [
@@ -22036,9 +22036,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0028,
+        "cacheRead" : 0.040000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.14,
+        "input" : 0.25,
         "output" : 0.28
       },
       "id" : "XiaomiMiMo\/MiMo-V2.6-Flash-RL",
@@ -32464,10 +32464,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0012999999999999999,
+        "cacheRead" : 0.0030000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.025999999999999999,
-        "output" : 0.26
+        "input" : 0.15,
+        "output" : 0.6
       },
       "id" : "~deepseek\/deepseek-flash-latest",
       "input" : [
@@ -32484,7 +32484,7 @@
           }
         }
       },
-      "maxTokens" : 384000,
+      "maxTokens" : 393216,
       "name" : "DeepSeek: DeepSeek Flash Latest",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -32552,10 +32552,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.3,
+        "cacheRead" : 0.017472000000000001,
         "cacheWrite" : 0,
-        "input" : 0.55,
-        "output" : 2
+        "input" : 0.5491200000000001,
+        "output" : 1.64736
       },
       "id" : "~deepseek\/deepseek-pro-latest",
       "input" : [
@@ -35882,8 +35882,8 @@
       "cost" : {
         "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0.84514,
-        "output" : 1.5381
+        "input" : 0.8012,
+        "output" : 1.5687
       },
       "id" : "deepseek\/deepseek-v4-pro",
       "input" : [
@@ -36105,6 +36105,51 @@
       },
       "maxTokens" : 943718,
       "name" : "DeepSeek: DeepSeek V4.1 Flash 1017 (TEE)",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : "none",
+        "xhigh" : null
+      }
+    },
+    "deepseek\/deepseek-v4.1-flash-1214" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "requiresReasoningContentOnAssistantMessages" : true,
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.0030000000000000001,
+        "cacheWrite" : 0,
+        "input" : 0.15,
+        "output" : 0.6
+      },
+      "id" : "deepseek\/deepseek-v4.1-flash-1214",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 393216,
+      "name" : "DeepSeek: DeepSeek V4.1 Flash 1214",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -42279,17 +42324,17 @@
       },
       "contextWindow" : 1050000,
       "cost" : {
-        "cacheRead" : 0.55,
-        "cacheWrite" : 6.875,
-        "input" : 5.5,
-        "output" : 33,
+        "cacheRead" : 0.5,
+        "cacheWrite" : 6.25,
+        "input" : 5,
+        "output" : 30,
         "tiers" : [
           {
-            "cacheRead" : 1.1,
-            "cacheWrite" : 13.75,
-            "input" : 11,
+            "cacheRead" : 1,
+            "cacheWrite" : 12.5,
+            "input" : 10,
             "inputTokensAbove" : 272000,
-            "output" : 49.5
+            "output" : 45
           }
         ]
       },
@@ -45317,10 +45362,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.075999999999999998,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.084000000000000005,
-        "output" : 0.124
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -45720,10 +45765,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.108,
+        "cacheRead" : 0.105,
         "cacheWrite" : 0,
-        "input" : 0.12,
-        "output" : 0.9
+        "input" : 0.117,
+        "output" : 0.878
       },
       "id" : "qwen\/qwen3.6-35b-a3b",
       "input" : [
