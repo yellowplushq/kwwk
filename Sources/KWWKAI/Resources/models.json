@@ -19530,10 +19530,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.025003999999999998,
+        "cacheRead" : 0.02504,
         "cacheWrite" : 0,
-        "input" : 0.76,
-        "output" : 2.28
+        "input" : 0.8,
+        "output" : 2.4
       },
       "id" : "Amazon-FMR\/Ergo",
       "input" : [
@@ -19766,7 +19766,7 @@
       "cost" : {
         "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0.89,
+        "input" : 0.888188,
         "output" : 1.5069
       },
       "id" : "deepseek-ai\/DeepSeek-V4-Pro",
@@ -20304,10 +20304,10 @@
       },
       "contextWindow" : 131072,
       "cost" : {
-        "cacheRead" : 0.029999999999999999,
+        "cacheRead" : 0.02,
         "cacheWrite" : 0,
-        "input" : 0.25,
-        "output" : 1.1
+        "input" : 0.13,
+        "output" : 0.9
       },
       "id" : "meta-models\/Muse-Glimmer-30B",
       "input" : [
@@ -20465,10 +20465,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.029999999999999999,
+        "cacheRead" : 0.0074999999999999997,
         "cacheWrite" : 0,
-        "input" : 0.12,
-        "output" : 0.53
+        "input" : 0.089999999999999997,
+        "output" : 0.45
       },
       "id" : "MiniMaxAI\/MiniMax-M3.1-Flash",
       "input" : [
@@ -20818,8 +20818,8 @@
       "cost" : {
         "cacheRead" : 0.0050000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.025000000000000001,
-        "output" : 0.1
+        "input" : 0.02,
+        "output" : 0.089999999999999997
       },
       "id" : "nvidia\/NVIDIA-Nemotron-3.5-Lightning-30B-A3B-BF16",
       "input" : [
@@ -22036,10 +22036,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.029999999999999999,
+        "cacheRead" : 0.0028,
         "cacheWrite" : 0,
-        "input" : 0.25,
-        "output" : 0.27
+        "input" : 0.14,
+        "output" : 0.28
       },
       "id" : "XiaomiMiMo\/MiMo-V2.6-Flash-RL",
       "input" : [
@@ -22273,7 +22273,7 @@
         "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
         "input" : 0.0356,
-        "output" : 0.078399999999999997
+        "output" : 0.081500000000000003
       },
       "id" : "zai-org\/GLM-5.3-Flash",
       "input" : [
@@ -32552,10 +32552,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.017472000000000001,
+        "cacheRead" : 0.3,
         "cacheWrite" : 0,
-        "input" : 0.5491200000000001,
-        "output" : 1.64736
+        "input" : 0.55,
+        "output" : 2
       },
       "id" : "~deepseek\/deepseek-pro-latest",
       "input" : [
@@ -32885,7 +32885,7 @@
       "cost" : {
         "cacheRead" : 0.18,
         "cacheWrite" : 0,
-        "input" : 0.253,
+        "input" : 0.21,
         "output" : 8.1
       },
       "id" : "~moonshotai\/kimi-pro-latest",
@@ -33373,6 +33373,39 @@
       },
       "maxTokens" : 943718,
       "name" : "Z.ai: GLM Latest",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
+    "~z-ai\/glm-latest:free" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "id" : "~z-ai\/glm-latest:free",
+      "input" : [
+        "text"
+      ],
+      "maxTokens" : 943718,
+      "name" : "Z.ai: GLM Latest (free)",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -35849,8 +35882,8 @@
       "cost" : {
         "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0.89,
-        "output" : 1.5069
+        "input" : 0.84514,
+        "output" : 1.5381
       },
       "id" : "deepseek\/deepseek-v4-pro",
       "input" : [
@@ -35915,10 +35948,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0041999999999999997,
+        "cacheRead" : 0.017999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.14,
-        "output" : 0.42
+        "input" : 0.050000000000000003,
+        "output" : 0.48
       },
       "id" : "deepseek\/deepseek-v4.1-flash",
       "input" : [
@@ -35935,7 +35968,7 @@
           }
         }
       },
-      "maxTokens" : 393216,
+      "maxTokens" : 943718,
       "name" : "DeepSeek: DeepSeek V4.1 Flash",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -37711,10 +37744,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.033750000000000002,
+        "cacheRead" : 0.044999999999999998,
         "cacheWrite" : 0,
-        "input" : 0.067500000000000004,
-        "output" : 0.2025
+        "input" : 0.089999999999999997,
+        "output" : 0.27
       },
       "id" : "google\/gemma-4-26b-a4b-it",
       "input" : [
@@ -38477,10 +38510,10 @@
       },
       "contextWindow" : 131072,
       "cost" : {
-        "cacheRead" : 0.040000000000000001,
+        "cacheRead" : 0.02,
         "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 1.2
+        "input" : 0.13,
+        "output" : 0.9
       },
       "id" : "meta\/muse-glimmer-30b",
       "input" : [
@@ -38497,7 +38530,7 @@
           }
         }
       },
-      "maxTokens" : 16384,
+      "maxTokens" : 117964,
       "name" : "Meta: Muse Glimmer 30B",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -39880,7 +39913,7 @@
       "cost" : {
         "cacheRead" : 0.18,
         "cacheWrite" : 0,
-        "input" : 0.253,
+        "input" : 0.21,
         "output" : 8.1
       },
       "id" : "moonshotai\/kimi-k3.1-pro",
@@ -40148,10 +40181,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.01,
+        "cacheRead" : 0.0050000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.050000000000000003,
-        "output" : 0.16
+        "input" : 0.02,
+        "output" : 0.089999999999999997
       },
       "id" : "nvidia\/nemotron-3.5-lightning",
       "input" : [
@@ -45284,10 +45317,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.076499999999999999,
+        "cacheRead" : 0.075999999999999998,
         "cacheWrite" : 0,
-        "input" : 0.085000000000000006,
-        "output" : 0.125
+        "input" : 0.084000000000000005,
+        "output" : 0.124
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -45617,10 +45650,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.094619999999999996,
+        "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.249,
-        "output" : 2.43
+        "input" : 0.32,
+        "output" : 3.2
       },
       "id" : "qwen\/qwen3.6-27b",
       "input" : [
@@ -45637,7 +45670,7 @@
           }
         }
       },
-      "maxTokens" : 65536,
+      "maxTokens" : 81920,
       "name" : "Qwen: Qwen3.6 27B",
       "provider" : "openrouter",
       "reasoning" : true
@@ -45687,10 +45720,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.105,
+        "cacheRead" : 0.108,
         "cacheWrite" : 0,
-        "input" : 0.117,
-        "output" : 0.878
+        "input" : 0.12,
+        "output" : 0.9
       },
       "id" : "qwen\/qwen3.6-35b-a3b",
       "input" : [
@@ -45885,17 +45918,17 @@
       },
       "contextWindow" : 1000000,
       "cost" : {
-        "cacheRead" : 0.0448,
-        "cacheWrite" : 0.2752,
-        "input" : 0.2208,
-        "output" : 0.8808,
+        "cacheRead" : 0.064000000000000001,
+        "cacheWrite" : 0.4,
+        "input" : 0.32,
+        "output" : 1.28,
         "tiers" : [
           {
-            "cacheRead" : 0.1328,
-            "cacheWrite" : 0.8256,
-            "input" : 0.6608000000000001,
+            "cacheRead" : 0.192,
+            "cacheWrite" : 1.2,
+            "input" : 0.96,
             "inputTokensAbove" : 256000,
-            "output" : 2.6408
+            "output" : 3.84
           }
         ]
       },
@@ -45995,12 +46028,12 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 262144,
+      "contextWindow" : 1000000,
       "cost" : {
-        "cacheRead" : 0.017999999999999999,
+        "cacheRead" : 0.1,
         "cacheWrite" : 0,
-        "input" : 0.040000000000000001,
-        "output" : 1.35
+        "input" : 0.45,
+        "output" : 3
       },
       "id" : "qwen\/qwen3.8-27b",
       "input" : [
@@ -46017,7 +46050,7 @@
           }
         }
       },
-      "maxTokens" : 65536,
+      "maxTokens" : 900000,
       "name" : "Qwen: Qwen3.8 27B",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -46534,16 +46567,16 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.040000000000000001,
+        "cacheRead" : 0.050000000000000003,
         "cacheWrite" : 0,
-        "input" : 0.3,
+        "input" : 0.25,
         "output" : 1
       },
       "id" : "reflection\/beam-1.0-501b-a23b",
       "input" : [
         "text"
       ],
-      "maxTokens" : 943718,
+      "maxTokens" : 131072,
       "name" : "Reflection: Beam 1.0 501B A23B",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -47055,10 +47088,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.012,
+        "cacheRead" : 0.014999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.059999999999999998,
-        "output" : 0.24
+        "input" : 0.074999999999999997,
+        "output" : 0.3
       },
       "id" : "thinkingmachines\/inkling-2-mini",
       "input" : [
@@ -47075,7 +47108,7 @@
           }
         }
       },
-      "maxTokens" : 65536,
+      "maxTokens" : 943718,
       "name" : "Thinking Machines: Inkling 2 Mini",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -48106,10 +48139,10 @@
       },
       "contextWindow" : 202752,
       "cost" : {
-        "cacheRead" : 0.080000000000000002,
+        "cacheRead" : 0.11,
         "cacheWrite" : 0,
-        "input" : 0.4,
-        "output" : 1.75
+        "input" : 0.6,
+        "output" : 2.2
       },
       "id" : "z-ai\/glm-4.7",
       "input" : [
@@ -48202,10 +48235,10 @@
       },
       "contextWindow" : 202752,
       "cost" : {
-        "cacheRead" : 0.17446,
+        "cacheRead" : 0.26,
         "cacheWrite" : 0,
-        "input" : 0.9394,
-        "output" : 2.9524
+        "input" : 1.4,
+        "output" : 4.4
       },
       "id" : "z-ai\/glm-5.1",
       "input" : [
@@ -48580,6 +48613,39 @@
       ],
       "maxTokens" : 943717,
       "name" : "Z.ai: GLM 5.3 (batch)",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
+    "z-ai\/glm-5.3:free" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "id" : "z-ai\/glm-5.3:free",
+      "input" : [
+        "text"
+      ],
+      "maxTokens" : 943718,
+      "name" : "Z.ai: GLM 5.3 (free)",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -63292,10 +63358,10 @@
       },
       "contextWindow" : 4194304,
       "cost" : {
-        "cacheRead" : 0,
+        "cacheRead" : 0.01,
         "cacheWrite" : 0,
-        "input" : 0,
-        "output" : 0
+        "input" : 0.1,
+        "output" : 0.5
       },
       "id" : "subquadratic\/subq-savant-1.4",
       "input" : [
