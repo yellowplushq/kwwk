@@ -19578,6 +19578,28 @@
       "provider" : "huggingface",
       "reasoning" : false
     },
+    "CohereLabs\/c4ai-command-r-08-2024" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/router.huggingface.co\/v1",
+      "compat" : {
+        "supportsStrictMode" : true
+      },
+      "contextWindow" : 128000,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0.15,
+        "output" : 0.6
+      },
+      "id" : "CohereLabs\/c4ai-command-r-08-2024",
+      "input" : [
+        "text"
+      ],
+      "maxTokens" : 4000,
+      "name" : "Command R",
+      "provider" : "huggingface",
+      "reasoning" : false
+    },
     "CohereLabs\/c4ai-command-r-plus-08-2024" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/router.huggingface.co\/v1",
@@ -19705,12 +19727,12 @@
       "compat" : {
         "supportsStrictMode" : true
       },
-      "contextWindow" : 163840,
+      "contextWindow" : 131072,
       "cost" : {
-        "cacheRead" : 0.13,
+        "cacheRead" : 0.1,
         "cacheWrite" : 0,
-        "input" : 0.26,
-        "output" : 0.38
+        "input" : 0.9,
+        "output" : 1.6
       },
       "id" : "deepseek-ai\/DeepSeek-V3.2",
       "input" : [
@@ -19833,9 +19855,9 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.22,
+        "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0.625448,
+        "input" : 0.888188,
         "output" : 1.5075
       },
       "id" : "deepseek-ai\/DeepSeek-V4-Pro",
@@ -20087,10 +20109,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.038249999999999999,
+        "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.076499999999999999,
-        "output" : 0.2295
+        "input" : 0.059999999999999998,
+        "output" : 0.26
       },
       "id" : "google\/gemma-4-26B-A4B-it",
       "input" : [
@@ -21394,10 +21416,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.076499999999999999,
+        "cacheRead" : 0.069000000000000006,
         "cacheWrite" : 0,
-        "input" : 0.085000000000000006,
-        "output" : 0.125
+        "input" : 0.075999999999999998,
+        "output" : 0.112
       },
       "id" : "Qwen\/Qwen3.5-9B",
       "input" : [
@@ -22381,10 +22403,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.029999999999999999,
+        "cacheRead" : 0.041000000000000002,
         "cacheWrite" : 0,
-        "input" : 0.0356,
-        "output" : 0.081500000000000003
+        "input" : 0.042000000000000003,
+        "output" : 0.184
       },
       "id" : "zai-org\/GLM-5.3-Flash",
       "input" : [
@@ -28405,7 +28427,7 @@
         }
       },
       "maxTokens" : 384000,
-      "name" : "DeepSeek V4.1 Flash",
+      "name" : "DeepSeek V4.1 Flash 1214",
       "provider" : "opencode",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -28450,7 +28472,7 @@
         }
       },
       "maxTokens" : 384000,
-      "name" : "DeepSeek V4.1 Flash Fast",
+      "name" : "DeepSeek V4.1 Flash 1214 Fast",
       "provider" : "opencode",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -28495,7 +28517,7 @@
         }
       },
       "maxTokens" : 32000,
-      "name" : "DeepSeek V4.1 Flash Free",
+      "name" : "DeepSeek V4.1 Flash 1214 Free",
       "provider" : "opencode",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -28540,7 +28562,7 @@
         }
       },
       "maxTokens" : 384000,
-      "name" : "DeepSeek V4.1 Flash Ultra Fast",
+      "name" : "DeepSeek V4.1 Flash 1214 Ultra Fast",
       "provider" : "opencode",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -32762,10 +32784,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0044999999999999997,
+        "cacheRead" : 0.0030000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.017999999999999999,
-        "output" : 0.3
+        "input" : 0.15,
+        "output" : 0.6
       },
       "id" : "~deepseek\/deepseek-flash-latest",
       "input" : [
@@ -32782,7 +32804,7 @@
           }
         }
       },
-      "maxTokens" : 943718,
+      "maxTokens" : 393216,
       "name" : "DeepSeek: DeepSeek Flash Latest",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -36426,10 +36448,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0044999999999999997,
+        "cacheRead" : 0.0030000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.017999999999999999,
-        "output" : 0.3
+        "input" : 0.15,
+        "output" : 0.6
       },
       "id" : "deepseek\/deepseek-v4.1-flash-1214",
       "input" : [
@@ -36446,7 +36468,7 @@
           }
         }
       },
-      "maxTokens" : 943718,
+      "maxTokens" : 393216,
       "name" : "DeepSeek: DeepSeek V4.1 Flash 1214",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -38369,41 +38391,6 @@
       ],
       "maxTokens" : 32768,
       "name" : "inclusionAI: Ling 3.0 Flash",
-      "provider" : "openrouter",
-      "reasoning" : true
-    },
-    "inclusionai\/ling-3.0-flash-vl" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 131072,
-      "cost" : {
-        "cacheRead" : 0.012,
-        "cacheWrite" : 0,
-        "input" : 0.059999999999999998,
-        "output" : 0.18
-      },
-      "id" : "inclusionai\/ling-3.0-flash-vl",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 32768,
-      "name" : "inclusionAI: Ling 3.0 Flash VL",
       "provider" : "openrouter",
       "reasoning" : true
     },
@@ -45692,10 +45679,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.068000000000000005,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.074999999999999997,
-        "output" : 0.111
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -46095,10 +46082,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.105,
+        "cacheRead" : 0.1,
         "cacheWrite" : 0,
-        "input" : 0.117,
-        "output" : 0.878
+        "input" : 0.111,
+        "output" : 0.835
       },
       "id" : "qwen\/qwen3.6-35b-a3b",
       "input" : [
@@ -48515,10 +48502,10 @@
       },
       "contextWindow" : 202752,
       "cost" : {
-        "cacheRead" : 0.11,
+        "cacheRead" : 0.080000000000000002,
         "cacheWrite" : 0,
-        "input" : 0.6,
-        "output" : 2.2
+        "input" : 0.4,
+        "output" : 1.75
       },
       "id" : "z-ai\/glm-4.7",
       "input" : [
