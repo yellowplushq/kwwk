@@ -547,6 +547,13 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
                                 "source": ["bytes": i.data],
                             ],
                         ])
+                    case .audio(let a):
+                        parts.append([
+                            "audio": [
+                                "format": AudioNormalizer.inputAudioFormat(forMimeType: a.mimeType),
+                                "source": ["bytes": a.data],
+                            ],
+                        ])
                     }
                 }
                 if parts.isEmpty { parts.append(["text": emptyTextPlaceholder]) }
@@ -647,6 +654,8 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
                         "source": ["bytes": i.data],
                     ],
                 ])
+            case .audio(let a):
+                content.append(["text": "(audio omitted: \(a.mimeType))"])
             }
         }
         if content.isEmpty { content.append(["text": emptyTextPlaceholder]) }

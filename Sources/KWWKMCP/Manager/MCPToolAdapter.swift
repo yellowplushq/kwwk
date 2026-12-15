@@ -353,6 +353,7 @@ public enum MCPToolAdapter {
             switch block {
             case .text(let text): return total + (text.text.count + 3) / 4
             case .image: return total + imageTokens
+            case .audio(let audio): return total + max(imageTokens, audio.data.utf8.count / 128)
             }
         }
     }
@@ -368,6 +369,7 @@ public enum MCPToolAdapter {
         var budget = maxTokens * 4
         var kept: [ToolResultBlock] = []
         var omittedImages: [(data: String, mimeType: String)] = []
+        var omittedAudioCount = 0
         var allText: [String] = []
         var shownCharacters = 0
         var totalCharacters = 0
@@ -389,11 +391,22 @@ public enum MCPToolAdapter {
                 } else {
                     omittedImages.append((image.data, image.mimeType))
                 }
+            case .audio(let audio):
+                let audioCost = max(options.imageTokens, audio.data.utf8.count / 128) * 4
+                if budget >= audioCost {
+                    budget -= audioCost
+                    kept.append(block)
+                } else {
+                    omittedAudioCount += 1
+                }
             }
         }
         var note = "[MCP result over the size limit: showing \(shownCharacters) of \(totalCharacters) characters"
         if !omittedImages.isEmpty {
             note += ", \(omittedImages.count) image\(omittedImages.count == 1 ? "" : "s") left out"
+        }
+        if omittedAudioCount > 0 {
+            note += ", \(omittedAudioCount) audio clip\(omittedAudioCount == 1 ? "" : "s") left out"
         }
         // Images already saved as files need no second copy in the spill;
         // their paths may have been cut with the text, so list them again.
@@ -428,9 +441,7 @@ public enum MCPToolAdapter {
         case .image(let data, let mimeType):
             return imageBlocks(data: data, mimeType: mimeType, label: "Image", savedAt: location)
         case .audio(let data, let mimeType):
-            return [.text(TextContent(
-                text: "[Audio content (\(mimeType), \(formatSize(byteCount(data))))\(outcome(location))]"
-            ))]
+            return audioBlocks(data: data, mimeType: mimeType, label: "Audio", savedAt: location)
         case .resource(let uri, let mimeType, let text, let blob):
             if let text {
                 return [.text(TextContent(text: text))]
@@ -477,6 +488,24 @@ public enum MCPToolAdapter {
         return blocks
     }
 
+    private static func audioBlocks(
+        data: String,
+        mimeType: String,
+        label: String,
+        savedAt location: String?
+    ) -> [ToolResultBlock] {
+        guard isSupportedAudio(mimeType), !data.isEmpty else {
+            return [.text(TextContent(
+                text: "[\(label) content (\(mimeType), \(formatSize(byteCount(data))))\(outcome(location))]"
+            ))]
+        }
+        var blocks: [ToolResultBlock] = [.audio(AudioContent(data: data, mimeType: mimeType))]
+        if let location {
+            blocks.append(.text(TextContent(text: "[\(label) saved at \(location)]")))
+        }
+        return blocks
+    }
+
     private static func outcome(_ location: String?) -> String {
         location.map { " saved at \($0)" } ?? " omitted"
     }
@@ -489,6 +518,21 @@ public enum MCPToolAdapter {
     static func isViewableImage(_ mimeType: String) -> Bool {
         let type = mediaType(mimeType)
         return ["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp"].contains(type)
+    }
+
+    /// Audio types supported for inline model audio input.
+    static func isSupportedAudio(_ mimeType: String) -> Bool {
+        let type = mediaType(mimeType)
+        return [
+            "audio/wav", "audio/x-wav", "audio/wave",
+            "audio/mpeg", "audio/mp3",
+            "audio/ogg", "audio/opus",
+            "audio/flac", "audio/x-flac",
+            "audio/aac", "audio/x-aac",
+            "audio/mp4", "audio/m4a", "audio/x-m4a",
+            "audio/aiff", "audio/x-aiff",
+            "audio/webm",
+        ].contains(type)
     }
 
     static func isTextMimeType(_ mimeType: String?) -> Bool {

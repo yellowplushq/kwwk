@@ -140,6 +140,7 @@ enum CursorRequestBuilder {
             switch block {
             case .text(let t): return t.text
             case .image(let i): return "[\(i.mimeType) image]"
+            case .audio(let a): return "[\(a.mimeType) audio]"
             }
         }.joined(separator: "\n")
     }

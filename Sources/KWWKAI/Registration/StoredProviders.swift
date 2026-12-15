@@ -691,7 +691,7 @@ private func registerGoogleAiUltra(
         provider: storeId,
         baseURL: catalog?.baseURL ?? GoogleInteractionsProvider.defaultBaseURL,
         reasoning: catalog?.reasoning ?? true,
-        input: catalog?.input ?? [.text, .image],
+        input: catalog?.input ?? [.text, .image, .audio],
         cost: catalog?.cost ?? ModelCost(),
         contextWindow: catalog?.contextWindow ?? 1_048_576,
         maxTokens: catalog?.maxTokens ?? 65_536,

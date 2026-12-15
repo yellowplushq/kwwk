@@ -138,11 +138,11 @@ struct MCPProtocolTests {
             if case .text(let text) = block { return text.text } else { return nil }
         }
         #expect(texts[0] == "hello")
-        #expect(texts[1] == "[Audio content (audio/wav, 2 B) omitted]")
-        #expect(texts[2] == "[Resource file:///a \"a\": the a]")
-        #expect(texts[3] == "[Binary resource file:///b (application/octet-stream, 2 B)]")
-        #expect(texts[4] == "{}")
+        #expect(texts[1] == "[Resource file:///a \"a\": the a]")
+        #expect(texts[2] == "[Binary resource file:///b (application/octet-stream, 2 B)]")
+        #expect(texts[3] == "{}")
         #expect(converted.content.contains(.image(ImageContent(data: "aGk=", mimeType: "image/jpeg"))))
+        #expect(converted.content.contains(.audio(AudioContent(data: "aGk=", mimeType: "audio/wav"))))
         #expect(converted.details?["server"] == "s")
     }
 

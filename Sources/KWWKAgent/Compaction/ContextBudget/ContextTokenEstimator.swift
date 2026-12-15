@@ -66,6 +66,9 @@ enum ContextTokenEstimator {
                     tokens += estimate(text: text.text)
                 case .image:
                     tokens += imageTokenAllowance
+                case .audio(let audio):
+                    // Audio consumes roughly 32 tokens/sec on Gemini; scale conservatively with payload size.
+                    tokens += max(imageTokenAllowance, audio.data.utf8.count / 128)
                 }
             }
 
@@ -95,6 +98,9 @@ enum ContextTokenEstimator {
                     tokens += estimate(text: text.text)
                 case .image:
                     tokens += imageTokenAllowance
+                case .audio(let audio):
+                    // Audio consumes roughly 32 tokens/sec on Gemini; scale conservatively with payload size.
+                    tokens += max(imageTokenAllowance, audio.data.utf8.count / 128)
                 }
             }
         }

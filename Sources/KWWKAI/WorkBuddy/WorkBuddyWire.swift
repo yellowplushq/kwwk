@@ -114,6 +114,12 @@ enum WorkBuddyWire {
                     .map { String(format: "%02x", $0) }
                     .joined()
                 return "[image:\(digest)]"
+            case .audio(let audio):
+                let digest = SHA256.hash(data: Data(audio.data.utf8))
+                    .prefix(4)
+                    .map { String(format: "%02x", $0) }
+                    .joined()
+                return "[audio:\(digest)]"
             }
         }.joined()
     }

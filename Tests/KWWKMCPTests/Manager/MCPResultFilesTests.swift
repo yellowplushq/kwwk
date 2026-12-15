@@ -70,12 +70,14 @@ struct MCPResultFilesTests {
         )
         let lines = texts(converted)
         #expect(lines.contains("[Image (image/svg+xml, 6 B) saved at /files/s-t-1]"))
-        #expect(lines.contains("[Audio content (audio/wav, 3 B) saved at /files/s-t-2]"))
+        #expect(lines.contains("[Audio saved at /files/s-t-2]"))
         #expect(lines.contains("[Binary resource file:///spec.pdf (application/pdf, 8 B) saved at /files/s-t-3]"))
         #expect(lines.contains("[Image resource file:///a.png saved at /files/s-t-4]"))
         // Only the PNG reaches the model as an image; the SVG would be refused.
         let images = converted.content.filter { if case .image = $0 { return true } else { return false } }
+        let audios = converted.content.filter { if case .audio = $0 { return true } else { return false } }
         #expect(images.count == 1)
+        #expect(audios.count == 1)
         #expect(files.saved.map(\.mimeType) == ["image/svg+xml", "audio/wav", "application/pdf", "image/png"])
     }
 
@@ -106,6 +108,7 @@ struct MCPResultFilesTests {
             .image(data: Self.png, mimeType: "image/png"),
             .image(data: "PHN2Zy8+", mimeType: "image/svg+xml"),
             .audio(data: "AAAA", mimeType: "audio/wav"),
+            .audio(data: "AAAA", mimeType: "audio/x-unsupported"),
         ])
         let converted = try await MCPToolAdapter.convert(
             server: "s",
@@ -113,10 +116,11 @@ struct MCPResultFilesTests {
             result: result,
             options: MCPResultOptions(spill: nil, files: nil)
         )
-        #expect(converted.content.count == 3)
+        #expect(converted.content.count == 4)
+        #expect(converted.content.contains(.audio(AudioContent(data: "AAAA", mimeType: "audio/wav"))))
         #expect(texts(converted) == [
             "[Image (image/svg+xml, 6 B) omitted]",
-            "[Audio content (audio/wav, 3 B) omitted]",
+            "[Audio content (audio/x-unsupported, 3 B) omitted]",
         ])
     }
 

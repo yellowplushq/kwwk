@@ -99,15 +99,18 @@ public enum RuntimeError: Error, LocalizedError, Sendable, Equatable {
 /// Per-prompt options handed to `RuntimeSession.sendPrompt(_:options:)`.
 public struct RuntimePromptOptions: Sendable, Hashable {
     public var images: [ImageContent]
+    public var audios: [AudioContent]
     public var metadata: [String: JSONValue]
     public var timeoutMs: Int?
 
     public init(
         images: [ImageContent] = [],
+        audios: [AudioContent] = [],
         metadata: [String: JSONValue] = [:],
         timeoutMs: Int? = nil
     ) {
         self.images = images
+        self.audios = audios
         self.metadata = metadata
         self.timeoutMs = timeoutMs
     }

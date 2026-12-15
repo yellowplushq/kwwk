@@ -267,18 +267,22 @@ public final class GoogleInteractionsProvider: APIProvider, @unchecked Sendable 
                 let text = tr.content.compactMap { block -> String? in
                     if case .text(let t) = block { return t.text } else { return nil }
                 }.joined(separator: "\n")
-                let images: [[String: Any]] = tr.content.compactMap { block in
-                    if case .image(let i) = block { return convertContent(.image(i)) } else { return nil }
+                let media: [[String: Any]] = tr.content.compactMap { block in
+                    switch block {
+                    case .image(let i): return convertContent(.image(i))
+                    case .audio(let a): return convertContent(.audio(a))
+                    case .text: return nil
+                    }
                 }
                 var step: [String: Any] = [
                     "type": "function_result",
                     "call_id": tr.toolCallId,
                     "name": tr.toolName,
                 ]
-                if images.isEmpty {
+                if media.isEmpty {
                     step["result"] = text
                 } else {
-                    step["result"] = (text.isEmpty ? [] : [["type": "text", "text": text]]) + images
+                    step["result"] = (text.isEmpty ? [] : [["type": "text", "text": text]]) + media
                 }
                 if tr.isError { step["is_error"] = true }
                 steps.append(step)
@@ -302,6 +306,7 @@ public final class GoogleInteractionsProvider: APIProvider, @unchecked Sendable 
         switch block {
         case .text(let t): return ["type": "text", "text": t.text]
         case .image(let i): return ["type": "image", "mime_type": i.mimeType, "data": i.data]
+        case .audio(let a): return ["type": "audio", "mime_type": a.mimeType, "data": a.data]
         }
     }
 }

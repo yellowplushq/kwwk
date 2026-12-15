@@ -727,6 +727,7 @@ private func userText(_ user: UserMessage) -> String {
         switch block {
         case .text(let text): return text.text
         case .image: return "[image]"
+        case .audio: return "[audio]"
         }
     }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
 }
@@ -736,6 +737,7 @@ private func toolResultText(_ result: ToolResultMessage) -> String {
         switch block {
         case .text(let text): return text.text
         case .image: return "[image]"
+        case .audio: return "[audio]"
         }
     }.joined(separator: "\n")
 }

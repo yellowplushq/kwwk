@@ -619,6 +619,13 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
                                 "data": i.data,
                             ],
                         ]
+                    case .audio(let a):
+                        return [
+                            "inlineData": [
+                                "mimeType": a.mimeType,
+                                "data": a.data,
+                            ],
+                        ]
                     }
                 }
                 out.append(["role": "user", "parts": parts])
@@ -701,20 +708,45 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
                         if case .image(let i) = $0 { return i } else { return nil }
                     }
                     : []
+                let audios: [AudioContent] = model.input.contains(.audio)
+                    ? tr.content.compactMap {
+                        if case .audio(let a) = $0 { return a } else { return nil }
+                    }
+                    : []
                 let hasImages = !images.isEmpty
+                let hasAudios = !audios.isEmpty
+                let hasMedia = hasImages || hasAudios
                 let multimodal = supportsMultimodalFunctionResponse(model.id)
-                let responseValue = !text.isEmpty
-                    ? text
-                    : (hasImages ? "(see attached image)" : "")
-                let imageParts: [[String: Any]] = images.map {
-                    ["inlineData": ["mimeType": $0.mimeType, "data": $0.data]]
+                let responseValue: String
+                if !text.isEmpty {
+                    responseValue = text
+                } else if hasImages && hasAudios {
+                    responseValue = "(see attached media)"
+                } else if hasImages {
+                    responseValue = "(see attached image)"
+                } else if hasAudios {
+                    responseValue = "(see attached audio)"
+                } else {
+                    responseValue = ""
+                }
+                let mediaParts: [[String: Any]] = tr.content.compactMap { block in
+                    switch block {
+                    case .text:
+                        return nil
+                    case .image(let i):
+                        guard model.input.contains(.image) else { return nil }
+                        return ["inlineData": ["mimeType": i.mimeType, "data": i.data]]
+                    case .audio(let a):
+                        guard model.input.contains(.audio) else { return nil }
+                        return ["inlineData": ["mimeType": a.mimeType, "data": a.data]]
+                    }
                 }
 
                 var fnResp: [String: Any] = ["name": tr.toolName]
                 fnResp["response"] = tr.isError
                     ? ["error": responseValue]
                     : ["output": responseValue]
-                if hasImages && multimodal { fnResp["parts"] = imageParts }
+                if hasMedia && multimodal { fnResp["parts"] = mediaParts }
                 // A result names its call only by the id the call went with;
                 // an id its call never had is one Gemini can't pair.
                 if sentIds.contains(tr.toolCallId)
@@ -737,11 +769,12 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
                     out.append(["role": "user", "parts": [fnPart]])
                 }
 
-                // Non-multimodal models receive images as a separate user turn.
-                if hasImages && !multimodal {
+                // Non-multimodal models receive media as a separate user turn.
+                if hasMedia && !multimodal {
+                    let label = hasImages && !hasAudios ? "Tool result image:" : (hasAudios && !hasImages ? "Tool result audio:" : "Tool result media:")
                     out.append([
                         "role": "user",
-                        "parts": [["text": "Tool result image:"]] + imageParts,
+                        "parts": [["text": label]] + mediaParts,
                     ])
                 }
             }

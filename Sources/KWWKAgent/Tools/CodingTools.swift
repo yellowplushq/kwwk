@@ -43,6 +43,13 @@ public protocol ReadOperations: Sendable {
     func readFile(_ absolutePath: String) async throws -> Data
     func access(_ absolutePath: String) async throws
     func detectImageMimeType(_ absolutePath: String) async throws -> String?
+    func detectAudioMimeType(_ absolutePath: String) async throws -> String?
+}
+
+public extension ReadOperations {
+    func detectAudioMimeType(_ absolutePath: String) async throws -> String? {
+        nil
+    }
 }
 
 public protocol WriteOperations: Sendable {

@@ -3,6 +3,7 @@ import Foundation
 public enum InputModality: String, Codable, Sendable, Hashable {
     case text
     case image
+    case audio
 }
 
 public struct ModelCostTier: Codable, Sendable, Hashable {

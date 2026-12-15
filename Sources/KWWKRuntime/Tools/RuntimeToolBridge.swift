@@ -95,6 +95,8 @@ public enum RuntimeToolBridge {
                 blocks.append(.text(text.text))
             case .image(let image):
                 blocks.append(.image(data: image.data, mimeType: image.mimeType))
+            case .audio(let audio):
+                blocks.append(.audio(data: audio.data, mimeType: audio.mimeType))
             }
         }
         return MCPCallToolResult(

@@ -240,9 +240,7 @@
         "cacheWrite": 0
       },
       "id": "glm-4.5",
-      "input": [
-        "text"
-      ],
+      "input": ["text"],
       "maxTokens": 98304,
       "name": "GLM-4.5",
       "provider": "zai",
@@ -268,9 +266,7 @@
         "cacheWrite": 0
       },
       "id": "glm-4.5-air",
-      "input": [
-        "text"
-      ],
+      "input": ["text"],
       "maxTokens": 98304,
       "name": "GLM-4.5 Air",
       "provider": "zai",
@@ -296,9 +292,7 @@
         "cacheWrite": 0
       },
       "id": "glm-4.6",
-      "input": [
-        "text"
-      ],
+      "input": ["text"],
       "maxTokens": 131072,
       "name": "GLM-4.6",
       "provider": "zai",
@@ -324,9 +318,7 @@
         "cacheWrite": 0
       },
       "id": "glm-5",
-      "input": [
-        "text"
-      ],
+      "input": ["text"],
       "maxTokens": 131072,
       "name": "GLM-5",
       "provider": "zai",
@@ -352,9 +344,7 @@
         "cacheWrite": 0
       },
       "id": "glm-5.1",
-      "input": [
-        "text"
-      ],
+      "input": ["text"],
       "maxTokens": 131072,
       "name": "GLM-5.1",
       "provider": "zai",
@@ -380,10 +370,7 @@
         "cacheWrite": 0
       },
       "id": "glm-5.3-flashx",
-      "input": [
-        "text",
-        "image"
-      ],
+      "input": ["text", "image"],
       "inputLimits": {
         "images": {
           "resize": {
@@ -434,10 +421,7 @@
         ]
       },
       "id": "grok-4.20-0309-reasoning",
-      "input": [
-        "text",
-        "image"
-      ],
+      "input": ["text", "image"],
       "inputLimits": {
         "images": {
           "resize": {
@@ -485,10 +469,7 @@
         ]
       },
       "id": "grok-4.20-0309-non-reasoning",
-      "input": [
-        "text",
-        "image"
-      ],
+      "input": ["text", "image"],
       "inputLimits": {
         "images": {
           "resize": {
@@ -527,10 +508,7 @@
         ]
       },
       "id": "grok-build-0.1",
-      "input": [
-        "text",
-        "image"
-      ],
+      "input": ["text", "image"],
       "inputLimits": {
         "images": {
           "resize": {
@@ -594,6 +572,12 @@
     "$note": "Mistral's own models page says its DeepSeek V4.1 Flash takes text and image inputs; models.dev, and so pi-mono, lists it text-only (2026-11-12, after magpie da5d54e). Only Mistral's row: the same model at another vendor keeps that vendor's input list.",
     "deepseek-v4-1-flash-1017": {
       "input": ["text", "image"]
+    },
+    "voxtral-small-2507": {
+      "input": ["text", "audio"]
+    },
+    "voxtral-small-latest": {
+      "input": ["text", "audio"]
     }
   },
   "anthropic": {
@@ -659,12 +643,63 @@
         "$replace": true,
         "off": null
       }
+    },
+    "gemini-4-argon": {
+      "input": ["text", "image", "audio"]
     }
   },
   "google": {
     "$note": "The Deep Research agents only take the Interactions API: generateContent answers 'This model only supports Interactions API' even though /v1beta/models lists it for them (checked against AI Studio, 2026-12-06). kwwk speaks generateContent only, so keep them out of /model.",
     "deep-research-max-preview-04-2026": null,
-    "deep-research-preview-04-2026": null
+    "deep-research-preview-04-2026": null,
+    "gemini-2.5-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-2.5-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-2.5-pro": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3-flash-preview": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.1-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.1-pro-preview": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.1-pro-preview-customtools": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.5-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.5-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.6-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.7-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.8-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-argon": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-carbon": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-hydrogen": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-neon": {
+      "input": ["text", "image", "audio"]
+    }
   },
   "vercel-ai-gateway": {
     "$note": "Same as opencode-go's MiniMax-M4 (omp ee70636).",
@@ -673,6 +708,203 @@
         "$replace": true,
         "off": null
       }
+    }
+  },
+  "google-vertex": {
+    "$note": "Native audio input modality (kwwk audio content support).",
+    "gemini-3-flash-preview": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.1-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.1-pro-preview": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.1-pro-preview-customtools": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.5-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.5-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.6-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.7-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.8-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-argon": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-carbon": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-hydrogen": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-neon": {
+      "input": ["text", "image", "audio"]
+    }
+  },
+  "nvidia": {
+    "$note": "Native audio input modality (kwwk audio content support).",
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning": {
+      "input": ["text", "image", "audio"]
+    }
+  },
+  "opencode": {
+    "$note": "Native audio input modality (kwwk audio content support).",
+    "gemini-3.5-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.5-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.6-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.7-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-3.8-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-argon": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-carbon": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-hydrogen": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-neon": {
+      "input": ["text", "image", "audio"]
+    },
+    "qwen3.8-omni-flash": {
+      "input": ["text", "image", "audio"]
+    }
+  },
+  "openrouter": {
+    "$note": "Native audio input modality (kwwk audio content support).",
+    "google/gemini-2.5-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-2.5-pro-preview": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3-flash-preview": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3-flash-preview:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.1-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.1-flash-lite-preview": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.1-flash-lite:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.1-pro-preview": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.1-pro-preview-customtools": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.1-pro-preview:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.5-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.5-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.5-flash-lite:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.5-flash:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.6-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.6-flash:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.7-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.7-flash:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.8-flash": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-3.8-flash:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-4-argon": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-4-argon:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-4-carbon": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-4-carbon:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-4-hydrogen": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-4-hydrogen:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-4-neon": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-4-neon:batch": {
+      "input": ["text", "image", "audio"]
+    },
+    "mistralai/voxtral-small-24b-2507": {
+      "input": ["text", "audio"]
+    },
+    "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free": {
+      "input": ["text", "image", "audio"]
+    },
+    "openai/gpt-audio": {
+      "input": ["text", "audio"]
+    },
+    "openai/gpt-audio-mini": {
+      "input": ["text", "audio"]
+    },
+    "qwen/qwen3.8-omni-flash": {
+      "input": ["text", "image", "audio"]
+    }
+  },
+  "google-ai-ultra": {
+    "gemini-3.5-flash-lite": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-carbon": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-hydrogen": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-4-neon": {
+      "input": ["text", "image", "audio"]
     }
   }
 }

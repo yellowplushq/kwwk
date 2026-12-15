@@ -344,6 +344,8 @@ enum KiroRequest {
                                 source: .init(bytes: image.data)
                             ))
                         }
+                    case .audio(let audio):
+                        texts.append("(audio omitted: \(audio.mimeType))")
                     }
                 }
                 user.content = texts.joined(separator: "\n\n")
@@ -362,6 +364,8 @@ enum KiroRequest {
                                 source: .init(bytes: image.data)
                             ))
                         }
+                    case .audio(let audio):
+                        texts.append("(audio omitted: \(audio.mimeType))")
                     }
                 }
                 var output = texts.joined(separator: "\n")

@@ -49,6 +49,16 @@ public struct ImageContent: Codable, Sendable, Hashable {
     }
 }
 
+public struct AudioContent: Codable, Sendable, Hashable {
+    /// Base64-encoded audio bytes.
+    public var data: String
+    public var mimeType: String
+    public init(data: String, mimeType: String) {
+        self.data = data
+        self.mimeType = mimeType
+    }
+}
+
 public struct ToolCall: Codable, Sendable, Hashable {
     public var id: String
     public var name: String
@@ -85,15 +95,17 @@ public struct ToolCall: Codable, Sendable, Hashable {
 public enum UserBlock: Sendable, Hashable, Codable {
     case text(TextContent)
     case image(ImageContent)
+    case audio(AudioContent)
 
     private enum CodingKeys: String, CodingKey { case type }
-    private enum BlockType: String, Codable { case text, image }
+    private enum BlockType: String, Codable { case text, image, audio }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(BlockType.self, forKey: .type) {
         case .text: self = .text(try TextContent(from: decoder))
         case .image: self = .image(try ImageContent(from: decoder))
+        case .audio: self = .audio(try AudioContent(from: decoder))
         }
     }
 
@@ -106,6 +118,9 @@ public enum UserBlock: Sendable, Hashable, Codable {
         case .image(let i):
             try c.encode(BlockType.image, forKey: .type)
             try i.encode(to: encoder)
+        case .audio(let a):
+            try c.encode(BlockType.audio, forKey: .type)
+            try a.encode(to: encoder)
         }
     }
 }
@@ -168,15 +183,17 @@ public enum AssistantBlock: Sendable, Hashable, Codable {
 public enum ToolResultBlock: Sendable, Hashable, Codable {
     case text(TextContent)
     case image(ImageContent)
+    case audio(AudioContent)
 
     private enum CodingKeys: String, CodingKey { case type }
-    private enum BlockType: String, Codable { case text, image }
+    private enum BlockType: String, Codable { case text, image, audio }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         switch try c.decode(BlockType.self, forKey: .type) {
         case .text: self = .text(try TextContent(from: decoder))
         case .image: self = .image(try ImageContent(from: decoder))
+        case .audio: self = .audio(try AudioContent(from: decoder))
         }
     }
 
@@ -189,6 +206,9 @@ public enum ToolResultBlock: Sendable, Hashable, Codable {
         case .image(let i):
             try c.encode(BlockType.image, forKey: .type)
             try i.encode(to: encoder)
+        case .audio(let a):
+            try c.encode(BlockType.audio, forKey: .type)
+            try a.encode(to: encoder)
         }
     }
 }

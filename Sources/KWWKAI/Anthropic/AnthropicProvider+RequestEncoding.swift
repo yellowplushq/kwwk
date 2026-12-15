@@ -530,6 +530,8 @@ extension AnthropicProvider {
                             "data": i.data,
                         ],
                     ]
+                case .audio(let a):
+                    return ["type": "text", "text": "(audio omitted: \(a.mimeType))"]
                 }
             }
             guard !content.isEmpty else { return nil }
@@ -619,6 +621,8 @@ extension AnthropicProvider {
                             "data": i.data,
                         ],
                     ]
+                case .audio(let a):
+                    return ["type": "text", "text": "(audio omitted: \(a.mimeType))"]
                 }
             }
             // An empty tool result is valid and must still answer its tool

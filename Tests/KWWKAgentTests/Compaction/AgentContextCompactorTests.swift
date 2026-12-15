@@ -1276,7 +1276,7 @@ private func rewriteText(in messages: [Message], replacing old: String, with new
                 case .text(var text):
                     text.text = text.text.replacingOccurrences(of: old, with: new)
                     return .text(text)
-                case .image:
+                case .image, .audio:
                     return block
                 }
             }
@@ -1300,7 +1300,7 @@ private func rewriteText(in messages: [Message], replacing old: String, with new
                 case .text(var text):
                     text.text = text.text.replacingOccurrences(of: old, with: new)
                     return .text(text)
-                case .image:
+                case .image, .audio:
                     return block
                 }
             }

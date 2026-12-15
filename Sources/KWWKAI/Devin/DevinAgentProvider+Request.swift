@@ -147,6 +147,7 @@ extension DevinAgentProvider {
             switch block {
             case .text(let t): texts.append(t.text)
             case .image(let i): prompt.images.append(.init(base64Data: i.data, mimeType: i.mimeType))
+            case .audio(let a): texts.append("(audio omitted: \(a.mimeType))")
             }
         }
         prompt.prompt = joinNonEmpty(texts)
@@ -223,6 +224,7 @@ extension DevinAgentProvider {
                     switch block {
                     case .text(let t): prompt.prompt += t.text
                     case .image(let i): prompt.images.append(.init(base64Data: i.data, mimeType: i.mimeType))
+                    case .audio(let a): prompt.prompt += "(audio omitted: \(a.mimeType))"
                     }
                 }
                 prompts.append(prompt)

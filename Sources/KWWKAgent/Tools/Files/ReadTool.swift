@@ -49,6 +49,14 @@ public struct LocalReadOperations: ReadOperations {
         let data = try handle.read(upToCount: 12) ?? Data()
         return PathUtils.detectImageMimeType(from: data)
     }
+
+    public func detectAudioMimeType(_ absolutePath: String) async throws -> String? {
+        guard let handle = FileHandle(forReadingAtPath: absolutePath) else { return nil }
+        defer { try? handle.close() }
+        let data = try handle.read(upToCount: 64) ?? Data()
+        let ext = URL(fileURLWithPath: absolutePath).pathExtension
+        return PathUtils.detectAudioMimeType(from: data, pathExtension: ext.isEmpty ? nil : ext)
+    }
 }
 
 public func createReadTool(
@@ -74,7 +82,7 @@ public func createReadTool(
     var tool = AgentTool(
         name: "read",
         label: "read",
-        description: "Read the contents of a text or image file. Without `limit` it returns up to \(defaultLimit) lines; use offset/limit for large files. Images are resized and recompressed before they enter the conversation.",
+        description: "Read the contents of a text, image, or audio file. Without `limit` it returns up to \(defaultLimit) lines; use offset/limit for large files. Images are resized and recompressed before they enter the conversation.",
         parameters: parameters,
         execute: { _, args, cancellation, _ in
             try cancellation?.throwIfCancelled()
@@ -113,6 +121,24 @@ public func createReadTool(
                     content: [
                         .text(TextContent(text: note)),
                         .image(normalized.content),
+                    ]
+                )
+            }
+
+            // Audio path.
+            if let detectedAudioMime = try await ops.detectAudioMimeType(absolutePath) {
+                let buffer = try await ops.readFile(absolutePath)
+                let ext = URL(fileURLWithPath: absolutePath).pathExtension
+                let normalized = try AudioNormalizer.normalize(
+                    buffer,
+                    declaredMimeType: detectedAudioMime,
+                    pathExtension: ext.isEmpty ? nil : ext
+                )
+                let note = "Read audio file [\(normalized.content.mimeType), \(normalized.byteCount) bytes]"
+                return AgentToolResult(
+                    content: [
+                        .text(TextContent(text: note)),
+                        .audio(normalized.content),
                     ]
                 )
             }

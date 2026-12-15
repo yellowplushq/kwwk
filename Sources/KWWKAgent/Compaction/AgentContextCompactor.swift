@@ -554,6 +554,7 @@ public enum AgentContextCompactor {
             ]
             for block in result.content {
                 if case .image = block { rebuilt.append(block) }
+                if case .audio = block { rebuilt.append(block) }
             }
             result.content = rebuilt
             elidedCount += 1

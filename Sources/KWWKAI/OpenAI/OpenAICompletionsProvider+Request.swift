@@ -242,18 +242,33 @@ extension OpenAICompletionsProvider {
                 let images = u.content.compactMap { block -> ImageContent? in
                     if case .image(let i) = block { return i } else { return nil }
                 }
-                if images.isEmpty {
+                let audios = u.content.compactMap { block -> AudioContent? in
+                    if case .audio(let a) = block { return a } else { return nil }
+                }
+                if images.isEmpty && audios.isEmpty {
                     out.append(["role": "user", "content": strings.joined(separator: "\n")])
                 } else {
                     var parts: [[String: Any]] = []
-                    for s in strings where !s.isEmpty {
-                        parts.append(["type": "text", "text": s])
-                    }
-                    for i in images {
-                        parts.append([
-                            "type": "image_url",
-                            "image_url": ["url": "data:\(i.mimeType);base64,\(i.data)"],
-                        ])
+                    for block in u.content {
+                        switch block {
+                        case .text(let t):
+                            if !t.text.isEmpty {
+                                parts.append(["type": "text", "text": t.text])
+                            }
+                        case .image(let i):
+                            parts.append([
+                                "type": "image_url",
+                                "image_url": ["url": "data:\(i.mimeType);base64,\(i.data)"],
+                            ])
+                        case .audio(let a):
+                            parts.append([
+                                "type": "input_audio",
+                                "input_audio": [
+                                    "data": a.data,
+                                    "format": AudioNormalizer.inputAudioFormat(forMimeType: a.mimeType),
+                                ],
+                            ])
+                        }
                     }
                     out.append(["role": "user", "content": parts])
                 }
@@ -354,8 +369,10 @@ extension OpenAICompletionsProvider {
                 lastRole = .assistant
             case .toolResult:
                 // Aggregate consecutive tool results so trailing tool-result
-                // images can be forwarded together as a single user carrier.
-                var imageParts: [[String: Any]] = []
+                // images/audio can be forwarded together as a single user carrier.
+                var mediaParts: [[String: Any]] = []
+                var hasCarrierImages = false
+                var hasCarrierAudios = false
                 var j = i
                 while j < msgs.count, case .toolResult(let tr) = msgs[j] {
                     let text = tr.content.compactMap { block -> String? in
@@ -364,34 +381,70 @@ extension OpenAICompletionsProvider {
                     let hasImages = tr.content.contains {
                         if case .image = $0 { return true }; return false
                     }
+                    let hasAudios = tr.content.contains {
+                        if case .audio = $0 { return true }; return false
+                    }
+                    let fallbackContent: String
+                    if !text.isEmpty {
+                        fallbackContent = text
+                    } else if hasImages && !hasAudios {
+                        fallbackContent = "(see attached image)"
+                    } else if hasAudios && !hasImages {
+                        fallbackContent = "(see attached audio)"
+                    } else if hasImages && hasAudios {
+                        fallbackContent = "(see attached media)"
+                    } else {
+                        fallbackContent = "(see attached image)"
+                    }
                     var entry: [String: Any] = [
                         "role": "tool",
                         "tool_call_id": tr.toolCallId,
-                        "content": text.isEmpty ? "(see attached image)" : text,
+                        "content": fallbackContent,
                     ]
                     if compat.requiresToolResultName, !tr.toolName.isEmpty {
                         entry["name"] = tr.toolName
                     }
                     out.append(entry)
-                    if hasImages, model.input.contains(.image) {
-                        for block in tr.content {
-                            if case .image(let img) = block {
-                                imageParts.append([
-                                    "type": "image_url",
-                                    "image_url": ["url": "data:\(img.mimeType);base64,\(img.data)"],
-                                ])
-                            }
+                    for block in tr.content {
+                        switch block {
+                        case .text:
+                            break
+                        case .image(let img) where model.input.contains(.image):
+                            hasCarrierImages = true
+                            mediaParts.append([
+                                "type": "image_url",
+                                "image_url": ["url": "data:\(img.mimeType);base64,\(img.data)"],
+                            ])
+                        case .audio(let audio) where model.input.contains(.audio):
+                            hasCarrierAudios = true
+                            mediaParts.append([
+                                "type": "input_audio",
+                                "input_audio": [
+                                    "data": audio.data,
+                                    "format": AudioNormalizer.inputAudioFormat(forMimeType: audio.mimeType),
+                                ],
+                            ])
+                        case .image, .audio:
+                            break
                         }
                     }
                     j += 1
                 }
                 i = j
-                if !imageParts.isEmpty {
+                if !mediaParts.isEmpty {
                     if compat.requiresAssistantAfterToolResult {
                         out.append(["role": "assistant", "content": "I have processed the tool results."])
                     }
-                    var carrier: [[String: Any]] = [["type": "text", "text": "Attached image(s) from tool result:"]]
-                    carrier.append(contentsOf: imageParts)
+                    let carrierLabel: String
+                    if hasCarrierImages && !hasCarrierAudios {
+                        carrierLabel = "Attached image(s) from tool result:"
+                    } else if hasCarrierAudios && !hasCarrierImages {
+                        carrierLabel = "Attached audio from tool result:"
+                    } else {
+                        carrierLabel = "Attached media from tool result:"
+                    }
+                    var carrier: [[String: Any]] = [["type": "text", "text": carrierLabel]]
+                    carrier.append(contentsOf: mediaParts)
                     out.append(["role": "user", "content": carrier])
                     lastRole = .user
                 } else {

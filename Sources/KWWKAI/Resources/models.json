@@ -17784,7 +17784,8 @@
       "id" : "gemini-2.5-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -17816,7 +17817,8 @@
       "id" : "gemini-2.5-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -17848,7 +17850,8 @@
       "id" : "gemini-2.5-pro",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -17880,7 +17883,8 @@
       "id" : "gemini-3-flash-preview",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -17921,7 +17925,8 @@
       "id" : "gemini-3.1-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -17971,7 +17976,8 @@
       "id" : "gemini-3.1-pro-preview",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18021,7 +18027,8 @@
       "id" : "gemini-3.1-pro-preview-customtools",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18062,7 +18069,8 @@
       "id" : "gemini-3.5-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18103,7 +18111,8 @@
       "id" : "gemini-3.5-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18144,7 +18153,8 @@
       "id" : "gemini-3.6-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18185,7 +18195,8 @@
       "id" : "gemini-3.7-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18226,7 +18237,8 @@
       "id" : "gemini-3.8-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18267,7 +18279,8 @@
       "id" : "gemini-4-argon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18308,7 +18321,8 @@
       "id" : "gemini-4-carbon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18349,7 +18363,8 @@
       "id" : "gemini-4-hydrogen",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18390,7 +18405,8 @@
       "id" : "gemini-4-neon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18684,7 +18700,8 @@
       "id" : "gemini-3.5-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18725,7 +18742,8 @@
       "id" : "gemini-4-carbon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18766,7 +18784,8 @@
       "id" : "gemini-4-hydrogen",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18807,7 +18826,8 @@
       "id" : "gemini-4-neon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18850,7 +18870,8 @@
       "id" : "gemini-3-flash-preview",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18889,7 +18910,8 @@
       "id" : "gemini-3.1-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18928,7 +18950,8 @@
       "id" : "gemini-3.1-pro-preview",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -18967,7 +18990,8 @@
       "id" : "gemini-3.1-pro-preview-customtools",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -19006,7 +19030,8 @@
       "id" : "gemini-3.5-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -19045,7 +19070,8 @@
       "id" : "gemini-3.5-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -19084,7 +19110,8 @@
       "id" : "gemini-3.6-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -19123,7 +19150,8 @@
       "id" : "gemini-3.7-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -19162,7 +19190,8 @@
       "id" : "gemini-3.8-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -19201,7 +19230,8 @@
       "id" : "gemini-4-argon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -19240,7 +19270,8 @@
       "id" : "gemini-4-carbon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -19279,7 +19310,8 @@
       "id" : "gemini-4-hydrogen",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -19318,7 +19350,8 @@
       "id" : "gemini-4-neon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -23778,7 +23811,8 @@
       },
       "id" : "voxtral-small-2507",
       "input" : [
-        "text"
+        "text",
+        "audio"
       ],
       "maxTokens" : 32000,
       "name" : "Voxtral Small",
@@ -23797,7 +23831,8 @@
       },
       "id" : "voxtral-small-latest",
       "input" : [
-        "text"
+        "text",
+        "audio"
       ],
       "maxTokens" : 32000,
       "name" : "Voxtral Small (latest)",
@@ -24593,7 +24628,8 @@
       "id" : "nvidia\/nemotron-3-nano-omni-30b-a3b-reasoning",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -28303,7 +28339,8 @@
       "id" : "gemini-3.5-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -28342,7 +28379,8 @@
       "id" : "gemini-3.5-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -28381,7 +28419,8 @@
       "id" : "gemini-3.6-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -28420,7 +28459,8 @@
       "id" : "gemini-3.7-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -28459,7 +28499,8 @@
       "id" : "gemini-3.8-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -28498,7 +28539,8 @@
       "id" : "gemini-4-argon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -28537,7 +28579,8 @@
       "id" : "gemini-4-carbon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -28576,7 +28619,8 @@
       "id" : "gemini-4-hydrogen",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -28615,7 +28659,8 @@
       "id" : "gemini-4-neon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -30926,7 +30971,8 @@
       "id" : "qwen3.8-omni-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -31202,7 +31248,8 @@
       "id" : "gemini-4-argon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36304,7 +36351,8 @@
       "id" : "google\/gemini-2.5-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36348,7 +36396,8 @@
       "id" : "google\/gemini-2.5-pro-preview",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36386,7 +36435,8 @@
       "id" : "google\/gemini-3-flash-preview",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36430,7 +36480,8 @@
       "id" : "google\/gemini-3-flash-preview:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36512,7 +36563,8 @@
       "id" : "google\/gemini-3.1-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36556,7 +36608,8 @@
       "id" : "google\/gemini-3.1-flash-lite-preview",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36600,7 +36653,8 @@
       "id" : "google\/gemini-3.1-flash-lite:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36653,7 +36707,8 @@
       "id" : "google\/gemini-3.1-pro-preview",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36706,7 +36761,8 @@
       "id" : "google\/gemini-3.1-pro-preview-customtools",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36759,7 +36815,8 @@
       "id" : "google\/gemini-3.1-pro-preview:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36803,7 +36860,8 @@
       "id" : "google\/gemini-3.5-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36847,7 +36905,8 @@
       "id" : "google\/gemini-3.5-flash-lite",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36891,7 +36950,8 @@
       "id" : "google\/gemini-3.5-flash-lite:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36935,7 +36995,8 @@
       "id" : "google\/gemini-3.5-flash:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -36979,7 +37040,8 @@
       "id" : "google\/gemini-3.6-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37023,7 +37085,8 @@
       "id" : "google\/gemini-3.6-flash:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37067,7 +37130,8 @@
       "id" : "google\/gemini-3.7-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37111,7 +37175,8 @@
       "id" : "google\/gemini-3.7-flash:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37155,7 +37220,8 @@
       "id" : "google\/gemini-3.8-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37199,7 +37265,8 @@
       "id" : "google\/gemini-3.8-flash:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37243,7 +37310,8 @@
       "id" : "google\/gemini-4-argon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37287,7 +37355,8 @@
       "id" : "google\/gemini-4-argon:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37331,7 +37400,8 @@
       "id" : "google\/gemini-4-carbon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37375,7 +37445,8 @@
       "id" : "google\/gemini-4-carbon:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37419,7 +37490,8 @@
       "id" : "google\/gemini-4-hydrogen",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37463,7 +37535,8 @@
       "id" : "google\/gemini-4-hydrogen:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37507,7 +37580,8 @@
       "id" : "google\/gemini-4-neon",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -37551,7 +37625,8 @@
       "id" : "google\/gemini-4-neon:batch",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -39742,7 +39817,8 @@
       },
       "id" : "mistralai\/voxtral-small-24b-2507",
       "input" : [
-        "text"
+        "text",
+        "audio"
       ],
       "maxTokens" : 26214,
       "name" : "Mistral: Voxtral Small 24B 2507",
@@ -40100,7 +40176,8 @@
       "id" : "nvidia\/nemotron-3-nano-omni-30b-a3b-reasoning:free",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {
@@ -44354,7 +44431,8 @@
       },
       "id" : "openai\/gpt-audio",
       "input" : [
-        "text"
+        "text",
+        "audio"
       ],
       "maxTokens" : 16384,
       "name" : "OpenAI: GPT Audio",
@@ -44378,7 +44456,8 @@
       },
       "id" : "openai\/gpt-audio-mini",
       "input" : [
-        "text"
+        "text",
+        "audio"
       ],
       "maxTokens" : 16384,
       "name" : "OpenAI: GPT Audio Mini",
@@ -46382,7 +46461,8 @@
       "id" : "qwen\/qwen3.8-omni-flash",
       "input" : [
         "text",
-        "image"
+        "image",
+        "audio"
       ],
       "inputLimits" : {
         "images" : {

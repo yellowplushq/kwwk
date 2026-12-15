@@ -130,6 +130,7 @@ extension QoderChatProvider {
                     switch block {
                     case .text(let text): ["type": "text", "text": text.text]
                     case .image(let content): image(content)
+                    case .audio(let audio): ["type": "text", "text": "(audio omitted: \(audio.mimeType))"]
                     }
                 }
                 guard !blocks.isEmpty else { continue }

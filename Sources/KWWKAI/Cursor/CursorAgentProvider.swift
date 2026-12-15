@@ -872,6 +872,7 @@ public final class CursorAgentProvider: APIProvider, APIProviderSessionLifecycle
             switch block {
             case .text(let t): return .text(t.text)
             case .image(let i): return .image(base64: i.data, mimeType: i.mimeType)
+            case .audio(let a): return .text("(audio omitted: \(a.mimeType))")
             }
         }
     }

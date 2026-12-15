@@ -472,9 +472,10 @@ extension Agent {
 
     // MARK: - Prompt / continue / abort / waitForIdle
 
-    public func prompt(_ text: String, images: [ImageContent] = []) async throws {
+    public func prompt(_ text: String, images: [ImageContent] = [], audios: [AudioContent] = []) async throws {
         var blocks: [UserBlock] = [.text(TextContent(text: text))]
         for image in images { blocks.append(.image(image)) }
+        for audio in audios { blocks.append(.audio(audio)) }
         let userMessage = UserMessage(content: blocks)
         try await runLifecycle { [self] cancellation, emit in
             try await AgentLoop.run(

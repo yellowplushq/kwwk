@@ -199,7 +199,7 @@ public final class NativeAgentSession: RuntimeSession {
                 cwd: agent.cwd ?? ""
             )
         }
-        try await agent.prompt(text, images: options.images)
+        try await agent.prompt(text, images: options.images, audios: options.audios)
         await eventHub.drainEvents()
     }
 

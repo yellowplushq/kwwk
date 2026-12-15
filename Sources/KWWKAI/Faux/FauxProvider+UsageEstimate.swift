@@ -69,6 +69,7 @@ extension FauxProvider {
             switch block {
             case .text(let t): return t.text
             case .image(let i): return "[image:\(i.mimeType):\(i.data.utf8.count)]"
+            case .audio(let a): return "[audio:\(a.mimeType):\(a.data.utf8.count)]"
             }
         }.joined(separator: "\n")
     }
@@ -92,6 +93,7 @@ extension FauxProvider {
             switch block {
             case .text(let t): parts.append(t.text)
             case .image(let i): parts.append("[image:\(i.mimeType):\(i.data.utf8.count)]")
+            case .audio(let a): parts.append("[audio:\(a.mimeType):\(a.data.utf8.count)]")
             }
         }
         return parts.joined(separator: "\n")

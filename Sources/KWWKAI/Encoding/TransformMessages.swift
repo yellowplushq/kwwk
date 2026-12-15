@@ -11,10 +11,12 @@ import Foundation
 public enum TransformMessages {
     static let nonVisionUserImagePlaceholder = "(image omitted: model does not support images)"
     static let nonVisionToolImagePlaceholder = "(tool image omitted: model does not support images)"
+    static let nonAudioUserAudioPlaceholder = "(audio omitted: model does not support audio)"
+    static let nonAudioToolAudioPlaceholder = "(tool audio omitted: model does not support audio)"
 
     /// Run every pass in order and return the normalized transcript.
     ///
-    /// Order matters: image downgrade and thinking/text stripping operate on
+    /// Order matters: image/audio downgrade and thinking/text stripping operate on
     /// per-message content first; surrogate sanitization cleans the resulting
     /// text; the error-skip + orphan-synthesis pass then reshapes the message
     /// sequence so tool calls and tool results stay balanced.
@@ -24,6 +26,7 @@ public enum TransformMessages {
         preserveAnthropicFallback: Bool = false
     ) -> [Message] {
         var result = downgradeUnsupportedImages(expandNativeCompaction(messages, model: model), model: model)
+        result = downgradeUnsupportedAudio(result, model: model)
         result = stripCrossModelThinking(result, model: model, preserveAnthropicFallback: preserveAnthropicFallback)
         result = fillEmptyToolCallIds(result)
         result = dropUnnamedToolCalls(result)
@@ -83,6 +86,9 @@ public enum TransformMessages {
                     result.append(.text(TextContent(text: placeholder)))
                 }
                 previousWasPlaceholder = true
+            case .audio(let a):
+                result.append(.audio(a))
+                previousWasPlaceholder = false
             case .text(let t):
                 result.append(.text(t))
                 previousWasPlaceholder = t.text == placeholder
@@ -101,6 +107,74 @@ public enum TransformMessages {
                     result.append(.text(TextContent(text: placeholder)))
                 }
                 previousWasPlaceholder = true
+            case .audio(let a):
+                result.append(.audio(a))
+                previousWasPlaceholder = false
+            case .text(let t):
+                result.append(.text(t))
+                previousWasPlaceholder = t.text == placeholder
+            }
+        }
+        return result
+    }
+
+    // MARK: - (a2) Audio downgrade
+
+    /// Replace audio blocks with a text placeholder when the model cannot
+    /// accept audio. Collapses runs of adjacent audio blocks into a single
+    /// placeholder, matching image downgrade behavior.
+    public static func downgradeUnsupportedAudio(_ messages: [Message], model: Model) -> [Message] {
+        if model.input.contains(.audio) {
+            return messages
+        }
+        return messages.map { message in
+            switch message {
+            case .user(var u):
+                u.content = replaceUserAudio(u.content, placeholder: nonAudioUserAudioPlaceholder)
+                return .user(u)
+            case .toolResult(var t):
+                t.content = replaceToolAudio(t.content, placeholder: nonAudioToolAudioPlaceholder)
+                return .toolResult(t)
+            case .assistant, .system:
+                return message
+            }
+        }
+    }
+
+    private static func replaceUserAudio(_ content: [UserBlock], placeholder: String) -> [UserBlock] {
+        var result: [UserBlock] = []
+        var previousWasPlaceholder = false
+        for block in content {
+            switch block {
+            case .audio:
+                if !previousWasPlaceholder {
+                    result.append(.text(TextContent(text: placeholder)))
+                }
+                previousWasPlaceholder = true
+            case .image(let i):
+                result.append(.image(i))
+                previousWasPlaceholder = false
+            case .text(let t):
+                result.append(.text(t))
+                previousWasPlaceholder = t.text == placeholder
+            }
+        }
+        return result
+    }
+
+    private static func replaceToolAudio(_ content: [ToolResultBlock], placeholder: String) -> [ToolResultBlock] {
+        var result: [ToolResultBlock] = []
+        var previousWasPlaceholder = false
+        for block in content {
+            switch block {
+            case .audio:
+                if !previousWasPlaceholder {
+                    result.append(.text(TextContent(text: placeholder)))
+                }
+                previousWasPlaceholder = true
+            case .image(let i):
+                result.append(.image(i))
+                previousWasPlaceholder = false
             case .text(let t):
                 result.append(.text(t))
                 previousWasPlaceholder = t.text == placeholder

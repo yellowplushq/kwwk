@@ -1677,6 +1677,14 @@ public final class OpenAIResponsesProvider:
                             "type": .string("input_image"),
                             "image_url": .string("data:\(i.mimeType);base64,\(i.data)"),
                         ]))
+                    case .audio(let a):
+                        parts.append(.object([
+                            "type": .string("input_audio"),
+                            "input_audio": .object([
+                                "data": .string(a.data),
+                                "format": .string(AudioNormalizer.inputAudioFormat(forMimeType: a.mimeType)),
+                            ]),
+                        ]))
                     }
                 }
                 out.append(.object(["type": .string("message"), "role": .string("user"), "content": .array(parts)]))
@@ -1745,34 +1753,70 @@ public final class OpenAIResponsesProvider:
                 let text = tr.content.compactMap { block -> String? in
                     if case .text(let t) = block { return t.text } else { return nil }
                 }.joined(separator: "\n")
-                let imageParts: [JSONValue] = model.input.contains(.image)
-                    ? tr.content.compactMap { block in
-                        guard case .image(let i) = block else { return nil }
+                var hasCarrierImages = false
+                var hasCarrierAudios = false
+                let mediaParts: [JSONValue] = tr.content.compactMap { block in
+                    switch block {
+                    case .text:
+                        return nil
+                    case .image(let i):
+                        guard model.input.contains(.image) else { return nil }
+                        hasCarrierImages = true
                         return .object([
                             "type": .string("input_image"),
                             "image_url": .string("data:\(i.mimeType);base64,\(i.data)"),
                         ])
+                    case .audio(let a):
+                        guard model.input.contains(.audio) else { return nil }
+                        hasCarrierAudios = true
+                        return .object([
+                            "type": .string("input_audio"),
+                            "input_audio": .object([
+                                "data": .string(a.data),
+                                "format": .string(AudioNormalizer.inputAudioFormat(forMimeType: a.mimeType)),
+                            ]),
+                        ])
                     }
-                    : []
+                }
+                let outputText: String
+                if !text.isEmpty {
+                    outputText = text
+                } else if hasCarrierImages && !hasCarrierAudios {
+                    outputText = "(see attached image)"
+                } else if hasCarrierAudios && !hasCarrierImages {
+                    outputText = "(see attached audio)"
+                } else if hasCarrierImages && hasCarrierAudios {
+                    outputText = "(see attached media)"
+                } else {
+                    outputText = ""
+                }
                 out.append(.object([
                     "type": .string("function_call_output"),
                     "call_id": .string(boundCallId(tr.toolCallId)),
-                    "output": .string(text.isEmpty && !imageParts.isEmpty ? "(see attached image)" : text),
+                    "output": .string(outputText),
                 ]))
                 // `function_call_output.output` is a plain string on every
                 // Responses-compatible endpoint we speak to (OpenAI, Codex,
-                // OpenRouter), so tool-result images ride on a user message
+                // OpenRouter), so tool-result images/audio ride on a user message
                 // right after the output — the same carrier the Completions
                 // provider uses. Without this the model only ever saw the
                 // "[image/webp, 1254x1254, ...]" note and went looking for OCR.
-                if !imageParts.isEmpty {
+                if !mediaParts.isEmpty {
+                    let prefix: String
+                    if hasCarrierImages && !hasCarrierAudios {
+                        prefix = Self.toolResultImageCarrierPrefix
+                    } else if hasCarrierAudios && !hasCarrierImages {
+                        prefix = "Attached audio from tool result:"
+                    } else {
+                        prefix = "Attached media from tool result:"
+                    }
                     var carrier: [JSONValue] = [
                         .object([
                             "type": .string("input_text"),
-                            "text": .string(Self.toolResultImageCarrierPrefix)
+                            "text": .string(prefix)
                         ]),
                     ]
-                    carrier.append(contentsOf: imageParts)
+                    carrier.append(contentsOf: mediaParts)
                     out.append(.object([
                         "type": .string("message"),
                         "role": .string("user"),
@@ -1853,6 +1897,9 @@ public final class OpenAIResponsesProvider:
                     parts.append(.object(["type": .string("input_text"), "text": .string(compactedImagePlaceholder)]))
                     previousWasImagePlaceholder = true
                 }
+            case .audio:
+                parts.append(.object(["type": .string("input_text"), "text": .string("[audio omitted from compacted history]")]))
+                previousWasImagePlaceholder = false
             }
         }
         guard !parts.isEmpty else { return nil }
@@ -1866,7 +1913,9 @@ public final class OpenAIResponsesProvider:
     private static func isSyntheticOrRecapUserItem(_ item: JSONValue) -> Bool {
         let texts = userItemTexts(item)
         guard !texts.isEmpty else { return false }
-        if texts.first == toolResultImageCarrierPrefix { return true }
+        if texts.first == toolResultImageCarrierPrefix
+            || texts.first == "Attached audio from tool result:"
+            || texts.first == "Attached media from tool result:" { return true }
         let combined = texts.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
         if combined == nativeCompactionSummaryText { return true }
         if combined.hasPrefix("<kwwk-compaction") && combined.hasSuffix("</kwwk-compaction>") {
@@ -2041,6 +2090,11 @@ public final class OpenAIResponsesProvider:
                         newContent.append(.text(TextContent(text: compactedImagePlaceholder)))
                         previousWasPlaceholder = true
                     }
+                case .audio:
+                    if !previousWasPlaceholder {
+                        newContent.append(.text(TextContent(text: "[audio omitted in compacted context]")))
+                        previousWasPlaceholder = true
+                    }
                 case .text(var t):
                     t.textSignature = nil
                     if t.text.utf8.count > maxFallbackTextBytes {
@@ -2084,6 +2138,11 @@ public final class OpenAIResponsesProvider:
                         newContent.append(.text(TextContent(text: compactedImagePlaceholder)))
                         previousWasPlaceholder = true
                     }
+                case .audio:
+                    if !previousWasPlaceholder {
+                        newContent.append(.text(TextContent(text: "[audio omitted in compacted context]")))
+                        previousWasPlaceholder = true
+                    }
                 case .text(var t):
                     t.textSignature = nil
                     if t.text.utf8.count > maxFallbackToolResultBytes {
@@ -2122,6 +2181,7 @@ public final class OpenAIResponsesProvider:
                 switch block {
                 case .text(let t): bytes += t.text.utf8.count + 32
                 case .image(let i): bytes += i.data.utf8.count + 64
+                case .audio(let a): bytes += a.data.utf8.count + 64
                 }
             }
         case .assistant(let a):
@@ -2139,6 +2199,7 @@ public final class OpenAIResponsesProvider:
                 switch block {
                 case .text(let t): bytes += t.text.utf8.count + 32
                 case .image(let i): bytes += i.data.utf8.count + 64
+                case .audio(let a): bytes += a.data.utf8.count + 64
                 }
             }
         }

@@ -1,4 +1,5 @@
 import Foundation
+import KWWKAI
 #if canImport(Darwin)
 import Darwin
 #elseif canImport(Musl)
@@ -236,5 +237,10 @@ public enum PathUtils {
             }
         }
         return nil
+    }
+
+    /// Detect a supported audio MIME type by sniffing leading magic bytes.
+    public static func detectAudioMimeType(from data: Data, pathExtension: String? = nil) -> String? {
+        AudioNormalizer.detectMimeType(from: data, pathExtension: pathExtension)
     }
 }
