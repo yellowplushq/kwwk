@@ -20,11 +20,14 @@ leading status, not an arbitrary number embedded in an identifier.
 
 `ProviderRetryPolicy` is the single scheduling policy. The Agent owns live-turn
 retries, and the summary generator owns its self-contained call retries. Provider
-adapters never add another retry loop. Defaults: five total attempts, exponential
-backoff capped at 30 seconds with 0.75–1 jitter. Server retry delays are not
-jittered or shortened. `maxRetryDelayMs` defaults to 60 seconds for server hints;
-zero explicitly removes that cap. A delay above the cap ends retrying, preserving
-the original failure. All waits are cancellable. Summary callers can configure
+adapters never add another retry loop. Defaults: eight total attempts (five for
+timeouts), exponential backoff capped at 30 seconds with 0.75–1 jitter. Server
+retry delays are not jittered or shortened. `maxRetryDelayMs` defaults to 60
+seconds for server hints; zero explicitly removes that cap. A delay above the cap
+ends retrying, preserving the original failure. All waits are cancellable.
+`AgentOptions.maxProviderAttempts` (also settable on `Agent`) sets the live-turn
+attempt budget; 1 turns automatic retries off, so the first failure ends the
+turn with no `streamRetry`. Summary callers can configure
 `AgentContextCompactionConfig.summaryRetryPolicy` independently.
 
 Live turns only retry before non-whitespace text, tool calls or inline tool

@@ -330,6 +330,96 @@ struct AgentRetryTests {
         try await agent.prompt("hi")
         #expect(await recorder.snapshot().isEmpty)
     }
+
+    @Test("maxProviderAttempts bounds the retry budget")
+    func maxProviderAttemptsBoundsRetries() async throws {
+        let registration = await registerFauxProvider()
+        defer { registration.unregister() }
+        let failure: FauxResponseStep = .message(fauxAssistantMessage(
+            "",
+            stopReason: .error,
+            errorMessage: "HTTP 503: service unavailable"
+        ))
+        registration.setResponses([failure, failure, failure, .message(fauxAssistantMessage("never reached"))])
+
+        let agent = Agent(initialState: AgentInitialState(model: registration.getModel()))
+        agent.retryBaseDelayMs = 5
+        agent.maxProviderAttempts = 3
+
+        let recorder = RetryEventRecorder()
+        _ = agent.subscribe { event, _ in
+            if case .streamRetry(let attempt, let delayMs, let reason) = event {
+                await recorder.record(attempt: attempt, delayMs: delayMs, reason: reason)
+            }
+        }
+
+        try await agent.prompt("hi")
+
+        // Three requests: two retries scheduled, the third failure is final.
+        #expect(await recorder.snapshot().map(\.attempt) == [0, 1])
+        #expect(registration.state.callCount == 3)
+        #expect(registration.getPendingResponseCount() == 1)
+        if case .assistant(let msg) = agent.state.messages.last {
+            #expect(msg.stopReason == .error)
+            #expect(msg.errorMessage?.contains("503") == true)
+        } else {
+            Issue.record("expected the last failure after the configured attempts")
+        }
+    }
+
+    @Test("maxProviderAttempts 1 sends one request and the failure surfaces without streamRetry", arguments: [1, 0])
+    func singleProviderAttemptDoesNotRetry(maxProviderAttempts: Int) async throws {
+        let registration = await registerFauxProvider()
+        defer { registration.unregister() }
+        registration.setResponses([
+            .message(fauxAssistantMessage(
+                "",
+                stopReason: .error,
+                errorMessage: "HTTP 429: rate limit exceeded"
+            )),
+            .message(fauxAssistantMessage("never reached")),
+        ])
+
+        let agent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(model: registration.getModel()),
+            maxProviderAttempts: maxProviderAttempts
+        ))
+        agent.retryBaseDelayMs = 5
+
+        let retries = RetryEventRecorder()
+        let endings = RetryEventRecorder()
+        _ = agent.subscribe { event, _ in
+            switch event {
+            case .streamRetry(let attempt, let delayMs, let reason):
+                await retries.record(attempt: attempt, delayMs: delayMs, reason: reason)
+            case .streamRewind:
+                await retries.record(attempt: -1, delayMs: 0, reason: "rewind")
+            case .messageEnd(let message):
+                if case .assistant(let msg) = message {
+                    await endings.record(attempt: 0, delayMs: 0, reason: msg.errorMessage ?? "")
+                }
+            default:
+                break
+            }
+        }
+
+        try await agent.prompt("hi")
+
+        #expect(await retries.snapshot().isEmpty)
+        #expect(registration.state.callCount == 1)
+        #expect(registration.getPendingResponseCount() == 1)
+        // The failed attempt ends the turn through messageEnd, as a
+        // non-retryable failure does.
+        let ended = await endings.snapshot()
+        #expect(ended.count == 1)
+        #expect(ended.first?.reason.contains("429") == true)
+        if case .assistant(let msg) = agent.state.messages.last {
+            #expect(msg.stopReason == .error)
+            #expect(msg.errorMessage?.contains("429") == true)
+        } else {
+            Issue.record("expected the first failure to end the turn")
+        }
+    }
 }
 
 

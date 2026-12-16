@@ -40,6 +40,7 @@ func copyAgentRuntimePreferences(from source: Agent, to destination: Agent) {
     destination.state.verboseEnabled = source.state.verboseEnabled
     destination.thinkingBudgets = source.thinkingBudgets
     destination.maxRetryDelayMs = source.maxRetryDelayMs
+    destination.maxProviderAttempts = source.maxProviderAttempts
     destination.maxTurns = source.maxTurns
     destination.toolExecution = source.toolExecution
     destination.toolChoice = source.toolChoice

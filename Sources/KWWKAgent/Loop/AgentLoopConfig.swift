@@ -15,6 +15,9 @@ public struct AgentLoopConfig: Sendable {
     public var cwd: String?
     public var verboseEnabled: Bool
     public var maxRetryDelayMs: Int?
+    /// Total provider attempts per assistant turn, the first included. Nil =
+    /// `ProviderRetryPolicy.defaultMaxAttempts`; 1 = no automatic retry.
+    public var maxProviderAttempts: Int?
     public var toolExecution: ToolExecutionMode
     public var toolChoice: ToolChoice?
     public var parallelToolCalls: Bool?
@@ -70,6 +73,7 @@ public struct AgentLoopConfig: Sendable {
         cwd: String? = nil,
         verboseEnabled: Bool = false,
         maxRetryDelayMs: Int? = nil,
+        maxProviderAttempts: Int? = nil,
         toolExecution: ToolExecutionMode = .parallel,
         toolChoice: ToolChoice? = nil,
         parallelToolCalls: Bool? = nil,
@@ -96,6 +100,7 @@ public struct AgentLoopConfig: Sendable {
         self.cwd = cwd
         self.verboseEnabled = verboseEnabled
         self.maxRetryDelayMs = maxRetryDelayMs
+        self.maxProviderAttempts = maxProviderAttempts
         self.toolExecution = toolExecution
         self.toolChoice = toolChoice
         self.parallelToolCalls = parallelToolCalls

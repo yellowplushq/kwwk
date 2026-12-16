@@ -40,6 +40,7 @@ public final class Agent: Sendable {
         // same way.
         var thinkingBudgets: ThinkingBudgets?
         var maxRetryDelayMs: Int?
+        var maxProviderAttempts: Int?
         var maxTurns: Int?
         var toolExecution: ToolExecutionMode
         var toolChoice: ToolChoice?
@@ -92,6 +93,11 @@ public final class Agent: Sendable {
     public var maxRetryDelayMs: Int? {
         get { lockedState.withLockedValue { $0.maxRetryDelayMs } }
         set { lockedState.withLockedValue { $0.maxRetryDelayMs = newValue } }
+    }
+    /// See `AgentOptions.maxProviderAttempts`. Read at the start of each run.
+    public var maxProviderAttempts: Int? {
+        get { lockedState.withLockedValue { $0.maxProviderAttempts } }
+        set { lockedState.withLockedValue { $0.maxProviderAttempts = newValue } }
     }
     public var maxTurns: Int? {
         get { lockedState.withLockedValue { $0.maxTurns } }
@@ -269,6 +275,7 @@ public final class Agent: Sendable {
         self.lockedState = NIOLockedValueBox(LockedState(
             thinkingBudgets: options.thinkingBudgets,
             maxRetryDelayMs: options.maxRetryDelayMs,
+            maxProviderAttempts: options.maxProviderAttempts,
             maxTurns: options.maxTurns,
             toolExecution: options.toolExecution,
             toolChoice: options.toolChoice,
@@ -700,6 +707,7 @@ extension Agent {
             cwd: cwd,
             verboseEnabled: state.verboseEnabled,
             maxRetryDelayMs: maxRetryDelayMs,
+            maxProviderAttempts: maxProviderAttempts,
             toolExecution: toolExecution,
             toolChoice: toolChoice,
             parallelToolCalls: parallelToolCalls,

@@ -43,6 +43,13 @@ public struct AgentOptions: Sendable {
     public var cwd: String?
     public var thinkingBudgets: ThinkingBudgets?
     public var maxRetryDelayMs: Int?
+    /// Total provider attempts per assistant turn, the first included. Nil =
+    /// `ProviderRetryPolicy.defaultMaxAttempts` (timeouts stop at
+    /// `ProviderRetryPolicy.timeoutAttempts`). 1 = no automatic retry: a
+    /// retryable failure ends the turn as a non-retryable one does. Values
+    /// below 1 count as 1. Credential renewal and account failover replays
+    /// are not counted, as before.
+    public var maxProviderAttempts: Int?
     /// Hard cap on assistant turns per run. Nil = unlimited.
     public var maxTurns: Int?
     /// See `Agent.streamsToIrreversibleSink`. Default false: a failed attempt
@@ -79,6 +86,7 @@ public struct AgentOptions: Sendable {
         cwd: String? = nil,
         thinkingBudgets: ThinkingBudgets? = nil,
         maxRetryDelayMs: Int? = nil,
+        maxProviderAttempts: Int? = nil,
         maxTurns: Int? = nil,
         beforeToolCall: BeforeToolCallHook? = nil,
         afterToolCall: AfterToolCallHook? = nil,
@@ -101,6 +109,7 @@ public struct AgentOptions: Sendable {
         self.cwd = cwd
         self.thinkingBudgets = thinkingBudgets
         self.maxRetryDelayMs = maxRetryDelayMs
+        self.maxProviderAttempts = maxProviderAttempts
         self.maxTurns = maxTurns
         self.beforeToolCall = beforeToolCall
         self.afterToolCall = afterToolCall

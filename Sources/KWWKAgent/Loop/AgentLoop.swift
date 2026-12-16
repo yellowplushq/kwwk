@@ -651,6 +651,7 @@ public enum AgentLoop {
         applyResolvedAuth()
         var lastError: Error?
         let retryPolicy = ProviderRetryPolicy(
+            maxAttempts: config.maxProviderAttempts ?? ProviderRetryPolicy.defaultMaxAttempts,
             baseDelayMs: config.retryBaseDelayMs,
             maxRetryDelayMs: config.maxRetryDelayMs
         )
