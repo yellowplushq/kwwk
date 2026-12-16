@@ -99,7 +99,7 @@ public final class OpenAICompletionsProvider: APIProvider, @unchecked Sendable {
         do {
             var root = try Self.encodeBodyDict(model: model, context: context, options: options)
             bodyDecorator?(&root, model, context, options)
-            body = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
+            body = try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes])
         } catch {
             let msg = AssistantMessage.makeError(api: api, model: model, text: "Failed to encode request: \(error.displayDescription)")
             out.push(.error(reason: .error, error: msg))

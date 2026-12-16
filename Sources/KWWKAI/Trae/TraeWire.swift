@@ -172,7 +172,7 @@ enum TraeWire {
         tools.compactMap { tool in
             guard var function = tool["function"] as? [String: Any] else { return nil }
             if let parameters = function["parameters"], !(parameters is NSNull),
-               let data = try? JSONSerialization.data(withJSONObject: parameters, options: [.sortedKeys]),
+               let data = try? JSONSerialization.data(withJSONObject: parameters, options: [.sortedKeys, .withoutEscapingSlashes]),
                let text = String(data: data, encoding: .utf8) {
                 function["parameters"] = text
             } else {

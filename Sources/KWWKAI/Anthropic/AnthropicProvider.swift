@@ -132,10 +132,13 @@ public final class AnthropicProvider: APIProvider, NativeCompactionProvider, @un
         headers["accept"] = "application/json"
         let beta = headers["anthropic-beta"].map { $0 + "," } ?? ""
         headers["anthropic-beta"] = beta + "compact-2026-01-12"
+        // Written as `encodeBody` writes the streaming request.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
         let json = try await client.compactionJSON(
             url: url,
             headers: headers,
-            body: JSONEncoder().encode(body),
+            body: encoder.encode(body),
             cancellation: options?.cancellation
         )
         guard json["stop_reason"] == "compaction" else {

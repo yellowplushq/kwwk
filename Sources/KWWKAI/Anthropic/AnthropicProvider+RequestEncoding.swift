@@ -282,7 +282,7 @@ extension AnthropicProvider {
             applyCacheControl(cc, toLastBlockOf: &messages[messages.count - 1])
         }
         root["messages"] = messages
-        return (try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]), sentSignatures)
+        return (try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes]), sentSignatures)
     }
 
     static let continueAfterCompaction = "Continue the task from the compaction summary above."

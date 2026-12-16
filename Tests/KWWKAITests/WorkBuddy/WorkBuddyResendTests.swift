@@ -155,6 +155,24 @@ struct WorkBuddyResendTests {
         #expect(again.headers == service.chats[0].headers)
     }
 
+    @Test("A chat sent again writes '/' as the first send did")
+    func resendKeepsSlashes() async throws {
+        let service = geminiAfterTools()
+        let provider = WorkBuddyProvider(site: .international, client: service)
+        let link = UserMessage(text: "Read https://example.com/a/b </context>")
+        _ = await run(provider, model: "gemini-after-tools-slash", Context(
+            systemPrompt: "You are kwwk.",
+            messages: [.user(ask), .assistant(call), .toolResult(result), .user(link)],
+            tools: [bash]
+        ))
+        #expect(service.chats.count == 2)
+        for chat in service.chats {
+            let raw = String(decoding: chat.body ?? Data(), as: UTF8.self)
+            #expect(!raw.contains(#"\/"#))
+            #expect(raw.contains("https://example.com/a/b </context>"))
+        }
+    }
+
     @Test("A model that refused it gets the empty reply up front on its next chat; another model is asked as it was")
     func upFront() async throws {
         let service = geminiAfterTools()

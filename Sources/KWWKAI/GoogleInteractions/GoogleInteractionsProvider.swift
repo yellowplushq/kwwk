@@ -73,7 +73,7 @@ public final class GoogleInteractionsProvider: APIProvider, @unchecked Sendable 
         do {
             body = try JSONSerialization.data(
                 withJSONObject: Self.buildRequest(model: model, context: context, options: options),
-                options: [.sortedKeys]
+                options: [.sortedKeys, .withoutEscapingSlashes]
             )
         } catch {
             fail(out, model: model, failure: ProviderFailure(message: "Failed to encode request: \(error.displayDescription)"))

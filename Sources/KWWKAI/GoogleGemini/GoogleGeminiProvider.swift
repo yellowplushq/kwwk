@@ -427,7 +427,7 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
         if !generationConfig.isEmpty {
             root["generationConfig"] = generationConfig
         }
-        return try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
+        return try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
     // MARK: - Thinking-level model detection (Gemini 3.x / Gemma 4)

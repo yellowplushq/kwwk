@@ -127,7 +127,7 @@ struct WorkBuddyChatClient: HTTPClient {
     }
 
     private func encoded(_ root: [String: Any]) -> Data? {
-        try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
+        try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
     private func read(_ stream: AsyncThrowingStream<Data, Error>) async -> String {

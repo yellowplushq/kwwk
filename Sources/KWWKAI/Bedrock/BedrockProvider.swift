@@ -409,7 +409,7 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
         if let extras = buildAdditionalModelRequestFields(model: model, options: options, env: env) {
             root["additionalModelRequestFields"] = extras
         }
-        return try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
+        return try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes])
     }
 
     /// Lowercased id+name plus a normalized variant where runs of whitespace /

@@ -1704,7 +1704,7 @@ public final class OpenAIResponsesProvider:
                     let argsString: String = {
                         if let data = try? JSONSerialization.data(
                             withJSONObject: anyFromJSONValue(tc.arguments) ?? [:] as Any,
-                            options: [.sortedKeys]
+                            options: [.sortedKeys, .withoutEscapingSlashes]
                         ) {
                             return String(data: data, encoding: .utf8) ?? "{}"
                         }
@@ -2437,7 +2437,7 @@ private struct OpenAIResponsesRequest: Sendable, Equatable {
     func data() throws -> Data {
         try JSONSerialization.data(
             withJSONObject: anyFromJSONValue(.object(fields)) ?? [:],
-            options: [.sortedKeys]
+            options: [.sortedKeys, .withoutEscapingSlashes]
         )
     }
 
@@ -2452,7 +2452,7 @@ private struct OpenAIResponsesRequest: Sendable, Equatable {
         }
         let data = try JSONSerialization.data(
             withJSONObject: anyFromJSONValue(.object(payload)) ?? [:],
-            options: [.sortedKeys]
+            options: [.sortedKeys, .withoutEscapingSlashes]
         )
         return String(data: data, encoding: .utf8) ?? "{}"
     }
