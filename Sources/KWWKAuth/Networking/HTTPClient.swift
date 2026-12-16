@@ -91,6 +91,8 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
     /// of paying a fresh handshake per request.
     public let session: URLSession
     private let delegate: StreamingSessionDelegate
+    private let compressRequestBodies: Bool
+    private let compressionSupport = RequestBodyCompression.SupportCache()
     #if os(Linux)
     private let redirects: RedirectPolicy
     /// Internal for the transport regression test.
@@ -106,9 +108,14 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
     /// instead of making and dropping their own.
     public static let shared = URLSessionHTTPClient()
 
-    public init(session: URLSession? = nil, redirects: RedirectPolicy = .follow) {
+    public init(
+        session: URLSession? = nil,
+        redirects: RedirectPolicy = .follow,
+        compressRequestBodies: Bool? = nil
+    ) {
         let delegate = StreamingSessionDelegate(redirects: redirects)
         self.delegate = delegate
+        self.compressRequestBodies = compressRequestBodies ?? RequestBodyCompression.isEnabledByEnvironment()
         // A `URLSession`'s delegate is fixed at creation, so an injected session
         // can only donate its configuration; we build our own session bound to
         // the demultiplexing delegate. Cookies/cache stay disabled either way.
@@ -163,6 +170,98 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
         cancellation: CancellationHandle?,
         timeoutSeconds: TimeInterval
     ) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
+        let prepared: RequestBodyCompression.PreparedRequest
+        if compressRequestBodies {
+            prepared = RequestBodyCompression.prepare(
+                url: url,
+                method: method,
+                headers: headers,
+                body: body,
+                cache: compressionSupport
+            )
+        } else {
+            prepared = RequestBodyCompression.PreparedRequest(
+                headers: headers,
+                body: body,
+                compressed: false,
+                endpointKey: RequestBodyCompression.endpointKey(for: url)
+            )
+        }
+
+        let (http, stream) = try await sendAttempt(
+            url: url,
+            method: method,
+            headers: prepared.headers,
+            body: prepared.body,
+            cancellation: cancellation,
+            timeoutSeconds: timeoutSeconds
+        )
+
+        if prepared.compressed {
+            let priorSupport = compressionSupport.state(for: prepared.endpointKey)
+            if RequestBodyCompression.shouldRetryUncompressed(
+                statusCode: http.statusCode,
+                cachedSupport: priorSupport
+            ) {
+                // Drain a small error body (up to 64 KiB) so keep-alive sockets
+                // can be reused cleanly before retrying uncompressed.
+                var drained = 0
+                do {
+                    for try await chunk in stream {
+                        drained += chunk.count
+                        if drained >= 65_536 { break }
+                    }
+                } catch {}
+                try Task.checkCancellation()
+
+                let (retryHTTP, retryStream) = try await sendAttempt(
+                    url: url,
+                    method: method,
+                    headers: headers,
+                    body: body,
+                    cancellation: cancellation,
+                    timeoutSeconds: timeoutSeconds
+                )
+                if RequestBodyCompression.retryProvesUnsupported(
+                    compressedStatusCode: http.statusCode,
+                    uncompressedStatusCode: retryHTTP.statusCode
+                ) {
+                    compressionSupport.record(.unsupported, for: prepared.endpointKey)
+                }
+                if retryHTTP.statusCode >= 400 {
+                    let teed = await ProviderErrorCapture.tee(
+                        method: method,
+                        url: url,
+                        response: retryHTTP,
+                        body: retryStream
+                    )
+                    try Task.checkCancellation()
+                    return (retryHTTP, teed)
+                }
+                return (retryHTTP, retryStream)
+            }
+
+            if (200...299).contains(http.statusCode) {
+                compressionSupport.record(.supported, for: prepared.endpointKey)
+            }
+        }
+
+        if http.statusCode >= 400 {
+            let teed = await ProviderErrorCapture.tee(method: method, url: url, response: http, body: stream)
+            try Task.checkCancellation()
+            return (http, teed)
+        }
+        return (http, stream)
+    }
+
+    private func sendAttempt(
+        url: URL,
+        method: String,
+        headers: [String: String],
+        body: Data?,
+        cancellation: CancellationHandle?,
+        timeoutSeconds: TimeInterval
+    ) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
         try Task.checkCancellation()
         if cancellation?.isCancelled == true {
             throw NSError(
@@ -186,11 +285,6 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
                 redirects: redirects
             )
             try Task.checkCancellation()
-            if http.statusCode >= 400 {
-                let teed = await ProviderErrorCapture.tee(method: method, url: url, response: http, body: stream)
-                try Task.checkCancellation()
-                return (http, teed)
-            }
             return (http, stream)
         }
         #endif
@@ -238,11 +332,6 @@ public final class URLSessionHTTPClient: HTTPClient, @unchecked Sendable {
                 task?.cancel()
             }
             try Task.checkCancellation()
-            if http.statusCode >= 400 {
-                let teed = await ProviderErrorCapture.tee(method: method, url: url, response: http, body: stream)
-                try Task.checkCancellation()
-                return (http, teed)
-            }
             return (http, stream)
         } catch {
             task.cancel()
@@ -397,21 +486,25 @@ private final class StreamingSessionDelegate: NSObject, URLSessionDataDelegate, 
         newRequest request: URLRequest,
         completionHandler: @escaping (URLRequest?) -> Void
     ) {
+        var next = request
+        if next.httpBody == nil, next.httpMethod?.uppercased() == "GET" {
+            next.setValue(nil, forHTTPHeaderField: "Content-Encoding")
+        }
         switch redirects {
         case .follow:
-            completionHandler(request)
+            completionHandler(next)
             return
         case .never:
             completionHandler(nil)
             return
         case .sameOrigin:
-            guard let from = response.url ?? task.currentRequest?.url, let to = request.url,
+            guard let from = response.url ?? task.currentRequest?.url, let to = next.url,
                   redirects.follows(from: from, to: to)
             else {
                 completionHandler(nil)
                 return
             }
-            completionHandler(request)
+            completionHandler(next)
         }
     }
 

@@ -98,7 +98,10 @@ final class LinuxNIOHTTPTransport: Sendable {
                 if becomesGET {
                     currentMethod = "GET"
                     currentBody = nil
-                    currentHeaders = Self.removingHeaders(["content-length", "content-type"], from: currentHeaders)
+                    currentHeaders = Self.removingHeaders(
+                        ["content-length", "content-type", "content-encoding"],
+                        from: currentHeaders
+                    )
                 }
                 if !sameOrigin {
                     currentHeaders = Self.removingHeaders(["authorization"], from: currentHeaders)

@@ -8,15 +8,14 @@ import ZLibC
 #endif
 
 /// gzip (RFC 1952) compression over zlib (the SDK module on Apple platforms,
-/// the vendored `ZLibC` on Linux). The Devin Connect wire
-/// gzips request frames (`connect-content-encoding: gzip`) and may gzip
-/// response frames and unary bodies, so both directions are needed.
-enum Gzip {
-    enum GzipError: Error, LocalizedError {
+/// the vendored `ZLibC` on Linux). Shared by HTTP JSON request-body compression
+/// and the Devin Connect wire (`connect-content-encoding: gzip`).
+public enum Gzip {
+    public enum GzipError: Error, LocalizedError {
         case zlib(operation: String, code: Int32)
         case outputTooLarge(limit: Int)
 
-        var errorDescription: String? {
+        public var errorDescription: String? {
             switch self {
             case .zlib(let operation, let code): return "gzip \(operation) failed (zlib code \(code))"
             case .outputTooLarge(let limit): return "gzip output exceeds \(limit)-byte cap"
@@ -31,11 +30,11 @@ enum Gzip {
     private static let chunkSize = 64 * 1024
 
     /// Whether `data` starts with the gzip magic bytes.
-    static func isGzip(_ data: Data) -> Bool {
+    public static func isGzip(_ data: Data) -> Bool {
         data.count >= 2 && data[data.startIndex] == 0x1F && data[data.startIndex + 1] == 0x8B
     }
 
-    static func compress(_ input: Data, level: Int32 = Z_DEFAULT_COMPRESSION) throws -> Data {
+    public static func compress(_ input: Data, level: Int32 = Z_DEFAULT_COMPRESSION) throws -> Data {
         var stream = z_stream()
         var status = deflateInit2_(
             &stream,
@@ -76,7 +75,7 @@ enum Gzip {
 
     /// Inflate a gzip (or zlib) payload. `limit` bounds the decompressed size
     /// so a hostile peer cannot balloon memory with a compression bomb.
-    static func decompress(_ input: Data, limit: Int = 64 * 1024 * 1024) throws -> Data {
+    public static func decompress(_ input: Data, limit: Int = 64 * 1024 * 1024) throws -> Data {
         var stream = z_stream()
         var status = inflateInit2_(
             &stream,
