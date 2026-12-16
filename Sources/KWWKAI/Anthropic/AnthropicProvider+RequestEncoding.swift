@@ -541,6 +541,9 @@ extension AnthropicProvider {
             var blocks: [[String: Any]] = []
             for block in a.content {
                 switch block {
+                case .image:
+                    // `TransformMessages.normalize` already made it text.
+                    continue
                 case .fallback(let fallback):
                     if fallbackEnabled {
                         blocks.append([

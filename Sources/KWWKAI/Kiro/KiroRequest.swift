@@ -316,7 +316,7 @@ enum KiroRequest {
                             toolUseId: toolID(call.id),
                             input: input
                         ))
-                    case .thinking, .fallback:
+                    case .thinking, .fallback, .image:
                         break
                     }
                 }

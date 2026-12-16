@@ -223,8 +223,8 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
                case .array(let parts) = content["parts"] ?? .null {
                 for part in parts {
                     guard case .object(let p) = part else { continue }
-                    // An image is an answer even though it is not read into
-                    // the message: the reply is not one that said nothing.
+                    // An image is an answer, a draft drawn while thinking
+                    // included: the reply is not one that said nothing.
                     if p["inlineData"] != nil { sentImage = true }
                     let isThought: Bool = {
                         if case .bool(let v) = p["thought"] ?? .null { return v } else { return false }
@@ -234,6 +234,26 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
                         if case .string(let s) = p["thoughtSignature"] ?? .null { return s }
                         return nil
                     }()
+
+                    // A generated image (image models' `inlineData` parts)
+                    // is a block of its own and keeps its part's signature.
+                    // Images drawn while thinking (`thought: true`) are drafts
+                    // and inline data that is not an image is not kept; such
+                    // parts go on as before.
+                    if !isThought,
+                       case .object(let inline) = p["inlineData"] ?? .null,
+                       case .string(let mimeType) = inline["mimeType"] ?? .null,
+                       mimeType.lowercased().hasPrefix("image/"),
+                       case .string(let data) = inline["data"] ?? .null, !data.isEmpty {
+                        let image = ImageContent(data: data, mimeType: mimeType, thoughtSignature: partSignature)
+                        if !emittedStart {
+                            out.push(.start(partial: state.snapshot()))
+                            emittedStart = true
+                        }
+                        let index = state.appendImage(image)
+                        out.push(.image(contentIndex: index, image: image, partial: state.snapshot()))
+                        continue
+                    }
 
                     let partText: String? = {
                         if case .string(let t) = p["text"] ?? .null { return t }
@@ -364,7 +384,7 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
         options: StreamOptions?
     ) throws -> Data {
         var context = context
-        context.messages = TransformMessages.normalize(context.messages, model: model)
+        context.messages = TransformMessages.normalize(context.messages, model: model, replaysAssistantImages: true)
         var root: [String: Any] = [
             "contents": encodeContents(context: context, model: model),
         ]
@@ -679,6 +699,17 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
                         }
                         var part: [String: Any] = ["functionCall": call]
                         if let sig = resolveSig(tc.thoughtSignature) {
+                            part["thoughtSignature"] = sig
+                        }
+                        parts.append(part)
+                    case .image(let image):
+                        // A generated image goes back as the model's own
+                        // part, signed when this model drew it (image
+                        // editing needs the signature on the next turn).
+                        var part: [String: Any] = [
+                            "inlineData": ["mimeType": image.mimeType, "data": image.data],
+                        ]
+                        if let sig = resolveSig(image.thoughtSignature) {
                             part["thoughtSignature"] = sig
                         }
                         parts.append(part)

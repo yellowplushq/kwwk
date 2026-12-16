@@ -119,7 +119,7 @@ public final class StreamState: Sendable {
             case .start(let partial), .textStart(_, let partial), .textDelta(_, _, let partial),
                  .textEnd(_, _, let partial), .thinkingStart(_, let partial), .thinkingDelta(_, _, let partial),
                  .thinkingEnd(_, _, let partial), .toolCallStart(_, let partial), .toolCallDelta(_, _, let partial),
-                 .toolCallEnd(_, _, let partial):
+                 .toolCallEnd(_, _, let partial), .image(_, _, let partial):
                 state.latestPartial = partial
             case .error(let reason, let message):
                 delivered = .error(reason: reason, error: state.settleFailure(message))

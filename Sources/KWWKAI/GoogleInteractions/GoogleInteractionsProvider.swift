@@ -227,7 +227,8 @@ public final class GoogleInteractionsProvider: APIProvider, @unchecked Sendable 
                 var signed = false
                 for block in a.content {
                     switch block {
-                    case .fallback:
+                    // `TransformMessages.normalize` already made images text.
+                    case .fallback, .image:
                         continue
                     case .thinking(let th):
                         let signature = sameModel ? th.thinkingSignature.flatMap { $0.isEmpty ? nil : $0 } : nil
@@ -474,7 +475,7 @@ final class StepConverter: @unchecked Sendable {
             }
             content[contentIndex] = .toolCall(call)
             emit(.toolCallEnd(contentIndex: contentIndex, toolCall: call, partial: snapshot()))
-        case .fallback:
+        case .fallback, .image:
             break
         }
     }

@@ -182,6 +182,8 @@ struct LiveCodexStreamTests {
                 print("[\(stamp())] tool_call_delta")
             case .toolCallEnd:
                 print("[\(stamp())] tool_call_end")
+            case .image:
+                print("[\(stamp())] image")
             case .done:
                 print("[\(stamp())] done")
             case .error:
@@ -197,6 +199,8 @@ struct LiveCodexStreamTests {
         for (i, block) in final.content.enumerated() {
             switch block {
             case .fallback: break
+            case .image(let image):
+                print("  [\(i)] image: \(image.mimeType)")
             case .text(let t):
                 print("  [\(i)] text: \(t.text.prefix(200))")
             case .thinking(let th):

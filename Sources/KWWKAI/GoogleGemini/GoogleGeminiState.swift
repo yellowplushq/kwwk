@@ -18,6 +18,7 @@ final class GoogleGeminiState: @unchecked Sendable {
         case text(TextContent)
         case thinking(ThinkingContent)
         case toolUse(id: String, call: ToolCall)
+        case image(ImageContent)
     }
 
     private struct State {
@@ -110,6 +111,19 @@ final class GoogleGeminiState: @unchecked Sendable {
         }
     }
 
+    /// Adds a generated image, already ended: Gemini sends it whole. Text
+    /// after it opens a new text block, keeping the parts' order.
+    func appendImage(_ image: ImageContent) -> Int {
+        state.withLockedValue { state in
+            let idx = state.order.count
+            state.order.append(idx)
+            state.blocks[idx] = .image(image)
+            state.endedIndices.insert(idx)
+            state.textIndex = nil
+            return idx
+        }
+    }
+
     func toolCallId(at index: Int) -> String {
         state.withLockedValue { state in
             if case .toolUse(let id, _) = state.blocks[index] { return id } else { return "" }
@@ -149,6 +163,7 @@ final class GoogleGeminiState: @unchecked Sendable {
                     case .text(let t): return .text(t)
                     case .thinking(let th): return .thinking(th)
                     case .toolUse(_, let call): return .toolCall(call)
+                    case .image(let image): return .image(image)
                     case .none: return nil
                     }
                 },
@@ -185,7 +200,7 @@ final class GoogleGeminiState: @unchecked Sendable {
                 emit(.textEnd(contentIndex: idx, content: t.text, partial: partial))
             case .thinking(let th):
                 emit(.thinkingEnd(contentIndex: idx, content: th.thinking, partial: partial))
-            case .toolUse: break
+            case .toolUse, .image: break
             }
             _ = state.withLockedValue { $0.endedIndices.insert(idx) }
         }

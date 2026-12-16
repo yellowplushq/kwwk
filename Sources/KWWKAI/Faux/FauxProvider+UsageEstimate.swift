@@ -78,6 +78,7 @@ extension FauxProvider {
         blocks.map { block in
             switch block {
             case .fallback: return ""
+            case .image(let i): return "[image:\(i.mimeType):\(i.data.utf8.count)]"
             case .text(let t): return t.text
             case .thinking(let th): return th.thinking
             case .toolCall(let tc):

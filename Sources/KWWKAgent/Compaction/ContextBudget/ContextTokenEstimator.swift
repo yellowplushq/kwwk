@@ -77,6 +77,8 @@ enum ContextTokenEstimator {
                 switch block {
                 case .fallback(let fallback):
                     tokens += 8 + estimate(text: fallback.from.model) + estimate(text: fallback.to.model)
+                case .image:
+                    tokens += imageTokenAllowance
                 case .text(let text):
                     tokens += estimate(text: text.text)
                 case .thinking(let thinking):

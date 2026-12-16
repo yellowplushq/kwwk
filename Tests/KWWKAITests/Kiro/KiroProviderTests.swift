@@ -118,7 +118,7 @@ private func said(_ message: AssistantMessage) -> String {
         case .toolCall(let call):
             let arguments = (try? JSONValueEncoder.encode(call.arguments)) ?? "?"
             out += "|call:\(call.id)/\(call.name)|args:\(arguments)"
-        case .fallback: break
+        case .fallback, .image: break
         }
     }
     if let error = message.errorMessage { out += "|error:\(error)" }

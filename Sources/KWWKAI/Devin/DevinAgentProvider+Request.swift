@@ -199,7 +199,7 @@ extension DevinAgentProvider {
                             name: call.name,
                             argumentsJson: jsonString(call.arguments)
                         ))
-                    case .fallback:
+                    case .fallback, .image:
                         break
                     }
                 }

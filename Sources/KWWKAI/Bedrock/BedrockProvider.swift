@@ -563,7 +563,8 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
                 var parts: [[String: Any]] = []
                 for block in a.content {
                     switch block {
-                    case .fallback: break
+                    // `TransformMessages.normalize` already made images text.
+                    case .fallback, .image: break
                     case .text(let t):
                         if let text = nonBlankText(t.text) { parts.append(text) }
                     case .thinking(let th):

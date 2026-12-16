@@ -39,6 +39,9 @@ public enum AssistantMessageEvent: Sendable, Hashable {
     case toolCallDelta(contentIndex: Int, delta: String, partial: AssistantMessage)
     case toolCallEnd(contentIndex: Int, toolCall: ToolCall, partial: AssistantMessage)
 
+    /// A generated image, delivered whole (there are no image deltas).
+    case image(contentIndex: Int, image: ImageContent, partial: AssistantMessage)
+
     case done(reason: StopReason, message: AssistantMessage)
     case error(reason: StopReason, error: AssistantMessage)
 
@@ -55,6 +58,7 @@ public enum AssistantMessageEvent: Sendable, Hashable {
         case .toolCallStart: return "toolcall_start"
         case .toolCallDelta: return "toolcall_delta"
         case .toolCallEnd: return "toolcall_end"
+        case .image: return "image"
         case .done: return "done"
         case .error: return "error"
         }

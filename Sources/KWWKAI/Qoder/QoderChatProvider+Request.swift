@@ -151,7 +151,7 @@ extension QoderChatProvider {
                             "id": id, "type": "function",
                             "function": ["name": call.name, "arguments": json(call.arguments)],
                         ])
-                    case .thinking, .fallback:
+                    case .thinking, .fallback, .image:
                         break
                     }
                 }

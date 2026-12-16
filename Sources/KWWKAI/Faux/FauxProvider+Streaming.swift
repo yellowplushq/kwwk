@@ -32,6 +32,9 @@ extension FauxProvider {
             switch block {
             case .fallback:
                 partial.content.append(block)
+            case .image(let image):
+                partial.content.append(block)
+                stream.push(.image(contentIndex: index, image: image, partial: partial))
             case .thinking(let t):
                 partial.content.append(.thinking(ThinkingContent(thinking: "")))
                 stream.push(.thinkingStart(contentIndex: index, partial: partial))
@@ -125,6 +128,9 @@ extension FauxProvider {
             switch block {
             case .fallback:
                 partial.content.append(block)
+            case .image(let image):
+                partial.content.append(block)
+                stream.push(.image(contentIndex: index, image: image, partial: partial))
             case .thinking(let t):
                 partial.content.append(.thinking(ThinkingContent(thinking: "")))
                 stream.push(.thinkingStart(contentIndex: index, partial: partial))

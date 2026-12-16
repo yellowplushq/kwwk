@@ -484,7 +484,7 @@ private func renderSubagentHistoryMarkdown(
                             runActive: snapshot.status.isActive
                         ))
                     }
-                case .thinking, .fallback:
+                case .thinking, .fallback, .image:
                     continue
                 }
             }

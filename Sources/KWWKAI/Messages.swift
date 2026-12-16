@@ -43,9 +43,13 @@ public struct ImageContent: Codable, Sendable, Hashable {
     /// Base64-encoded image bytes.
     public var data: String
     public var mimeType: String
-    public init(data: String, mimeType: String) {
+    /// Gemini's `thoughtSignature` on an image part the model generated.
+    /// Set only on assistant images; replayed only to the same model.
+    public var thoughtSignature: String?
+    public init(data: String, mimeType: String, thoughtSignature: String? = nil) {
         self.data = data
         self.mimeType = mimeType
+        self.thoughtSignature = thoughtSignature
     }
 }
 
@@ -146,9 +150,14 @@ public enum AssistantBlock: Sendable, Hashable, Codable {
     case thinking(ThinkingContent)
     case toolCall(ToolCall)
     case fallback(AnthropicFallbackContent)
+    /// An image the model generated (OpenRouter-style `images` on Chat
+    /// Completions, Gemini `inlineData`). Persisted like a user image. On
+    /// replay, only Gemini takes it back; every other API gets
+    /// `TransformMessages`' placeholder text in its place.
+    case image(ImageContent)
 
     private enum CodingKeys: String, CodingKey { case type }
-    private enum BlockType: String, Codable { case text, thinking, toolCall, fallback }
+    private enum BlockType: String, Codable { case text, thinking, toolCall, fallback, image }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -157,6 +166,7 @@ public enum AssistantBlock: Sendable, Hashable, Codable {
         case .thinking: self = .thinking(try ThinkingContent(from: decoder))
         case .toolCall: self = .toolCall(try ToolCall(from: decoder))
         case .fallback: self = .fallback(try AnthropicFallbackContent(from: decoder))
+        case .image: self = .image(try ImageContent(from: decoder))
         }
     }
 
@@ -175,6 +185,9 @@ public enum AssistantBlock: Sendable, Hashable, Codable {
         case .fallback(let fallback):
             try c.encode(BlockType.fallback, forKey: .type)
             try fallback.encode(to: encoder)
+        case .image(let i):
+            try c.encode(BlockType.image, forKey: .type)
+            try i.encode(to: encoder)
         }
     }
 }

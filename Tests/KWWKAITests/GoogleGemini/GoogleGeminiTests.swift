@@ -482,14 +482,14 @@ struct GoogleGeminiTests {
         #expect(result.stopReason == .stop)
     }
 
-    // The image is not read into the message, but asking again would only
-    // draw it again.
+    // Asking again would only draw it again.
     @Test("a reply that is an image alone is not replayed as empty")
     func imageReplyIsNotEmpty() async throws {
         let result = await Self.settle(
             #"data: {"candidates":[{"content":{"role":"model","parts":[{"inlineData":{"mimeType":"image/png","data":"AAAA"}}]},"finishReason":"STOP"}]}"#
                 + "\n\n")
         #expect(result.stopReason == .stop)
+        #expect(result.content == [.image(ImageContent(data: "AAAA", mimeType: "image/png"))])
     }
 
     // MARK: - Feature 2: thought-signature preservation

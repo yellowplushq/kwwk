@@ -2112,6 +2112,8 @@ public final class OpenAIResponsesProvider:
                 switch block {
                 case .thinking, .fallback:
                     continue
+                case .image:
+                    newContent.append(.text(TextContent(text: compactedImagePlaceholder)))
                 case .text(var t):
                     t.textSignature = nil
                     if t.text.utf8.count > maxFallbackTextBytes {
@@ -2190,6 +2192,7 @@ public final class OpenAIResponsesProvider:
                 case .text(let t): bytes += t.text.utf8.count + 32
                 case .thinking(let th): bytes += th.thinking.utf8.count + (th.thinkingSignature?.utf8.count ?? 0) + 32
                 case .toolCall(let tc): bytes += tc.name.utf8.count + tc.id.utf8.count + estimatedJSONBytes(tc.arguments) + 64
+                case .image(let i): bytes += i.data.utf8.count + 64
                 case .fallback: bytes += 64
                 }
             }

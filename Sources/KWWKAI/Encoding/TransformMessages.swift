@@ -13,6 +13,7 @@ public enum TransformMessages {
     static let nonVisionToolImagePlaceholder = "(tool image omitted: model does not support images)"
     static let nonAudioUserAudioPlaceholder = "(audio omitted: model does not support audio)"
     static let nonAudioToolAudioPlaceholder = "(tool audio omitted: model does not support audio)"
+    static let assistantImagePlaceholder = "(generated image omitted)"
 
     /// Run every pass in order and return the normalized transcript.
     ///
@@ -20,12 +21,17 @@ public enum TransformMessages {
     /// per-message content first; surrogate sanitization cleans the resulting
     /// text; the error-skip + orphan-synthesis pass then reshapes the message
     /// sequence so tool calls and tool results stay balanced.
+    ///
+    /// `replaysAssistantImages` is for APIs whose model turns can carry
+    /// images (Gemini); everywhere else assistant images become text.
     public static func normalize(
         _ messages: [Message],
         model: Model,
-        preserveAnthropicFallback: Bool = false
+        preserveAnthropicFallback: Bool = false,
+        replaysAssistantImages: Bool = false
     ) -> [Message] {
         var result = downgradeUnsupportedImages(expandNativeCompaction(messages, model: model), model: model)
+        result = downgradeAssistantImages(result, model: model, replaysAssistantImages: replaysAssistantImages)
         result = downgradeUnsupportedAudio(result, model: model)
         result = stripCrossModelThinking(result, model: model, preserveAnthropicFallback: preserveAnthropicFallback)
         result = fillEmptyToolCallIds(result)
@@ -116,6 +122,47 @@ public enum TransformMessages {
             }
         }
         return result
+    }
+
+    // MARK: - (a1) Assistant image downgrade
+
+    /// Replace images in assistant turns with a text placeholder unless the
+    /// target API takes images in model turns and the model takes images.
+    /// Most APIs refuse an image in an assistant turn, so a generated image
+    /// replays as a note that it was there. Collapses runs of adjacent images
+    /// into one placeholder, as the image downgrade does.
+    public static func downgradeAssistantImages(
+        _ messages: [Message],
+        model: Model,
+        replaysAssistantImages: Bool = false
+    ) -> [Message] {
+        if replaysAssistantImages && model.input.contains(.image) {
+            return messages
+        }
+        return messages.map { message in
+            guard case .assistant(var a) = message,
+                  a.content.contains(where: { if case .image = $0 { return true }; return false })
+            else { return message }
+            var result: [AssistantBlock] = []
+            var previousWasPlaceholder = false
+            for block in a.content {
+                if case .image = block {
+                    if !previousWasPlaceholder {
+                        result.append(.text(TextContent(text: assistantImagePlaceholder)))
+                    }
+                    previousWasPlaceholder = true
+                } else {
+                    result.append(block)
+                    if case .text(let t) = block {
+                        previousWasPlaceholder = t.text == assistantImagePlaceholder
+                    } else {
+                        previousWasPlaceholder = false
+                    }
+                }
+            }
+            a.content = result
+            return .assistant(a)
+        }
     }
 
     // MARK: - (a2) Audio downgrade
@@ -242,6 +289,10 @@ public enum TransformMessages {
                     }
                 case .text(let t):
                     newContent.append(.text(t))
+                case .image(var image):
+                    // Image signatures are model-specific too.
+                    image.thoughtSignature = nil
+                    newContent.append(.image(image))
                 case .fallback: break
                 }
             }
@@ -584,7 +635,7 @@ public enum TransformMessages {
                         }
                         th.thinking = transform(th.thinking)
                         return .thinking(th)
-                    case .toolCall, .fallback:
+                    case .toolCall, .fallback, .image:
                         return block
                     }
                 }

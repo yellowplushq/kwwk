@@ -804,7 +804,8 @@ public enum AgentLoop {
                          .thinkingEnd(_, _, let partial),
                          .toolCallStart(_, let partial),
                          .toolCallDelta(_, _, let partial),
-                         .toolCallEnd(_, _, let partial):
+                         .toolCallEnd(_, _, let partial),
+                         .image(_, _, let partial):
                         streamedOutput = streamedOutput || partial.hasReplayUnsafeContent
                         if !emittedStart {
                             await emit(.messageStart(message: .assistant(partial)))

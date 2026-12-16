@@ -178,6 +178,31 @@ public final class OpenAICompletionsProvider: APIProvider, @unchecked Sendable {
         }
     }
 
+    /// A generated image from a Chat Completions `images` entry. Only
+    /// base64 `data:` URLs are read; a remote URL has no bytes to keep.
+    static func generatedImage(_ entry: JSONValue) -> ImageContent? {
+        guard case .object(let object) = entry else { return nil }
+        let url: String
+        switch object["image_url"] ?? .null {
+        case .object(let imageURL):
+            guard case .string(let value) = imageURL["url"] ?? .null else { return nil }
+            url = value
+        case .string(let value):
+            url = value
+        default:
+            return nil
+        }
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.lowercased().hasPrefix("data:"),
+              let comma = trimmed.firstIndex(of: ",") else { return nil }
+        let header = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 5)..<comma]
+        guard header.lowercased().hasSuffix(";base64") else { return nil }
+        let mimeType = String(header.dropLast(";base64".count))
+        let data = String(trimmed[trimmed.index(after: comma)...])
+        guard !data.isEmpty else { return nil }
+        return ImageContent(data: data, mimeType: mimeType.isEmpty ? "image/png" : mimeType)
+    }
+
     private func drive(
         events: AsyncThrowingStream<SSEMessage, Error>,
         out: AssistantMessageStream,
@@ -272,6 +297,21 @@ public final class OpenAICompletionsProvider: APIProvider, @unchecked Sendable {
                     }
                     state.appendThinking(index: index, text: reasoning)
                     out.push(.thinkingDelta(contentIndex: index, delta: reasoning, partial: state.snapshot()))
+                }
+                // Generated images (OpenRouter's image models, and relays
+                // that copy it): `images: [{type: "image_url", image_url:
+                // {url: "data:image/png;base64,…"}}]`, each image whole in
+                // one chunk.
+                if case .array(let images) = delta["images"] ?? .null {
+                    for entry in images {
+                        guard let image = Self.generatedImage(entry) else { continue }
+                        if !emittedStart {
+                            out.push(.start(partial: state.snapshot()))
+                            emittedStart = true
+                        }
+                        let index = state.appendImage(image)
+                        out.push(.image(contentIndex: index, image: image, partial: state.snapshot()))
+                    }
                 }
                 // Tool calls — each entry is indexed by `index` and may
                 // partially populate id/name/arguments.

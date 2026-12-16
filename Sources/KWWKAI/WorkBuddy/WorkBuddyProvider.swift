@@ -88,6 +88,8 @@ public struct WorkBuddyProvider: APIProvider {
         case .toolCallEnd(let index, var call, let partial):
             call.name = names[call.name] ?? call.name
             return .toolCallEnd(contentIndex: index, toolCall: call, partial: own(partial))
+        case .image(let index, let image, let partial):
+            return .image(contentIndex: index, image: image, partial: own(partial))
         case .done(let reason, let message):
             return .done(reason: reason, message: own(message))
         case .error(let reason, let message):

@@ -131,7 +131,7 @@ for line in sys.stdin:
                         case .text(let text): print("VERBOSE text: \(text.text.prefix(600))")
                         case .thinking(let thinking): print("VERBOSE thinking: \(thinking.thinking.prefix(600))")
                         case .toolCall(let call): print("VERBOSE call: \(call.name) \(call.arguments)")
-                        case .fallback: break
+                        case .fallback, .image: break
                         }
                     }
                 }

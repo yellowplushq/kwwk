@@ -20,6 +20,7 @@ final class OpenAICompletionsState: @unchecked Sendable {
         case text(TextContent)
         case thinking(ThinkingContent)
         case toolUse(id: String, name: String, json: String, thoughtSignature: String?)
+        case image(ImageContent)
     }
     private struct State {
         var blocks: [Int: Block] = [:]
@@ -117,6 +118,20 @@ final class OpenAICompletionsState: @unchecked Sendable {
             state.order.append(idx)
             state.blocks[idx] = .toolUse(id: "", name: "", json: "", thoughtSignature: nil)
             return (idx, true)
+        }
+    }
+
+    /// Adds a generated image as a block of its own, already ended: it
+    /// arrives whole. Text after it opens a new text block, so the blocks
+    /// keep the order the stream gave them.
+    func appendImage(_ image: ImageContent) -> Int {
+        state.withLockedValue { state in
+            let idx = state.order.count
+            state.order.append(idx)
+            state.blocks[idx] = .image(image)
+            state.endedIndices.insert(idx)
+            state.textBlockIndex = nil
+            return idx
         }
     }
 
@@ -504,6 +519,7 @@ final class OpenAICompletionsState: @unchecked Sendable {
                             thoughtSignature: sig,
                             unparsedArguments: decoded.unparsed
                         ))
+                    case .image(let image): return .image(image)
                     case .none: return nil
                     }
                 },
@@ -542,6 +558,8 @@ final class OpenAICompletionsState: @unchecked Sendable {
                     unparsedArguments: decoded.unparsed
                 )
                 emit(.toolCallEnd(contentIndex: idx, toolCall: call, partial: partial))
+            case .image:
+                break
             }
             _ = state.withLockedValue { $0.endedIndices.insert(idx) }
         }

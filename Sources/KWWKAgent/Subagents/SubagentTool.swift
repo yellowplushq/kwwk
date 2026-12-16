@@ -755,7 +755,7 @@ private func resumableSubagentMessages(_ messages: [Message]) -> [Message] {
         // keeping if it says something; reasoning alone is an orphan.
         let keepsContent = assistant.content.contains { block in
             switch block {
-            case .text, .toolCall: return true
+            case .text, .toolCall, .image: return true
             case .thinking, .fallback: return false
             }
         }
@@ -3256,7 +3256,7 @@ private func addUsage(_ lhs: Usage, _ rhs: Usage) -> Usage {
 private func assistantOutputText(_ assistant: AssistantMessage) -> String {
     assistant.content.compactMap { block -> String? in
         switch block {
-        case .fallback: return nil
+        case .fallback, .image: return nil
         case .text(let text):
             return text.text
         case .thinking(let thinking):

@@ -749,7 +749,7 @@ final class TranscriptRenderer {
                 }
                 out += t.text
                 renderedAny = true
-            case .thinking, .toolCall, .fallback:
+            case .thinking, .toolCall, .fallback, .image:
                 // Tool calls render via toolExecutionStart so the `⎿` result
                 // lines attach to the same `●` header. Skip here to avoid a
                 // duplicate line during streaming.

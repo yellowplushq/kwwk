@@ -180,11 +180,14 @@ enum CompactionTranscriptSerializer {
 
         case .assistant(let assistant):
             var text: [String] = []
+            var images: [ImageRecord] = []
             var thinking: [String] = []
             var calls: [ToolCallRecord] = []
             for block in assistant.content {
                 switch block {
                 case .fallback: break
+                case .image(let image):
+                    images.append(ImageRecord(mimeType: image.mimeType, encodedBytes: image.data.utf8.count))
                 case .text(let content):
                     if !content.text.isEmpty {
                         text.append(bounded(content.text, byteLimit: limits.messageTextBytes))
@@ -205,6 +208,7 @@ enum CompactionTranscriptSerializer {
                 index: index,
                 role: "assistant",
                 text: text.nilIfEmpty,
+                images: images.nilIfEmpty,
                 thinking: thinking.nilIfEmpty,
                 toolCalls: calls.nilIfEmpty,
                 stopReason: assistant.stopReason.rawValue,

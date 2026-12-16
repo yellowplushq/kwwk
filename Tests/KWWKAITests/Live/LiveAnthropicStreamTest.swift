@@ -87,6 +87,8 @@ struct LiveAnthropicStreamTests {
                 print("[\(stamp())] tool_call_delta")
             case .toolCallEnd:
                 print("[\(stamp())] tool_call_end")
+            case .image:
+                print("[\(stamp())] image")
             case .done:
                 print("[\(stamp())] done")
             case .error:
