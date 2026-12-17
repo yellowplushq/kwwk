@@ -77,22 +77,116 @@ struct AssistantImageTests {
         ])
     }
 
-    @Test("an images entry is read only from a base64 data URL")
+    @Test(
+        "Chat Completions streams an image sent with or without ;base64, or as bare base64",
+        arguments: [
+            "data:image/png;base64,\(AssistantImageTests.png)",
+            "data:image/png,\(AssistantImageTests.png)",
+            AssistantImageTests.png,
+        ]
+    )
+    func completionsStreamReadsImageForms(url: String) async throws {
+        let sse = """
+        data: {"id":"gen-1","choices":[{"index":0,"delta":{"role":"assistant","content":"","images":[{"type":"image_url","image_url":{"url":"\(url)"},"index":0}]}}]}
+
+        data: {"id":"gen-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+        data: [DONE]
+
+        """
+        let provider = OpenAICompletionsProvider(client: StubSSEClient(body: sse), defaultAPIKey: "sk-test")
+        let stream = provider.stream(
+            model: Self.completionsModel,
+            context: Context(messages: [.user(UserMessage(text: "Draw a dot."))]),
+            options: nil
+        )
+        var imageEvents = 0
+        for await event in stream {
+            if case .image = event { imageEvents += 1 }
+        }
+        let result = await stream.result()
+
+        #expect(imageEvents == 1)
+        #expect(result.stopReason == .stop)
+        #expect(result.content == [.image(ImageContent(data: Self.png, mimeType: "image/png"))])
+    }
+
+    @Test("Chat Completions skips images that are not base64 and keeps the rest")
+    func completionsStreamSkipsInvalidImages() async throws {
+        let sse = """
+        data: {"id":"gen-1","choices":[{"index":0,"delta":{"role":"assistant","content":"","images":[{"type":"image_url","image_url":{"url":"data:image/png,%89PNG%0D%0A"}},{"type":"image_url","image_url":"not base64!"},{"type":"image_url","image_url":{"url":""}},{"type":"image_url","image_url":{"url":"\(Self.png)"}}]}}]}
+
+        data: {"id":"gen-1","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+        data: [DONE]
+
+        """
+        let provider = OpenAICompletionsProvider(client: StubSSEClient(body: sse), defaultAPIKey: "sk-test")
+        let stream = provider.stream(
+            model: Self.completionsModel,
+            context: Context(messages: [.user(UserMessage(text: "Draw a dot."))]),
+            options: nil
+        )
+        var imageEvents = 0
+        for await event in stream {
+            if case .image = event { imageEvents += 1 }
+        }
+        let result = await stream.result()
+
+        #expect(imageEvents == 1)
+        #expect(result.stopReason == .stop)
+        #expect(result.content == [.image(ImageContent(data: Self.png, mimeType: "image/png"))])
+    }
+
+    @Test("an images entry is read from base64: a data URL with or without ;base64, or bare")
     func generatedImageEntry() {
         func entry(_ json: String) -> JSONValue {
             (try? JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))) ?? .null
         }
+        // `;base64` data URLs: the payload is kept as sent.
         #expect(OpenAICompletionsProvider.generatedImage(entry(
             #"{"type":"image_url","image_url":"data:image/jpeg;base64,/9j/AA=="}"#
         )) == ImageContent(data: "/9j/AA==", mimeType: "image/jpeg"))
         #expect(OpenAICompletionsProvider.generatedImage(entry(
             #"{"type":"image_url","image_url":{"url":"data:;base64,AAAA"}}"#
         )) == ImageContent(data: "AAAA", mimeType: "image/png"))
+        // Without `;base64`, and bare: base64, with whitespace and line breaks removed.
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":{"url":"data:image/jpeg,/9j/AA=="}}"#
+        )) == ImageContent(data: "/9j/AA==", mimeType: "image/jpeg"))
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":"data:,AAAA"}"#
+        )) == ImageContent(data: "AAAA", mimeType: "image/png"))
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":{"url":"/9j/AA=="}}"#
+        )) == ImageContent(data: "/9j/AA==", mimeType: "image/png"))
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":" /9j/\r\nAA==\n"}"#
+        )) == ImageContent(data: "/9j/AA==", mimeType: "image/png"))
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":"data:image/webp,AAAA\nAAAA"}"#
+        )) == ImageContent(data: "AAAAAAAA", mimeType: "image/webp"))
+        // Skipped.
         #expect(OpenAICompletionsProvider.generatedImage(entry(
             #"{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}"#
         )) == nil)
         #expect(OpenAICompletionsProvider.generatedImage(entry(
             #"{"type":"image_url","image_url":{"url":"data:image/svg+xml,<svg/>"}}"#
+        )) == nil)
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":{"url":"data:image/png,%89PNG%0D%0A"}}"#
+        )) == nil)
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":"data:image/png,"}"#
+        )) == nil)
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":"data:image/png;base64"}"#
+        )) == nil)
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":"not base64!"}"#
+        )) == nil)
+        #expect(OpenAICompletionsProvider.generatedImage(entry(
+            #"{"type":"image_url","image_url":" "}"#
         )) == nil)
         #expect(OpenAICompletionsProvider.generatedImage(entry(#"{"type":"image_url"}"#)) == nil)
     }

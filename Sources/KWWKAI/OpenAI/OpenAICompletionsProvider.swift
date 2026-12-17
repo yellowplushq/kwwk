@@ -178,8 +178,9 @@ public final class OpenAICompletionsProvider: APIProvider, @unchecked Sendable {
         }
     }
 
-    /// A generated image from a Chat Completions `images` entry. Only
-    /// base64 `data:` URLs are read; a remote URL has no bytes to keep.
+    /// A generated image from a Chat Completions `images` entry. The URL may
+    /// be a `data:<mime>;base64,` URL, a `data:<mime>,` URL without
+    /// `;base64`, or bare base64; a remote URL has no bytes to keep.
     static func generatedImage(_ entry: JSONValue) -> ImageContent? {
         guard case .object(let object) = entry else { return nil }
         let url: String
@@ -193,14 +194,40 @@ public final class OpenAICompletionsProvider: APIProvider, @unchecked Sendable {
             return nil
         }
         let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed.lowercased().hasPrefix("data:"),
-              let comma = trimmed.firstIndex(of: ",") else { return nil }
+        guard trimmed.lowercased().hasPrefix("data:") else {
+            guard let data = validBase64(trimmed[...]) else { return nil }
+            return ImageContent(data: data, mimeType: "image/png")
+        }
+        guard let comma = trimmed.firstIndex(of: ",") else { return nil }
         let header = trimmed[trimmed.index(trimmed.startIndex, offsetBy: 5)..<comma]
-        guard header.lowercased().hasSuffix(";base64") else { return nil }
-        let mimeType = String(header.dropLast(";base64".count))
-        let data = String(trimmed[trimmed.index(after: comma)...])
-        guard !data.isEmpty else { return nil }
+        let payload = trimmed[trimmed.index(after: comma)...]
+        let mimeType: String
+        let data: String
+        if header.lowercased().hasSuffix(";base64") {
+            mimeType = String(header.dropLast(";base64".count))
+            data = String(payload)
+            guard !data.isEmpty else { return nil }
+        } else {
+            // Without `;base64` the payload is still read as base64, as
+            // FlowDown's earlier client read it.
+            mimeType = String(header)
+            guard let base64 = validBase64(payload) else { return nil }
+            data = base64
+        }
         return ImageContent(data: data, mimeType: mimeType.isEmpty ? "image/png" : mimeType)
+    }
+
+    /// `text` with whitespace and line breaks removed, if what is left is
+    /// base64 for at least one byte. Anything else, such as a remote URL or
+    /// percent-encoded bytes, gives nil.
+    private static func validBase64(_ text: Substring) -> String? {
+        var scalars = String.UnicodeScalarView()
+        scalars.append(contentsOf: text.unicodeScalars.lazy.filter {
+            !CharacterSet.whitespacesAndNewlines.contains($0)
+        })
+        let base64 = String(scalars)
+        guard let bytes = Data(base64Encoded: base64), !bytes.isEmpty else { return nil }
+        return base64
     }
 
     private func drive(
