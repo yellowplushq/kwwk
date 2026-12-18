@@ -699,6 +699,9 @@
     },
     "gemini-4-neon": {
       "input": ["text", "image", "audio"]
+    },
+    "gemini-helium": {
+      "input": ["text", "image", "audio"]
     }
   },
   "vercel-ai-gateway": {
@@ -877,6 +880,12 @@
     "google/gemini-4-neon:batch": {
       "input": ["text", "image", "audio"]
     },
+    "google/gemini-helium": {
+      "input": ["text", "image", "audio"]
+    },
+    "google/gemini-helium:batch": {
+      "input": ["text", "image", "audio"]
+    },
     "mistralai/voxtral-small-24b-2507": {
       "input": ["text", "audio"]
     },
@@ -904,6 +913,9 @@
       "input": ["text", "image", "audio"]
     },
     "gemini-4-neon": {
+      "input": ["text", "image", "audio"]
+    },
+    "gemini-helium": {
       "input": ["text", "image", "audio"]
     }
   }

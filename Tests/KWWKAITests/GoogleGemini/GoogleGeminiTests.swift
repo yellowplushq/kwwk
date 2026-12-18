@@ -373,6 +373,40 @@ struct GoogleGeminiTests {
         }
     }
 
+    // Gemini Helium drops the `4` from its model id (`gemini-helium`), but
+    // still takes discrete thinking levels (MINIMAL..XHIGH) and requires
+    // thought signatures on replayed tool calls.
+    @Test("Gemini Helium uses thinkingLevel (MINIMAL..XHIGH) and gets the skip signature")
+    func geminiHeliumThinkingLevelAndSignature() async throws {
+        let helium = try #require(ModelsCatalog.model(provider: "google", id: "gemini-helium"))
+        #expect(helium.input.contains(.audio))
+        #expect(ModelsCatalog.model(provider: "google-ai-ultra", id: "gemini-helium")?.input.contains(.audio) == true)
+        #expect(ModelsCatalog.model(provider: "openrouter", id: "google/gemini-helium")?.input.contains(.audio) == true)
+
+        let off = try await Self.sentThinkingConfig(helium, nil)
+        #expect(off?["thinkingLevel"] as? String == "MINIMAL")
+        #expect(off?["thinkingBudget"] == nil)
+        for (reasoning, want) in [
+            (ReasoningLevel.minimal, "MINIMAL"),
+            (.low, "LOW"),
+            (.medium, "MEDIUM"),
+            (.high, "HIGH"),
+            (.xhigh, "XHIGH"),
+            (.max, "XHIGH"),
+        ] {
+            let tc = try await Self.sentThinkingConfig(helium, reasoning)
+            #expect(tc?["thinkingLevel"] as? String == want, "helium at \(reasoning)")
+            #expect(tc?["thinkingBudget"] == nil)
+        }
+
+        let foreign = Model(id: "claude-src", name: "Claude", api: "anthropic-messages", provider: "anthropic",
+                            baseURL: "", contextWindow: 200_000, maxTokens: 8192)
+        let parts = try await Self.sentCallParts(model: helium, calls: [
+            ToolCall(id: "c1", name: "read", arguments: .object([:]), thoughtSignature: "Zm9yZWlnbg=="),
+        ], from: foreign)
+        #expect(parts.first?["thoughtSignature"] as? String == GoogleGeminiProvider.skipThoughtSignature)
+    }
+
     @Test("a level the catalog lists, or a model it does not describe, goes as before")
     func listedLevelsUnchanged() async throws {
         let flash = Self.levelModel("gemini-3.5-flash", [

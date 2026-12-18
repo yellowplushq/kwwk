@@ -423,9 +423,9 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
         if let reasoning = options?.reasoning {
             var thinking: [String: Any] = ["includeThoughts": true]
             let id = model.id.lowercased()
-            if usesThinkingLevel(id) {
-                // Gemini 3.x and Gemma 4 take a string `thinkingLevel`
-                // (MINIMAL/LOW/MEDIUM/HIGH) rather than an integer budget.
+            if usesThinkingLevel(model) {
+                // Gemini 3+, Gemini Helium, and Gemma 4 take a string `thinkingLevel`
+                // (MINIMAL/LOW/MEDIUM/HIGH/XHIGH) rather than an integer budget.
                 thinking["thinkingLevel"] = aboveHighLevel(reasoning, model: model)
                     ?? catalogThinkingLevel(geminiThinkingLevel(reasoning, modelId: id), model: model)
             } else {
@@ -468,9 +468,21 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
     private static func isGemini4(_ id: String) -> Bool {
         id.range(of: #"gemini-4([.-]|$)"#, options: .regularExpression) != nil
     }
+    /// Google dropped the `4` from Gemini Helium's id (`gemini-helium`), but
+    /// it still uses discrete thinking levels (MINIMAL..XHIGH) and requires
+    /// thought signatures like Gemini 3/4.
+    private static func isGeminiHelium(_ id: String) -> Bool {
+        id.range(of: #"gemini-helium([.-]|$)"#, options: .regularExpression) != nil
+    }
 
-    private static func usesThinkingLevel(_ id: String) -> Bool {
-        isGemini3Pro(id) || isGemini3Flash(id) || isGemma4(id) || isGemini4(id)
+    private static func usesThinkingLevel(_ model: Model) -> Bool {
+        let id = model.id.lowercased()
+        return isGemini3Pro(id) || isGemini3Flash(id) || isGemma4(id) || isGemini4(id)
+            || isGeminiHelium(id) || model.thinkingLevelMap != nil
+    }
+
+    private static func requiresThoughtSignature(_ id: String) -> Bool {
+        (geminiMajorVersion(id) ?? 0) >= 3 || isGeminiHelium(id.lowercased())
     }
 
     /// Map a reasoning level to a Gemini `thinkingLevel` string, mirroring pi's
@@ -555,7 +567,7 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
     private static func disabledThinkingConfig(_ model: Model) -> [String: Any] {
         let lower = model.id.lowercased()
         if isGemini3Pro(lower) { return ["thinkingLevel": catalogThinkingLevel("LOW", model: model)] }
-        if isGemini3Flash(lower) || isGemma4(lower) || isGemini4(lower) {
+        if usesThinkingLevel(model) {
             return ["thinkingLevel": catalogThinkingLevel("MINIMAL", model: model)]
         }
         // Gemini 2.5 Pro cannot stop thinking: Google answers a budget of 0
@@ -721,7 +733,7 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
                 // #687). A step it never signed — another model's calls, or
                 // this model's through another provider — goes with the
                 // value Google documents for history it did not write.
-                if (geminiMajorVersion(model.id) ?? 0) >= 3,
+                if requiresThoughtSignature(model.id),
                    !parts.contains(where: { $0["functionCall"] != nil && $0["thoughtSignature"] != nil }),
                    let first = parts.firstIndex(where: { $0["functionCall"] != nil }) {
                     parts[first]["thoughtSignature"] = skipThoughtSignature
