@@ -3403,6 +3403,53 @@
       "provider" : "amazon-bedrock",
       "reasoning" : true
     },
+    "in.anthropic.claude-haiku-5-5" : {
+      "api" : "bedrock-converse-stream",
+      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
+      "compat" : {
+        "supportsStrictMode" : true
+      },
+      "contextWindow" : 1000000,
+      "cost" : {
+        "cacheRead" : 0.010999999999999999,
+        "cacheWrite" : 0.1375,
+        "input" : 0.11,
+        "output" : 0.55,
+        "tiers" : [
+          {
+            "cacheRead" : 0.055,
+            "cacheWrite" : 0.6875,
+            "input" : 0.55,
+            "inputTokensAbove" : 100000,
+            "output" : 2.75
+          }
+        ]
+      },
+      "id" : "in.anthropic.claude-haiku-5-5",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "maxPerMessage" : 20,
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "Claude Haiku 5.5 (India)",
+      "provider" : "amazon-bedrock",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "max" : "max",
+        "xhigh" : "xhigh"
+      }
+    },
     "in.anthropic.claude-opus-5" : {
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
@@ -14800,6 +14847,100 @@
         "xhigh" : null
       }
     },
+    "accounts\/fireworks\/routers\/deepseek-v4p1-flash-1214-flex" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/api.fireworks.ai\/inference",
+      "compat" : {
+        "allowEmptySignature" : true,
+        "forceAdaptiveThinking" : true,
+        "sendSessionAffinityHeaders" : true,
+        "supportsCacheControlOnTools" : false,
+        "supportsEagerToolInputStreaming" : false,
+        "supportsLongCacheRetention" : false
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0.074999999999999997,
+        "output" : 0.6
+      },
+      "id" : "accounts\/fireworks\/routers\/deepseek-v4p1-flash-1214-flex",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 384000,
+      "name" : "DeepSeek V4.1 Flash 1214 Flex",
+      "provider" : "fireworks",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : "none",
+        "xhigh" : null
+      }
+    },
+    "accounts\/fireworks\/routers\/deepseek-v4p1-flash-1214-flex-spot" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/api.fireworks.ai\/inference",
+      "compat" : {
+        "allowEmptySignature" : true,
+        "forceAdaptiveThinking" : true,
+        "sendSessionAffinityHeaders" : true,
+        "supportsCacheControlOnTools" : false,
+        "supportsEagerToolInputStreaming" : false,
+        "supportsLongCacheRetention" : false
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0.037499999999999999,
+        "output" : 0.3
+      },
+      "id" : "accounts\/fireworks\/routers\/deepseek-v4p1-flash-1214-flex-spot",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 384000,
+      "name" : "DeepSeek V4.1 Flash 1214 Flex Spot",
+      "provider" : "fireworks",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : "none",
+        "xhigh" : null
+      }
+    },
     "accounts\/fireworks\/routers\/deepseek-v4p1-flash-1214-spot" : {
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/api.fireworks.ai\/inference",
@@ -19816,10 +19957,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.02,
+        "cacheRead" : 0.025739999999999999,
         "cacheWrite" : 0,
-        "input" : 0.67,
-        "output" : 2.2
+        "input" : 0.78,
+        "output" : 2.34
       },
       "id" : "Amazon-FMR\/Ergo",
       "input" : [
@@ -20425,10 +20566,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.1,
+        "cacheRead" : 0.080000000000000002,
         "cacheWrite" : 0,
-        "input" : 0.34,
-        "output" : 0.1
+        "input" : 0.096000000000000002,
+        "output" : 0.288
       },
       "id" : "google\/gemma-4-31B-it",
       "input" : [
@@ -20881,10 +21022,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0074999999999999997,
+        "cacheRead" : 0.00975,
         "cacheWrite" : 0,
-        "input" : 0.089999999999999997,
-        "output" : 0.45
+        "input" : 0.097500000000000003,
+        "output" : 0.39
       },
       "id" : "MiniMaxAI\/MiniMax-M3.1-Flash",
       "input" : [
@@ -21699,10 +21840,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.064000000000000001,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.070999999999999994,
-        "output" : 0.105
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "Qwen\/Qwen3.5-9B",
       "input" : [
@@ -21873,10 +22014,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.035000000000000003,
+        "cacheRead" : 0.108,
         "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.89
+        "input" : 0.12,
+        "output" : 0.9
       },
       "id" : "Qwen\/Qwen3.6-35B-A3B",
       "input" : [
@@ -22021,10 +22162,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0023,
+        "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.044999999999999998,
-        "output" : 0.268
+        "input" : 0.02,
+        "output" : 0.15
       },
       "id" : "Qwen\/Qwen4-35B-A3B",
       "input" : [
@@ -22063,10 +22204,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.037499999999999999,
+        "cacheRead" : 0.050000000000000003,
         "cacheWrite" : 0,
-        "input" : 0.15,
-        "output" : 1.875
+        "input" : 0.2,
+        "output" : 2.5
       },
       "id" : "RadixArk\/DaisyRose-27B",
       "input" : [
@@ -23138,45 +23279,6 @@
         "xhigh" : "xhigh"
       }
     },
-    "muse-spark-1.2-contributor" : {
-      "api" : "openai-responses",
-      "baseUrl" : "https:\/\/api.meta.ai\/v1",
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.002,
-        "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.2
-      },
-      "id" : "muse-spark-1.2-contributor",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 131072,
-      "name" : "Muse Spark 1.2 Contributor",
-      "provider" : "meta",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
-    },
     "muse-spark-1.3" : {
       "api" : "openai-responses",
       "baseUrl" : "https:\/\/api.meta.ai\/v1",
@@ -23210,45 +23312,6 @@
         "high" : "high",
         "low" : "low",
         "max" : "max",
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
-    },
-    "muse-spark-1.3-contributor" : {
-      "api" : "openai-responses",
-      "baseUrl" : "https:\/\/api.meta.ai\/v1",
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.002,
-        "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.2
-      },
-      "id" : "muse-spark-1.3-contributor",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 131072,
-      "name" : "Muse Spark 1.3 Contributor",
-      "provider" : "meta",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
         "medium" : "medium",
         "minimal" : "minimal",
         "off" : null,
@@ -24086,6 +24149,84 @@
       "provider" : "mistral",
       "reasoning" : false
     },
+    "mistral-5-flash" : {
+      "api" : "mistral-conversations",
+      "baseUrl" : "https:\/\/api.mistral.ai",
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.025000000000000001,
+        "cacheWrite" : 0,
+        "input" : 0.21,
+        "output" : 0.6
+      },
+      "id" : "mistral-5-flash",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 262144,
+      "name" : "Mistral 5 Flash",
+      "provider" : "mistral",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
+    "mistral-5-nano" : {
+      "api" : "mistral-conversations",
+      "baseUrl" : "https:\/\/api.mistral.ai",
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.012500000000000001,
+        "cacheWrite" : 0,
+        "input" : 0.105,
+        "output" : 0.3
+      },
+      "id" : "mistral-5-nano",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 262144,
+      "name" : "Mistral 5 Nano",
+      "provider" : "mistral",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
     "mistral-large-4" : {
       "api" : "mistral-conversations",
       "baseUrl" : "https:\/\/api.mistral.ai",
@@ -24462,7 +24603,7 @@
       "baseUrl" : "https:\/\/api.mistral.ai",
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.14,
+        "cacheRead" : 0.18,
         "cacheWrite" : 0,
         "input" : 1.4,
         "output" : 4.4
@@ -31635,39 +31776,6 @@
         "off" : null,
         "xhigh" : null
       }
-    },
-    "tidepool-alpha-free" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/opencode.ai\/inference\/openai\/v1",
-      "compat" : {
-        "maxTokensField" : "max_tokens",
-        "supportsStore" : false,
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0,
-        "output" : 0
-      },
-      "id" : "tidepool-alpha-free",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 131072,
-      "name" : "Tidepool Alpha Free",
-      "provider" : "opencode",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : "max",
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
     }
   },
   "opencode-go" : {
@@ -32289,7 +32397,7 @@
         "supportsStore" : false,
         "supportsStrictMode" : true
       },
-      "contextWindow" : 262144,
+      "contextWindow" : 1048576,
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
@@ -33111,10 +33219,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0060000000000000001,
+        "cacheRead" : 0.01,
         "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 1.2
+        "input" : 0.6,
+        "output" : 1.45
       },
       "id" : "~deepseek\/deepseek-flash-latest:tee",
       "input" : [
@@ -33155,10 +33263,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.021999999999999999,
+        "cacheRead" : 0.043999999999999997,
         "cacheWrite" : 0,
-        "input" : 0.66,
-        "output" : 1.98
+        "input" : 1.32,
+        "output" : 3.96
       },
       "id" : "~deepseek\/deepseek-pro-latest",
       "input" : [
@@ -33486,7 +33594,7 @@
       },
       "contextWindow" : 770000,
       "cost" : {
-        "cacheRead" : 0.178,
+        "cacheRead" : 0.155,
         "cacheWrite" : 0,
         "input" : 0.207,
         "output" : 8.1
@@ -33866,10 +33974,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.02,
+        "cacheRead" : 0.041000000000000002,
         "cacheWrite" : 0,
-        "input" : 0.073999999999999996,
-        "output" : 0.24
+        "input" : 0.042000000000000003,
+        "output" : 0.184
       },
       "id" : "~z-ai\/glm-flash-latest",
       "input" : [
@@ -33886,7 +33994,7 @@
           }
         }
       },
-      "maxTokens" : 131072,
+      "maxTokens" : 943718,
       "name" : "Z.ai: GLM Flash Latest",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -34176,12 +34284,12 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 1048568,
+      "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.029999999999999999,
+        "cacheRead" : 0.025739999999999999,
         "cacheWrite" : 0,
-        "input" : 1,
-        "output" : 3
+        "input" : 0.78,
+        "output" : 2.34
       },
       "id" : "amazon\/ergo-1.0",
       "input" : [
@@ -34205,10 +34313,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.021356,
+        "cacheRead" : 0.028475,
         "cacheWrite" : 0,
-        "input" : 0.6375,
-        "output" : 1.9875
+        "input" : 0.85,
+        "output" : 2.65
       },
       "id" : "amazon\/ergo-1.0:tee",
       "input" : [
@@ -36162,18 +36270,18 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 128000,
+      "contextWindow" : 163840,
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.2574,
-        "output" : 1.0287
+        "input" : 0.32,
+        "output" : 0.89
       },
       "id" : "deepseek\/deepseek-chat",
       "input" : [
         "text"
       ],
-      "maxTokens" : 16000,
+      "maxTokens" : 16384,
       "name" : "DeepSeek: DeepSeek V3",
       "provider" : "openrouter",
       "reasoning" : false
@@ -36285,18 +36393,18 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 131072,
+      "contextWindow" : 163840,
       "cost" : {
-        "cacheRead" : 0.028000000000000001,
+        "cacheRead" : 0.13,
         "cacheWrite" : 0,
-        "input" : 0.28,
-        "output" : 0.42
+        "input" : 0.26,
+        "output" : 0.38
       },
       "id" : "deepseek\/deepseek-v3.2",
       "input" : [
         "text"
       ],
-      "maxTokens" : 65536,
+      "maxTokens" : 147456,
       "name" : "DeepSeek: DeepSeek V3.2",
       "provider" : "openrouter",
       "reasoning" : true
@@ -36517,10 +36625,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.021999999999999999,
+        "cacheRead" : 0.043999999999999997,
         "cacheWrite" : 0,
-        "input" : 0.66,
-        "output" : 1.98
+        "input" : 1.32,
+        "output" : 3.96
       },
       "id" : "deepseek\/deepseek-v4-pro-0813",
       "input" : [
@@ -36596,10 +36704,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0025000000000000001,
+        "cacheRead" : 0.002,
         "cacheWrite" : 0,
-        "input" : 0.044999999999999998,
-        "output" : 0.25
+        "input" : 0.1,
+        "output" : 0.4
       },
       "id" : "deepseek\/deepseek-v4.1-flash-1017",
       "input" : [
@@ -36753,6 +36861,51 @@
       },
       "maxTokens" : 393216,
       "name" : "DeepSeek: DeepSeek V4.1 Flash 1214",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : "none",
+        "xhigh" : null
+      }
+    },
+    "deepseek\/deepseek-v4.1-flash-1214:tee" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "requiresReasoningContentOnAssistantMessages" : true,
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.01,
+        "cacheWrite" : 0,
+        "input" : 0.6,
+        "output" : 1.45
+      },
+      "id" : "deepseek\/deepseek-v4.1-flash-1214:tee",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 943718,
+      "name" : "DeepSeek: DeepSeek V4.1 Flash 1214 (TEE)",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -38420,10 +38573,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.044999999999999998,
+        "cacheRead" : 0.0092250000000000006,
         "cacheWrite" : 0,
-        "input" : 0.089999999999999997,
-        "output" : 0.27
+        "input" : 0.032877999999999998,
+        "output" : 0.120553
       },
       "id" : "google\/gemma-4-26b-a4b-it",
       "input" : [
@@ -38490,10 +38643,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.0086400000000000001,
+        "cacheRead" : 0.010800000000000001,
         "cacheWrite" : 0,
-        "input" : 0.032000000000000001,
-        "output" : 0.117
+        "input" : 0.040000000000000001,
+        "output" : 0.146
       },
       "id" : "google\/gemma-4-26b-a4b-it:tee",
       "input" : [
@@ -38595,10 +38748,10 @@
       },
       "contextWindow" : 131072,
       "cost" : {
-        "cacheRead" : 0.056640000000000003,
+        "cacheRead" : 0.070800000000000002,
         "cacheWrite" : 0,
-        "input" : 0.096000000000000002,
-        "output" : 0.296
+        "input" : 0.12,
+        "output" : 0.37
       },
       "id" : "google\/gemma-4-31b-it:tee",
       "input" : [
@@ -39317,50 +39470,6 @@
         "xhigh" : "xhigh"
       }
     },
-    "meta\/muse-spark-1.2-contributor" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.002,
-        "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.2
-      },
-      "id" : "meta\/muse-spark-1.2-contributor",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 943718,
-      "name" : "Meta: Muse Spark 1.2 Contributor",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
-    },
     "meta\/muse-spark-1.3" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
@@ -39393,50 +39502,6 @@
       },
       "maxTokens" : 943718,
       "name" : "Meta: Muse Spark 1.3",
-      "provider" : "openrouter",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : "max",
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
-    },
-    "meta\/muse-spark-1.3-contributor" : {
-      "api" : "openai-completions",
-      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
-      "compat" : {
-        "sendSessionAffinityHeaders" : true,
-        "supportsStrictMode" : true,
-        "thinkingFormat" : "openrouter"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.002,
-        "cacheWrite" : 0,
-        "input" : 0.1,
-        "output" : 0.2
-      },
-      "id" : "meta\/muse-spark-1.3-contributor",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 943718,
-      "name" : "Meta: Muse Spark 1.3 Contributor",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -39936,6 +40001,94 @@
       "name" : "Mistral: Ministral 3 14B 2512",
       "provider" : "openrouter",
       "reasoning" : false
+    },
+    "mistralai\/mistral-5-flash" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.01,
+        "cacheWrite" : 0,
+        "input" : 0.084000000000000005,
+        "output" : 0.24
+      },
+      "id" : "mistralai\/mistral-5-flash",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 262144,
+      "name" : "Mistral: Mistral 5 Flash",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
+    "mistralai\/mistral-5-nano" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.0050000000000000001,
+        "cacheWrite" : 0,
+        "input" : 0.042000000000000003,
+        "output" : 0.12
+      },
+      "id" : "mistralai\/mistral-5-nano",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 262144,
+      "name" : "Mistral: Mistral 5 Nano",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
     },
     "mistralai\/mistral-large-4-0" : {
       "api" : "openai-completions",
@@ -40553,7 +40706,7 @@
       },
       "contextWindow" : 770000,
       "cost" : {
-        "cacheRead" : 0.178,
+        "cacheRead" : 0.155,
         "cacheWrite" : 0,
         "input" : 0.207,
         "output" : 8.1
@@ -45925,7 +46078,7 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 131072,
+      "contextWindow" : 262144,
       "cost" : {
         "cacheRead" : 0.1,
         "cacheWrite" : 0,
@@ -45947,7 +46100,7 @@
           }
         }
       },
-      "maxTokens" : 32768,
+      "maxTokens" : 235929,
       "name" : "Qwen: Qwen3 VL 235B A22B Instruct",
       "provider" : "openrouter",
       "reasoning" : false
@@ -45962,10 +46115,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.066000000000000003,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.073999999999999996,
-        "output" : 0.108
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -46032,10 +46185,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.044999999999999998,
+        "cacheRead" : 0.056250000000000001,
         "cacheWrite" : 0,
-        "input" : 0.18,
-        "output" : 1.5
+        "input" : 0.225,
+        "output" : 1.88
       },
       "id" : "qwen\/qwen3.5-27b:tee",
       "input" : [
@@ -46295,9 +46448,9 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0,
+        "cacheRead" : 0.1,
         "cacheWrite" : 0,
-        "input" : 0.32,
+        "input" : 0.45,
         "output" : 3.2
       },
       "id" : "qwen\/qwen3.6-27b",
@@ -46315,7 +46468,7 @@
           }
         }
       },
-      "maxTokens" : 81920,
+      "maxTokens" : 32768,
       "name" : "Qwen: Qwen3.6 27B",
       "provider" : "openrouter",
       "reasoning" : true
@@ -46330,10 +46483,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.094619999999999996,
+        "cacheRead" : 0.1178,
         "cacheWrite" : 0,
-        "input" : 0.249,
-        "output" : 2.43
+        "input" : 0.31,
+        "output" : 3.04
       },
       "id" : "qwen\/qwen3.6-27b:tee",
       "input" : [
@@ -46675,10 +46828,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.017500000000000002,
+        "cacheRead" : 0.017999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.035000000000000003,
-        "output" : 1.5
+        "input" : 0.040000000000000001,
+        "output" : 1.35
       },
       "id" : "qwen\/qwen3.8-27b",
       "input" : [
@@ -46695,7 +46848,7 @@
           }
         }
       },
-      "maxTokens" : 131072,
+      "maxTokens" : 65536,
       "name" : "Qwen: Qwen3.8 27B",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -46763,10 +46916,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.016320000000000001,
+        "cacheRead" : 0.020400000000000001,
         "cacheWrite" : 0,
-        "input" : 0.059999999999999998,
-        "output" : 1.25
+        "input" : 0.074999999999999997,
+        "output" : 1.56
       },
       "id" : "qwen\/qwen3.8-27b:tee",
       "input" : [
@@ -47008,12 +47161,12 @@
         "supportsStrictMode" : true,
         "thinkingFormat" : "openrouter"
       },
-      "contextWindow" : 500000,
+      "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0,
+        "cacheRead" : 0.0030000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.02,
-        "output" : 0.15
+        "input" : 0.059999999999999998,
+        "output" : 0.36
       },
       "id" : "qwen\/qwen4-35b-a3b",
       "input" : [
@@ -47054,10 +47207,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0014499999999999999,
+        "cacheRead" : 0.0018,
         "cacheWrite" : 0,
-        "input" : 0.029000000000000001,
-        "output" : 0.175
+        "input" : 0.035999999999999997,
+        "output" : 0.22
       },
       "id" : "qwen\/qwen4-35b-a3b:tee",
       "input" : [
@@ -47142,10 +47295,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.037499999999999999,
+        "cacheRead" : 0.050000000000000003,
         "cacheWrite" : 0,
-        "input" : 0.15,
-        "output" : 1.875
+        "input" : 0.2,
+        "output" : 2.5
       },
       "id" : "radixark\/daisyrose-27b",
       "input" : [
@@ -47758,10 +47911,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.014999999999999999,
+        "cacheRead" : 0.01176,
         "cacheWrite" : 0,
-        "input" : 0.074999999999999997,
-        "output" : 0.3
+        "input" : 0.024750000000000001,
+        "output" : 0.099000000000000005
       },
       "id" : "thinkingmachines\/inkling-2-mini",
       "input" : [
@@ -47778,7 +47931,7 @@
           }
         }
       },
-      "maxTokens" : 943718,
+      "maxTokens" : 65536,
       "name" : "Thinking Machines: Inkling 2 Mini",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -47802,10 +47955,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.011398999999999999,
+        "cacheRead" : 0.028379999999999999,
         "cacheWrite" : 0,
-        "input" : 0.0241,
-        "output" : 0.096500000000000002
+        "input" : 0.059999999999999998,
+        "output" : 0.24
       },
       "id" : "thinkingmachines\/inkling-2-mini:tee",
       "input" : [
@@ -48809,10 +48962,10 @@
       },
       "contextWindow" : 202752,
       "cost" : {
-        "cacheRead" : 0.080000000000000002,
+        "cacheRead" : 0.11,
         "cacheWrite" : 0,
-        "input" : 0.4,
-        "output" : 1.75
+        "input" : 0.6,
+        "output" : 2.2
       },
       "id" : "z-ai\/glm-4.7",
       "input" : [
@@ -49019,10 +49172,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.02,
+        "cacheRead" : 0.041000000000000002,
         "cacheWrite" : 0,
-        "input" : 0.073999999999999996,
-        "output" : 0.24
+        "input" : 0.042000000000000003,
+        "output" : 0.184
       },
       "id" : "z-ai\/glm-5.3-flash",
       "input" : [
@@ -49039,7 +49192,7 @@
           }
         }
       },
-      "maxTokens" : 131072,
+      "maxTokens" : 943718,
       "name" : "Z.ai: GLM 5.3 Flash",
       "provider" : "openrouter",
       "reasoning" : true,
@@ -53779,6 +53932,104 @@
         "xhigh" : "xhigh"
       }
     },
+    "mistral-5-flash" : {
+      "api" : "pi-messages",
+      "baseUrl" : "https:\/\/radius.pi.dev\/v1",
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.025000000000000001,
+        "cacheWrite" : 0,
+        "input" : 0.21,
+        "output" : 0.6
+      },
+      "enabled" : true,
+      "id" : "mistral-5-flash",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "lab" : "Mistral AI",
+      "maxTokens" : 262144,
+      "name" : "Mistral 5 Flash",
+      "provider" : "radius",
+      "providers" : [
+        {
+          "credential" : "radius",
+          "id" : "openrouter",
+          "name" : "OpenRouter",
+          "source" : "radius"
+        }
+      ],
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
+    "mistral-5-nano" : {
+      "api" : "pi-messages",
+      "baseUrl" : "https:\/\/radius.pi.dev\/v1",
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.012500000000000001,
+        "cacheWrite" : 0,
+        "input" : 0.105,
+        "output" : 0.3
+      },
+      "enabled" : true,
+      "id" : "mistral-5-nano",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "lab" : "Mistral AI",
+      "maxTokens" : 262144,
+      "name" : "Mistral 5 Nano",
+      "provider" : "radius",
+      "providers" : [
+        {
+          "credential" : "radius",
+          "id" : "openrouter",
+          "name" : "OpenRouter",
+          "source" : "radius"
+        }
+      ],
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
     "mistral-large-4" : {
       "api" : "pi-messages",
       "baseUrl" : "https:\/\/radius.pi.dev\/v1",
@@ -54076,6 +54327,49 @@
       },
       "maxTokens" : 384000,
       "name" : "DeepSeek V4.1 Flash 1214",
+      "provider" : "together",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "low" : null,
+        "medium" : null,
+        "minimal" : null
+      }
+    },
+    "deepseek-ai\/DeepSeek-V4.1-Flash-1214-spot" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/api.together.ai\/v1",
+      "compat" : {
+        "maxTokensField" : "max_tokens",
+        "supportsLongCacheRetention" : false,
+        "supportsReasoningEffort" : false,
+        "supportsStore" : false,
+        "supportsStrictMode" : false,
+        "thinkingFormat" : "together"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.0011999999999999999,
+        "cacheWrite" : 0,
+        "input" : 0.059999999999999998,
+        "output" : 0.24
+      },
+      "id" : "deepseek-ai\/DeepSeek-V4.1-Flash-1214-spot",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 384000,
+      "name" : "DeepSeek V4.1 Flash 1214 Spot",
       "provider" : "together",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -57320,10 +57614,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0070000000000000001,
+        "cacheRead" : 0.0050000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.3,
-        "output" : 1.2
+        "input" : 0.25,
+        "output" : 1
       },
       "id" : "deepseek\/deepseek-v4.1-flash-1214",
       "input" : [
@@ -57342,6 +57636,39 @@
       },
       "maxTokens" : 262144,
       "name" : "DeepSeek V4.1 Flash 1214",
+      "provider" : "vercel-ai-gateway",
+      "reasoning" : true
+    },
+    "deepseek\/deepseek-v4.1-flash-1214-fast" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
+      "compat" : {
+        "allowEmptySignature" : true
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.01,
+        "cacheWrite" : 0,
+        "input" : 0.5,
+        "output" : 2
+      },
+      "id" : "deepseek\/deepseek-v4.1-flash-1214-fast",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 262144,
+      "name" : "DeepSeek V4.1 Flash 1214 Fast",
       "provider" : "vercel-ai-gateway",
       "reasoning" : true
     },
@@ -59216,6 +59543,72 @@
       "name" : "Ministral 14B",
       "provider" : "vercel-ai-gateway",
       "reasoning" : false
+    },
+    "mistral\/mistral-5-flash" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
+      "compat" : {
+        "allowEmptySignature" : true
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.025000000000000001,
+        "cacheWrite" : 0,
+        "input" : 0.21,
+        "output" : 0.6
+      },
+      "id" : "mistral\/mistral-5-flash",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 262144,
+      "name" : "Mistral 5 Flash",
+      "provider" : "vercel-ai-gateway",
+      "reasoning" : true
+    },
+    "mistral\/mistral-5-nano" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/ai-gateway.vercel.sh",
+      "compat" : {
+        "allowEmptySignature" : true
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.012500000000000001,
+        "cacheWrite" : 0,
+        "input" : 0.105,
+        "output" : 0.3
+      },
+      "id" : "mistral\/mistral-5-nano",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 262144,
+      "name" : "Mistral 5 Nano",
+      "provider" : "vercel-ai-gateway",
+      "reasoning" : true
     },
     "mistral\/mistral-large-3" : {
       "api" : "anthropic-messages",
