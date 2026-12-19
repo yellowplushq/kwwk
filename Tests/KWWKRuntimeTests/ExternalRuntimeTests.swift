@@ -847,6 +847,194 @@ struct ExternalRuntimeTests {
         #expect(managedPaths.hasStoredCredentials())
     }
 
+    @Test("AgyAuthPaths supports legacy antigravity-oauth-token and agy 1.5.30+ unified token + session marker")
+    func agyUnifiedAndLegacyTokenDetection() async throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-agy-unified-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let emptyHome = tmp.appendingPathComponent("empty-home", isDirectory: true)
+        try fm.createDirectory(at: emptyHome, withIntermediateDirectories: true)
+
+        func posixMode(_ url: URL) throws -> Int {
+            let attrs = try fm.attributesOfItem(atPath: url.path)
+            return ((attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0) & 0o777
+        }
+
+        // 1. Search paths expose both unified and legacy token candidates.
+        let searchPaths = AgyAuthPaths(rootDir: tmp.appendingPathComponent("check-paths", isDirectory: true))
+        #expect(searchPaths.credentialSearchPaths.contains(searchPaths.appDataDir.appendingPathComponent("antigravity-oauth-token-unified")))
+        #expect(searchPaths.credentialSearchPaths.contains(searchPaths.appDataDir.appendingPathComponent("antigravity-oauth-token")))
+        #expect(searchPaths.credentialSearchPaths.contains(searchPaths.geminiDir.appendingPathComponent("antigravity-oauth-token-unified")))
+        #expect(searchPaths.credentialSearchPaths.contains(searchPaths.geminiDir.appendingPathComponent("antigravity-oauth-token")))
+        #expect(searchPaths.credentialSearchPaths.contains(searchPaths.geminiDir.appendingPathComponent(".gemini/antigravity-oauth-token-unified")))
+        #expect(searchPaths.credentialSearchPaths.contains(searchPaths.geminiDir.appendingPathComponent(".gemini/antigravity-oauth-token")))
+
+        // 2. Legacy-only token (`antigravity-oauth-token`).
+        let legacyPaths = AgyAuthPaths(rootDir: tmp.appendingPathComponent("legacy-only", isDirectory: true))
+        try legacyPaths.ensureDirectories()
+        let legacyToken = legacyPaths.appDataDir.appendingPathComponent("antigravity-oauth-token")
+        try Data("legacy-token-bytes".utf8).write(to: legacyToken)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: legacyToken.path)
+
+        #expect(legacyPaths.hasStoredCredentials())
+        #expect(!legacyPaths.hasUnifiedSessionMarker())
+        #expect(legacyPaths.resolvedCredentialFile() == legacyToken)
+        #expect(AgyAuthManager.resolveEffectiveStatePaths(
+            configuredAppDataDir: nil,
+            configuredGeminiDir: nil,
+            managedPaths: legacyPaths
+        ).appDataDir == legacyPaths.appDataDir.path)
+        let legacyStatus = await AgyAuthManager(managedPaths: legacyPaths)
+            .authStatus(environment: ["HOME": emptyHome.path])
+        #expect(legacyStatus.source == .kwwkManaged(legacyPaths))
+        legacyPaths.tightenCredentialPermissions()
+        #expect(try posixMode(legacyToken) == 0o600)
+
+        // 3. Unified-only token (`antigravity-oauth-token-unified`), without session marker.
+        let unifiedOnlyPaths = AgyAuthPaths(rootDir: tmp.appendingPathComponent("unified-only", isDirectory: true))
+        try unifiedOnlyPaths.ensureDirectories()
+        let unifiedOnlyToken = unifiedOnlyPaths.appDataDir.appendingPathComponent("antigravity-oauth-token-unified")
+        try Data("unified-token-bytes".utf8).write(to: unifiedOnlyToken)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: unifiedOnlyToken.path)
+
+        #expect(unifiedOnlyPaths.hasStoredCredentials())
+        #expect(!unifiedOnlyPaths.hasUnifiedSessionMarker())
+        #expect(unifiedOnlyPaths.resolvedCredentialFile() == unifiedOnlyToken)
+        #expect(AgyAuthManager.resolveEffectiveStatePaths(
+            configuredAppDataDir: nil,
+            configuredGeminiDir: nil,
+            managedPaths: unifiedOnlyPaths
+        ).appDataDir == unifiedOnlyPaths.appDataDir.path)
+        let unifiedOnlyStatus = await AgyAuthManager(managedPaths: unifiedOnlyPaths)
+            .authStatus(environment: ["HOME": emptyHome.path])
+        #expect(unifiedOnlyStatus.source == .kwwkManaged(unifiedOnlyPaths))
+        unifiedOnlyPaths.tightenCredentialPermissions()
+        #expect(try posixMode(unifiedOnlyToken) == 0o600)
+
+        // 4. Both legacy + unified tokens: session marker selects unified; absence keeps legacy precedence.
+        let dualPaths = AgyAuthPaths(rootDir: tmp.appendingPathComponent("dual-tokens", isDirectory: true))
+        try dualPaths.ensureDirectories()
+        let dualLegacy = dualPaths.appDataDir.appendingPathComponent("antigravity-oauth-token")
+        let dualUnified = dualPaths.appDataDir.appendingPathComponent("antigravity-oauth-token-unified")
+        let dualMarker = dualPaths.appDataDir.appendingPathComponent("antigravity-oauth-token-unified-session")
+        try Data("legacy-token".utf8).write(to: dualLegacy)
+        try Data("unified-token".utf8).write(to: dualUnified)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dualLegacy.path)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dualUnified.path)
+
+        #expect(!dualPaths.hasUnifiedSessionMarker())
+        #expect(dualPaths.resolvedCredentialFile() == dualLegacy)
+
+        try Data("1".utf8).write(to: dualMarker)
+        try fm.setAttributes([.posixPermissions: 0o644], ofItemAtPath: dualMarker.path)
+        #expect(dualPaths.hasUnifiedSessionMarker())
+        #expect(dualPaths.resolvedCredentialFile() == dualUnified)
+
+        dualPaths.tightenCredentialPermissions()
+        #expect(try posixMode(dualLegacy) == 0o600)
+        #expect(try posixMode(dualUnified) == 0o600)
+        #expect(try posixMode(dualMarker) == 0o600)
+
+        // 5. Session marker alone or 0-byte token file does NOT count as stored credentials.
+        let markerOnlyPaths = AgyAuthPaths(rootDir: tmp.appendingPathComponent("marker-only", isDirectory: true))
+        try markerOnlyPaths.ensureDirectories()
+        try Data("1".utf8).write(to: markerOnlyPaths.appDataDir.appendingPathComponent("antigravity-oauth-token-unified-session"))
+        try Data().write(to: markerOnlyPaths.appDataDir.appendingPathComponent("antigravity-oauth-token-unified"))
+        #expect(markerOnlyPaths.hasUnifiedSessionMarker())
+        #expect(markerOnlyPaths.resolvedCredentialFile() == nil)
+        #expect(!markerOnlyPaths.hasStoredCredentials())
+
+        // 6. Host default credentials detect unified tokens in `~/.gemini/` and `~/.gemini/antigravity-cli/`.
+        let hostUnifiedHome = tmp.appendingPathComponent("host-unified-home", isDirectory: true)
+        let hostAgyCliDir = hostUnifiedHome.appendingPathComponent(".gemini/antigravity-cli", isDirectory: true)
+        try fm.createDirectory(at: hostAgyCliDir, withIntermediateDirectories: true)
+
+        // Marker alone in host dir is not enough.
+        try Data("1".utf8).write(to: hostAgyCliDir.appendingPathComponent("antigravity-oauth-token-unified-session"))
+        #expect(!AgyAuthManager.hasHostDefaultCredentials(environment: ["HOME": hostUnifiedHome.path]))
+        let unauthManager = AgyAuthManager(managedPaths: markerOnlyPaths)
+        #expect(await unauthManager.authStatus(environment: ["HOME": hostUnifiedHome.path]).source == .unauthenticated)
+
+        // Writing non-empty unified token activates `.hostDefault`.
+        try Data("host-unified-token".utf8).write(to: hostAgyCliDir.appendingPathComponent("antigravity-oauth-token-unified"))
+        #expect(AgyAuthManager.hasHostDefaultCredentials(environment: ["HOME": hostUnifiedHome.path]))
+        #expect(await unauthManager.authStatus(environment: ["HOME": hostUnifiedHome.path]).source == .hostDefault)
+
+        // Also check `~/.gemini/antigravity-oauth-token-unified`.
+        let hostGeminiHome = tmp.appendingPathComponent("host-gemini-home", isDirectory: true)
+        let hostGeminiDir = hostGeminiHome.appendingPathComponent(".gemini", isDirectory: true)
+        try fm.createDirectory(at: hostGeminiDir, withIntermediateDirectories: true)
+        try Data("gemini-unified-token".utf8).write(to: hostGeminiDir.appendingPathComponent("antigravity-oauth-token-unified"))
+        #expect(AgyAuthManager.hasHostDefaultCredentials(environment: ["HOME": hostGeminiHome.path]))
+    }
+
+    @Test("AgyAuthManager OOB login with agy 1.6.1 unified token files tightens permissions and cleans up on logout")
+    func agyUnifiedOOBLoginFlow() async throws {
+        guard let python = Self.pythonPath else { return }
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-agy-unified-oob-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let fakeAgyUnifiedScript = """
+        #!\(python)
+        import os, sys
+
+        args = sys.argv[1:]
+        assert "--login" in args
+        app_data_dir = args[args.index("--app-data-dir") + 1]
+        print("Visit https://accounts.example.test/oob?unified=1 and paste code:", flush=True)
+        code = sys.stdin.readline().strip()
+        assert code == "unified-code-161", f"unexpected code {code}"
+        tok_path = os.path.join(app_data_dir, "antigravity-oauth-token-unified")
+        marker_path = os.path.join(app_data_dir, "antigravity-oauth-token-unified-session")
+        with open(tok_path, "wb") as f:
+            f.write(b'{"oauth":"written-by-agy-1.6.1-unified"}')
+        with open(marker_path, "wb") as f:
+            f.write(b'1')
+        os.chmod(tok_path, 0o644)
+        os.chmod(marker_path, 0o644)
+        sys.exit(0)
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyUnifiedScript, name: "fake-agy-161", in: tmp)
+        let managedPaths = AgyAuthPaths(rootDir: tmp.appendingPathComponent("managed-agy-161", isDirectory: true))
+        let authManager = AgyAuthManager(binary: fakeAgy.path, managedPaths: managedPaths)
+
+        let pending = try await authManager.startOOBLogin(timeoutMs: 10_000)
+        #expect(pending.authorizeURL.absoluteString.contains("unified=1"))
+        let result = try await authManager.submitOOBCode(
+            loginId: pending.loginId,
+            code: "unified-code-161",
+            timeoutMs: 10_000
+        )
+        #expect(result.method == "oob")
+        #expect(managedPaths.hasStoredCredentials())
+        #expect(managedPaths.hasUnifiedSessionMarker())
+
+        let expectedToken = managedPaths.appDataDir.appendingPathComponent("antigravity-oauth-token-unified")
+        let expectedMarker = managedPaths.appDataDir.appendingPathComponent("antigravity-oauth-token-unified-session")
+        #expect(managedPaths.resolvedCredentialFile() == expectedToken)
+
+        let tokenMode = ((try fm.attributesOfItem(atPath: expectedToken.path)[.posixPermissions] as? NSNumber)?.intValue ?? 0) & 0o777
+        let markerMode = ((try fm.attributesOfItem(atPath: expectedMarker.path)[.posixPermissions] as? NSNumber)?.intValue ?? 0) & 0o777
+        #expect(tokenMode == 0o600)
+        #expect(markerMode == 0o600)
+
+        // Even if kwwk's own auth.json marker is absent, the unified token file still counts as stored credentials.
+        try fm.removeItem(at: managedPaths.markerFile)
+        #expect(managedPaths.hasStoredCredentials())
+        #expect(await authManager.authStatus(environment: ["HOME": tmp.path]).source == .kwwkManaged(managedPaths))
+
+        let removed = try await authManager.logout()
+        #expect(removed)
+        #expect(!managedPaths.hasStoredCredentials())
+        #expect(!managedPaths.hasUnifiedSessionMarker())
+    }
+
     // MARK: - ClaudeCodeDriver & CodexDriver
 
     @Test("ClaudeCodeDriver streams NDJSON events and injects MCP loopback config")

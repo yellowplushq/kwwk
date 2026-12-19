@@ -61,37 +61,101 @@ public struct AgyAuthPaths: Sendable, Hashable {
         }
     }
 
+    /// Unified-login OAuth token filename written by `agy 1.5.30+`.
+    public static let unifiedTokenFilename = "antigravity-oauth-token-unified"
+    /// Unified-login session marker written by `agy 1.5.30+` alongside the unified token.
+    public static let unifiedSessionMarkerFilename = "antigravity-oauth-token-unified-session"
+    /// Legacy OAuth token filename written by pre-1.5.30 `agy`.
+    public static let legacyTokenFilename = "antigravity-oauth-token"
+
+    /// Candidate unified-login session marker paths written by `agy 1.5.30+` inside `rootDir`.
+    public var unifiedSessionMarkerPaths: [URL] {
+        [
+            appDataDir.appendingPathComponent(Self.unifiedSessionMarkerFilename),
+            geminiDir.appendingPathComponent(Self.unifiedSessionMarkerFilename),
+            geminiDir.appendingPathComponent(".gemini/\(Self.unifiedSessionMarkerFilename)"),
+        ]
+    }
+
     /// Candidate credential file paths written by official `agy` inside `rootDir`.
+    ///
+    /// Includes both `agy 1.5.30+` unified-login token files (`antigravity-oauth-token-unified`)
+    /// and legacy pre-1.5.30 token files (`antigravity-oauth-token`), plus Gemini CLI OAuth creds.
     public var credentialSearchPaths: [URL] {
         [
-            appDataDir.appendingPathComponent("antigravity-oauth-token"),
-            geminiDir.appendingPathComponent("antigravity-oauth-token"),
-            geminiDir.appendingPathComponent(".gemini/antigravity-oauth-token"),
+            appDataDir.appendingPathComponent(Self.unifiedTokenFilename),
+            appDataDir.appendingPathComponent(Self.legacyTokenFilename),
+            geminiDir.appendingPathComponent(Self.unifiedTokenFilename),
+            geminiDir.appendingPathComponent(Self.legacyTokenFilename),
+            geminiDir.appendingPathComponent(".gemini/\(Self.unifiedTokenFilename)"),
+            geminiDir.appendingPathComponent(".gemini/\(Self.legacyTokenFilename)"),
             geminiDir.appendingPathComponent("oauth_creds.json"),
             geminiDir.appendingPathComponent(".gemini/oauth_creds.json"),
         ]
     }
 
+    /// True when an `agy 1.5.30+` unified-login session marker exists inside `rootDir`.
+    public func hasUnifiedSessionMarker() -> Bool {
+        let fm = FileManager.default
+        return unifiedSessionMarkerPaths.contains { fm.fileExists(atPath: $0.path) }
+    }
+
+    /// Resolve the active non-empty credential file inside `rootDir`, if any.
+    ///
+    /// Matches `agy 1.5.30+` / `1.6.1` selection semantics:
+    /// - When a unified session marker (`antigravity-oauth-token-unified-session`) is present,
+    ///   prefers `antigravity-oauth-token-unified` over legacy `antigravity-oauth-token`.
+    /// - When no unified session marker is present, checks legacy `antigravity-oauth-token`
+    ///   first and still accepts `antigravity-oauth-token-unified` as a fallback if present.
+    public func resolvedCredentialFile() -> URL? {
+        let fm = FileManager.default
+        let isNonEmptyFile: (URL) -> Bool = { url in
+            guard let attrs = try? fm.attributesOfItem(atPath: url.path),
+                  let size = attrs[.size] as? NSNumber else {
+                return false
+            }
+            return size.intValue > 0
+        }
+
+        let orderedCandidates: [URL]
+        if hasUnifiedSessionMarker() {
+            orderedCandidates = [
+                appDataDir.appendingPathComponent(Self.unifiedTokenFilename),
+                geminiDir.appendingPathComponent(Self.unifiedTokenFilename),
+                geminiDir.appendingPathComponent(".gemini/\(Self.unifiedTokenFilename)"),
+                appDataDir.appendingPathComponent(Self.legacyTokenFilename),
+                geminiDir.appendingPathComponent(Self.legacyTokenFilename),
+                geminiDir.appendingPathComponent(".gemini/\(Self.legacyTokenFilename)"),
+                geminiDir.appendingPathComponent("oauth_creds.json"),
+                geminiDir.appendingPathComponent(".gemini/oauth_creds.json"),
+            ]
+        } else {
+            orderedCandidates = [
+                appDataDir.appendingPathComponent(Self.legacyTokenFilename),
+                geminiDir.appendingPathComponent(Self.legacyTokenFilename),
+                geminiDir.appendingPathComponent(".gemini/\(Self.legacyTokenFilename)"),
+                appDataDir.appendingPathComponent(Self.unifiedTokenFilename),
+                geminiDir.appendingPathComponent(Self.unifiedTokenFilename),
+                geminiDir.appendingPathComponent(".gemini/\(Self.unifiedTokenFilename)"),
+                geminiDir.appendingPathComponent("oauth_creds.json"),
+                geminiDir.appendingPathComponent(".gemini/oauth_creds.json"),
+            ]
+        }
+        return orderedCandidates.first(where: isNonEmptyFile)
+    }
+
     /// True when `kwwk`-managed standalone `agy` credentials exist on disk.
     public func hasStoredCredentials() -> Bool {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: markerFile.path) {
+        if FileManager.default.fileExists(atPath: markerFile.path) {
             return true
         }
-        for candidate in credentialSearchPaths {
-            if let attrs = try? fm.attributesOfItem(atPath: candidate.path),
-               let size = attrs[.size] as? NSNumber,
-               size.intValue > 0 {
-                return true
-            }
-        }
-        return false
+        return resolvedCredentialFile() != nil
     }
 
     /// Restrict permissions on any credential files written inside `rootDir` to `0o600`.
     public func tightenCredentialPermissions() {
         let fm = FileManager.default
-        for candidate in credentialSearchPaths where fm.fileExists(atPath: candidate.path) {
+        for candidate in credentialSearchPaths + unifiedSessionMarkerPaths where fm.fileExists(atPath: candidate.path) {
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: candidate.path)
         }
         if fm.fileExists(atPath: markerFile.path) {
@@ -256,9 +320,11 @@ public actor AgyAuthManager {
         let home = environment["HOME"] ?? AgyAuthPaths.currentUserHomePath()
         let homeURL = URL(fileURLWithPath: home, isDirectory: true)
         let candidates = [
-            homeURL.appendingPathComponent(".gemini/antigravity-oauth-token"),
+            homeURL.appendingPathComponent(".gemini/\(AgyAuthPaths.unifiedTokenFilename)"),
+            homeURL.appendingPathComponent(".gemini/\(AgyAuthPaths.legacyTokenFilename)"),
             homeURL.appendingPathComponent(".gemini/oauth_creds.json"),
-            homeURL.appendingPathComponent(".gemini/antigravity-cli/antigravity-oauth-token"),
+            homeURL.appendingPathComponent(".gemini/antigravity-cli/\(AgyAuthPaths.unifiedTokenFilename)"),
+            homeURL.appendingPathComponent(".gemini/antigravity-cli/\(AgyAuthPaths.legacyTokenFilename)"),
             homeURL.appendingPathComponent(".gemini/antigravity-cli/installation_id"),
             homeURL.appendingPathComponent(".gemini/antigravity-cli/jetski_state.pbtxt"),
         ]
