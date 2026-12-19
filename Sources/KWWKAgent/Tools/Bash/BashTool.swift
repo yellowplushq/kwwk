@@ -85,7 +85,7 @@ public struct BashToolOptions: Sendable {
         manager: BackgroundTaskManager? = nil,
         sessionId: String? = nil,
         autoBackgroundOnTimeout: Bool = true,
-        hardTimeoutSeconds: Int = 1800,
+        hardTimeoutSeconds: Int = BashBackgroundRunner.defaultHardTimeoutSeconds,
         shellPath: String = kwwkDefaultShellPath,
         commandPolicy: BashCommandPolicy = .unrestricted
     ) {
@@ -134,6 +134,7 @@ public func createBashTool(cwd: String, options: BashToolOptions) -> AgentTool {
         description: bashToolDescription(
             hasManager: hasManager,
             cwd: cwd,
+            hardTimeoutSec: hardTimeoutSec,
             maxTimeoutSec: maxTimeoutSec
         ),
         parameters: bashToolParameters(
@@ -200,10 +201,12 @@ public func createBashTool(cwd: String, options: BashToolOptions) -> AgentTool {
 private func bashToolDescription(
     hasManager: Bool,
     cwd: String,
+    hardTimeoutSec: Int,
     maxTimeoutSec: Int
 ) -> String {
     let outputGuidance = "Inline output is already bounded. Do not append `head` or `tail` merely to truncate output; use them only when they are part of the command's actual intent."
     if hasManager {
+        let hardLimit = hardTimeoutSec > 0 ? " Background runtime limit: \(hardTimeoutSec)s." : ""
         let capNote = " No foreground command waits longer than \(maxTimeoutSec)s, whatever `timeout` says; anything slower is moved to the background at that point, so start commands you expect to outlast it with run_in_background=true."
         return """
         Execute a shell command. Runs in \(cwd) by default. Stdout and stderr are returned on completion.
@@ -212,7 +215,7 @@ private func bashToolDescription(
 
         Long-running commands (installs, builds, test suites) should be started with run_in_background=true so the agent isn't blocked. The tool returns a task ID immediately; you will receive an internal runtime completion notification when the task finishes. Use task_list({}) for bounded live status and task_read({"task_id":"...","offset":0,"limit":8192}) for manager-authorized stdout/stderr inspection; for searching a large log, grep the raw output file whose path the tool reports. Do NOT poll or sleep merely to retrieve output.
 
-        Foreground commands that exceed the `timeout` are automatically moved to the background (the process keeps running — no work is lost) and you are notified on completion.\(capNote)
+        Foreground commands that exceed the `timeout` are automatically moved to the background (the process keeps running — no work is lost) and you are notified on completion.\(capNote)\(hardLimit)
         """
     }
     return "Execute a shell command and return its output. Commands are limited to \(maxTimeoutSec)s of runtime, whatever `timeout` says; slower ones fail with a timeout. \(outputGuidance)"

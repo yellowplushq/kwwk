@@ -121,6 +121,7 @@ public struct BackgroundTaskSnapshot: Sendable {
     public let completedAt: Date?
     public let outputFile: String?
     public let outputTail: String
+    public let lastOutputAt: Date?
     public let outputSizeBytes: Int
     public let outputTailTruncated: Bool
     public let outcome: BackgroundTaskOutcome?

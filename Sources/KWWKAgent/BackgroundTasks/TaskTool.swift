@@ -450,18 +450,12 @@ private func makeTaskPollTool(
             }
 
             // Render and acknowledge the same actor-isolated terminal snapshot.
-            let finalLightweight = (try? await manager.snapshots(
+            let finalSnapshots = try await manager.snapshots(
                 taskIds: taskIds,
                 sessionId: sessionId,
-                includeOutputTails: false
-            )) ?? []
-            let renderedSnapshots = taskOrderedSnapshots(
-                await taskHydrateTerminalSnapshots(
-                    manager: manager,
-                    snapshots: finalLightweight
-                ),
-                ids: taskIds
+                activeTailBytes: 512
             )
+            let renderedSnapshots = taskOrderedSnapshots(finalSnapshots, ids: taskIds)
             if renderedSnapshots.contains(where: { $0.status.isTerminal }) {
                 reason = "completed"
             }
@@ -661,23 +655,6 @@ private func taskSnapshots(
     return snapshots
 }
 
-private func taskHydrateTerminalSnapshots(
-    manager: BackgroundTaskManager,
-    snapshots: [BackgroundTaskSnapshot]
-) async -> [BackgroundTaskSnapshot] {
-    var hydrated: [BackgroundTaskSnapshot] = []
-    hydrated.reserveCapacity(snapshots.count)
-    for snapshot in snapshots {
-        if snapshot.status.isTerminal,
-           let detailed = await manager.get(snapshot.id, includeOutputTail: true) {
-            hydrated.append(detailed)
-        } else {
-            hydrated.append(snapshot)
-        }
-    }
-    return hydrated
-}
-
 private func taskListResult(page: BackgroundTaskListPage) -> AgentToolResult {
     var lines: [String] = []
     if page.tasks.isEmpty {
@@ -768,7 +745,11 @@ private func taskPollResult(
     reason: String,
     alreadyDeliveredTaskIds: Set<String> = []
 ) -> AgentToolResult {
-    var body = "task_poll: \(reason)"
+    var body = switch reason {
+    case "completed": "task_poll: at least one task finished. Check each task’s status below."
+    case "timeout": "task_poll: wait timed out. Tasks are still active."
+    default: "task_poll: wait interrupted. Check each task’s status below."
+    }
     for snapshot in snapshots {
         if alreadyDeliveredTaskIds.contains(snapshot.id), snapshot.status.isTerminal {
             body += "\n\ntask \(snapshot.id): completion was already delivered through runtime context"
@@ -804,6 +785,17 @@ private func taskPollResult(
 private func taskSnapshotText(_ snapshot: BackgroundTaskSnapshot) -> String {
     var body = "task \(snapshot.id): \(taskSemanticStatus(snapshot))\n"
     body += "\nrunner_state: \(snapshot.status == .queued ? "waiting_for_capacity" : snapshot.status == .running ? "active" : "terminal")"
+    body += "\nelapsed_seconds: \(snapshot.elapsedSeconds)"
+    if let remaining = snapshot.remainingSeconds {
+        body += "\nhard_timeout_remaining_seconds: \(remaining)"
+    }
+    if snapshot.status.isActive {
+        body += "\noutput_bytes: \(snapshot.outputSizeBytes)"
+        if let last = snapshot.lastOutputAt {
+            body += "\nlast_output_seconds_ago: \(max(0, Int(-last.timeIntervalSinceNow)))"
+        }
+        body += "\ncancel: task_cancel({\"task_ids\":[\"\(snapshot.id)\"]})"
+    }
     if let file = snapshot.outputFile {
         body += "\noutput_file: \(taskEscapeUntrustedOutput(file))"
     }
@@ -845,6 +837,27 @@ private func taskEscapeUntrustedOutput(_ value: String) -> String {
         .replacingOccurrences(of: ">", with: "&gt;")
 }
 
+private extension BackgroundTaskSnapshot {
+    var elapsedSeconds: Int {
+        max(0, Int((completedAt ?? Date()).timeIntervalSince(runningAt ?? startedAt)))
+    }
+
+    func addTiming(to value: inout [String: JSONValue]) {
+        value["elapsed_seconds"] = .int(elapsedSeconds)
+        if let remainingSeconds {
+            value["hard_timeout_remaining_seconds"] = .int(remainingSeconds)
+        }
+        if let lastOutputAt {
+            value["last_output_seconds_ago"] = .int(max(0, Int(-lastOutputAt.timeIntervalSinceNow)))
+        }
+    }
+
+    var remainingSeconds: Int? {
+        guard status == .running, spec.hardTimeoutSeconds > 0 else { return nil }
+        return max(0, spec.hardTimeoutSeconds - elapsedSeconds)
+    }
+}
+
 private func taskSnapshotJSON(_ snapshot: BackgroundTaskSnapshot) -> JSONValue {
     let semanticStatus = taskSemanticStatus(snapshot)
     var value: [String: JSONValue] = [
@@ -861,6 +874,7 @@ private func taskSnapshotJSON(_ snapshot: BackgroundTaskSnapshot) -> JSONValue {
                 : snapshot.status == .running ? "active" : "terminal"
         ),
     ]
+    snapshot.addTiming(to: &value)
     if semanticStatus != snapshot.status.rawValue {
         value["registry_status"] = .string(snapshot.status.rawValue)
     }
@@ -891,6 +905,7 @@ private func taskListSnapshotJSON(_ snapshot: BackgroundTaskSnapshot) -> JSONVal
                 : snapshot.status == .running ? "active" : "terminal"
         ),
     ]
+    snapshot.addTiming(to: &value)
     if semanticStatus != snapshot.status.rawValue {
         value["registry_status"] = .string(snapshot.status.rawValue)
     }
@@ -923,11 +938,21 @@ private func taskListLine(_ snapshot: BackgroundTaskSnapshot) -> String {
     }
     var line = "\(snapshot.id) [\(kind)] \(taskSemanticStatus(snapshot))"
     if snapshot.status == .queued {
-        line += " · waiting_for_capacity"
+        line += " · waiting_for_capacity \(taskListDuration(Date().timeIntervalSince(snapshot.startedAt)))"
     } else {
         let began = snapshot.runningAt ?? snapshot.startedAt
         let ended = snapshot.completedAt ?? Date()
         line += " \(taskListDuration(ended.timeIntervalSince(began)))"
+    }
+    if let remaining = snapshot.remainingSeconds {
+        line += " · limit in \(taskListDuration(Double(remaining)))"
+    }
+    if snapshot.status == .running {
+        if let last = snapshot.lastOutputAt {
+            line += " · output \(taskListDuration(max(0, -last.timeIntervalSinceNow))) ago"
+        } else if snapshot.outputSizeBytes == 0 {
+            line += " · no output yet"
+        }
     }
     let title = snapshot.spec.description ?? snapshot.spec.label
     let flatTitle = title.split(whereSeparator: \.isNewline).joined(separator: " ")

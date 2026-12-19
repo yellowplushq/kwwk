@@ -541,7 +541,8 @@ public actor BackgroundTaskManager {
     public func snapshots(
         taskIds: [String],
         sessionId: String? = nil,
-        includeOutputTails: Bool = true
+        includeOutputTails: Bool = true,
+        activeTailBytes: Int? = nil
     ) throws -> [BackgroundTaskSnapshot] {
         let uniqueIds = Array(Set(taskIds))
         for id in uniqueIds {
@@ -553,7 +554,8 @@ public actor BackgroundTaskManager {
 
         return uniqueIds.compactMap { id in
             tasks[id].map {
-                snapshot(id: id, entry: $0, includeTail: includeOutputTails)
+                snapshot(id: id, entry: $0, includeTail: includeOutputTails,
+                         maxTailBytes: $0.status.isTerminal ? nil : activeTailBytes)
             }
         }
     }
@@ -1210,6 +1212,8 @@ public actor BackgroundTaskManager {
                 terminalOffset: entry.status.isTerminal ? entry.terminalOutputOffset : nil
             )
             : (text: "", truncated: false)
+        let attrs = try? FileManager.default.attributesOfItem(atPath: entry.outputFile.path)
+        let bytes = (attrs?[.size] as? NSNumber)?.intValue ?? 0
         return BackgroundTaskSnapshot(
             id: id,
             sessionId: entry.sessionId,
@@ -1220,7 +1224,8 @@ public actor BackgroundTaskManager {
             completedAt: entry.completedAt,
             outputFile: entry.outputFile.path,
             outputTail: preview.text,
-            outputSizeBytes: max(0, Int(fileSize(entry.outputFile))),
+            lastOutputAt: bytes > 0 ? attrs?[.modificationDate] as? Date : nil,
+            outputSizeBytes: bytes,
             outputTailTruncated: preview.truncated,
             outcome: entry.outcome
         )

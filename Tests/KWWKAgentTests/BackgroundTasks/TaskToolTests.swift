@@ -178,6 +178,14 @@ struct TaskToolTests {
         )
         let elapsed = Date().timeIntervalSince(start)
 
+        guard case .text(let text) = result.content.first else {
+            Issue.record("missing task feedback")
+            return
+        }
+        #expect(text.text.contains("at least one task finished"))
+        #expect(text.text.contains("task \(slowId): running"))
+        #expect(text.text.contains("task \(fastId): completed"))
+        #expect(text.text.contains("task_cancel"))
         // The slow task takes 10 s, so a poll that waited for it can never
         // pass, while a loaded CI runner (1.5 s seen for a 250 ms task) can.
         #expect(elapsed < 5, "poll waited for the slow task: \(elapsed)s")
@@ -251,6 +259,12 @@ struct TaskToolTests {
         #expect(updates.count == countAfterReturn)
     }
 
+    @Test("Bash background default is six hours, independent of foreground timeout")
+    func bashRuntime() {
+        #expect(BashToolOptions(environment: [:]).hardTimeoutSeconds == 21600)
+        #expect(BashBackgroundRunner(command: "true", environment: [:]).spec.hardTimeoutSeconds == 21600)
+    }
+
     @Test("timeout unwatches running tasks so completion still auto-delivers")
     func timeoutRestoresAutomaticDelivery() async throws {
         let outputDir = makeTaskTempDir()
@@ -264,6 +278,8 @@ struct TaskToolTests {
             sessionId: "s1"
         )
 
+        let path = try #require(await manager.get(taskId)?.outputFile)
+        try Data((String(repeating: "a", count: 600) + "<progress>").utf8).write(to: URL(fileURLWithPath: path))
         let tool = createTaskPollTool(
             manager: manager,
             sessionId: "s1",
@@ -279,7 +295,20 @@ struct TaskToolTests {
             nil
         )
         if case .object(let details) = result.details ?? .null {
+            guard case .text(let text) = result.content.first else {
+                Issue.record("missing timeout feedback")
+                return
+            }
+            #expect(text.text.contains("wait timed out"))
+            #expect(text.text.contains("&lt;progress&gt;"))
             #expect(details["reason"] == .string("timeout"))
+            guard case .array(let tasks) = details["tasks"], case .object(let item) = tasks.first,
+                  case .string(let tail) = item["output_tail"] else { Issue.record("missing preview"); return }
+            #expect(tail.utf8.count == 512)
+            #expect(tail.hasSuffix("<progress>"))
+            #expect(item["status"] == .string("running"))
+            #expect(item["last_output_seconds_ago"] != nil)
+            #expect(item["hard_timeout_remaining_seconds"] != nil)
         }
 
         let delivered = await awaitUntil(2_000) {

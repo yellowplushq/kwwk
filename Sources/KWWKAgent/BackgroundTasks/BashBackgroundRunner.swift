@@ -14,6 +14,7 @@ import Glibc
 /// the Manager-allocated output file — bytes go straight from the kernel
 /// to disk without entering Swift memory.
 public struct BashBackgroundRunner: BackgroundTaskRunner {
+    public static let defaultHardTimeoutSeconds = 6 * 60 * 60
     public let spec: BackgroundTaskSpec
     public let command: String
     public let workDir: String?
@@ -27,7 +28,7 @@ public struct BashBackgroundRunner: BackgroundTaskRunner {
         command: String,
         workDir: String? = nil,
         description: String? = nil,
-        hardTimeoutSeconds: Int = 1800,
+        hardTimeoutSeconds: Int = BashBackgroundRunner.defaultHardTimeoutSeconds,
         shellPath: String = kwwkDefaultShellPath,
         label: String? = nil,
         environment: [String: String],
