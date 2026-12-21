@@ -35082,6 +35082,39 @@
         "xhigh" : null
       }
     },
+    "~z-ai\/glm-latest:tee" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.45,
+        "cacheWrite" : 0,
+        "input" : 1.8,
+        "output" : 5.75
+      },
+      "id" : "~z-ai\/glm-latest:tee",
+      "input" : [
+        "text"
+      ],
+      "maxTokens" : 943718,
+      "name" : "Z.ai: GLM Latest (TEE)",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
     "aion-labs\/aion-2.0" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
@@ -47822,10 +47855,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.108,
+        "cacheRead" : 0.105,
         "cacheWrite" : 0,
-        "input" : 0.12,
-        "output" : 0.9
+        "input" : 0.117,
+        "output" : 0.878
       },
       "id" : "qwen\/qwen3.6-35b-a3b",
       "input" : [
@@ -50778,6 +50811,39 @@
       ],
       "maxTokens" : 943718,
       "name" : "Z.ai: GLM 5.3 (free)",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
+    "z-ai\/glm-5.3:tee" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.45,
+        "cacheWrite" : 0,
+        "input" : 1.8,
+        "output" : 5.75
+      },
+      "id" : "z-ai\/glm-5.3:tee",
+      "input" : [
+        "text"
+      ],
+      "maxTokens" : 943718,
+      "name" : "Z.ai: GLM 5.3 (TEE)",
       "provider" : "openrouter",
       "reasoning" : true,
       "thinkingLevelMap" : {
