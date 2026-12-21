@@ -573,9 +573,10 @@ struct BedrockCacheAndAuthTests {
     // Claude from 4.6 on answers a budget with 400 "claude-opus-5-5 requires
     // adaptive thinking" (magpie 72fd0cb4); the catalog's ids for Opus 5 and
     // 5.5 on Bedrock used to fall to the budget branch.
-    @Test("Opus 5 and 5.5 think adaptively, under every Bedrock spelling of the id",
+    @Test("Opus 5.x and Sonnet 5.6 think adaptively, under every Bedrock spelling of the id",
           arguments: ["anthropic.claude-opus-5-5", "global.anthropic.claude-opus-5-5",
-                      "us.anthropic.claude-opus-5", "au.anthropic.claude-opus-5"])
+                      "us.anthropic.claude-opus-5", "au.anthropic.claude-opus-5",
+                      "global.anthropic.claude-opus-5-6", "us.anthropic.claude-sonnet-5-6"])
     func opus5ThinksAdaptively(id: String) async throws {
         var m = Self.model
         m.id = id

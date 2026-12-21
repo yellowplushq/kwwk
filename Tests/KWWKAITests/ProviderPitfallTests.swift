@@ -15,6 +15,7 @@ struct ProviderPitfallTests {
     @Test("A forced tool choice becomes auto for the Claude models that refuse one", arguments: [
         ("claude-opus-5-5", true), ("claude-sonnet-5-5", true), ("claude-fable-5-1", true),
         ("anthropic/claude-opus-5.5", true), ("claude-opus-6-1", true),
+        ("claude-opus-5-6", true), ("claude-sonnet-5-6", true), ("anthropic/claude-sonnet-5.6", true),
         ("claude-opus-5", false), ("claude-sonnet-5", false), ("claude-fable-5", false),
         ("claude-opus-4-8", false), ("claude-sonnet-4-5", false), ("claude-haiku-4-5", false),
         ("claude-opus-5-20260915", false), ("k3", false),

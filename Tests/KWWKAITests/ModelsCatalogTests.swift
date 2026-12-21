@@ -87,6 +87,48 @@ struct ModelsCatalogTests {
         }
     }
 
+    /// Claude Opus 5.6 and Sonnet 5.6 (pi d115dd497, omp 971bfb7, 2026-12-21)
+    /// take Claude 5.5's catalog contract on every route that lists them:
+    /// adaptive thinking only, low to max effort, no thinking-off level (the
+    /// 5.6 Messages API refuses `thinking: disabled`), no temperature, 1M
+    /// context; and the id rules read 5.6 like 5.5.
+    @Test("Claude 5.6 rows take Claude 5.5's contract", arguments: [
+        ("anthropic", "claude-opus-5-6", "claude-opus-5-5"),
+        ("anthropic", "claude-sonnet-5-6", "claude-sonnet-5-5"),
+        ("openrouter", "anthropic/claude-opus-5.6", "anthropic/claude-opus-5.5"),
+        ("openrouter", "anthropic/claude-sonnet-5.6", "anthropic/claude-sonnet-5.5"),
+        ("vercel-ai-gateway", "anthropic/claude-opus-5.6", "anthropic/claude-opus-5.5"),
+        ("vercel-ai-gateway", "anthropic/claude-sonnet-5.6", "anthropic/claude-sonnet-5.5"),
+        ("opencode", "claude-opus-5-6", "claude-opus-5-5"),
+        ("opencode", "claude-sonnet-5-6", "claude-sonnet-5-5"),
+    ])
+    func claude56(provider: String, id: String, sibling: String) throws {
+        let model = try #require(ModelsCatalog.model(provider: provider, id: id))
+        let older = try #require(ModelsCatalog.model(provider: provider, id: sibling))
+        #expect(model.api == "anthropic-messages")
+        #expect(model.reasoning)
+        #expect(model.input == [.text, .image])
+        #expect(model.contextWindow == 1_000_000)
+        #expect(model.maxTokens == 128_000)
+        #expect(model.compat?.forceAdaptiveThinking == true)
+        #expect(model.compat?.supportsTemperature == false)
+        #expect(model.compat?.supportsMidConvoSystemMessages == older.compat?.supportsMidConvoSystemMessages)
+        #expect(model.compat?.supportsMidConvoToolChanges == older.compat?.supportsMidConvoToolChanges)
+        #expect(model.thinkingLevelMap == older.thinkingLevelMap)
+        #expect(model.thinkingLevelMap?.keys.contains("off") == true)
+        #expect(model.thinkingLevelMap?["off"] ?? nil == nil)
+        #expect(model.thinkingLevelMap?["xhigh"] ?? nil == "xhigh")
+        #expect(model.thinkingLevelMap?["max"] ?? nil == "max")
+        #expect(supportedThinkingLevels(model) == supportedThinkingLevels(older))
+        #expect(!supportedThinkingLevels(model).contains(.off))
+        #expect(AnthropicProvider.refusesTemperature(id))
+        #expect(AnthropicProvider.refusesForcedToolChoice(id))
+        if provider == "anthropic" {
+            #expect(AnthropicProvider.supportsNativeCompaction(model: model))
+            #expect(model.cost == older.cost)
+        }
+    }
+
     @Test("cost values are parsed as Doubles (per 1M tokens)")
     func costDecoded() {
         let models = ModelsCatalog.all.filter { $0.cost.input > 0 }
