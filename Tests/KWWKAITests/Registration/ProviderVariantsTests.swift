@@ -69,6 +69,25 @@ struct ProviderVariantsTests {
         #expect(u.contains("/deployments/gpt4o-prod/responses"))
     }
 
+    @Test("Azure deployment-scoped Responses defaults api-version to EnvAPIKeys.azureDefaultAPIVersion")
+    func azureDefaultAPIVersionMatchesEnvDefault() async throws {
+        let client = StubSSEClient(body: Self.openaiResponsesSSE)
+        let provider = ProviderVariants.azureOpenAIResponses(
+            endpoint: URL(string: "https://contoso.openai.azure.com")!,
+            apiKey: "k",
+            client: client
+        )
+        let model = Model(id: "gpt-5", name: "gpt-5", api: "azure-openai-responses", provider: "azure")
+        _ = provider.stream(
+            model: model,
+            context: Context(messages: [.user(UserMessage(text: "hi"))]),
+            options: StreamOptions(transport: .sse)
+        )
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        let u = client.lastRequest?.url.absoluteString ?? ""
+        #expect(u.contains("api-version=\(EnvAPIKeys.azureDefaultAPIVersion)"))
+    }
+
     // MARK: - Anthropic OAuth
 
     @Test("Anthropic OAuth sends Bearer + anthropic-beta")

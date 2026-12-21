@@ -20,7 +20,7 @@ public enum ProviderVariants {
     // with `azureDeploymentName` via `StreamOptions.metadata["deployment"]`.
     public static func azureOpenAIResponses(
         endpoint: URL,
-        apiVersion: String = "2024-10-01-preview",
+        apiVersion: String = EnvAPIKeys.azureDefaultAPIVersion,
         apiKey: String? = nil,
         client: HTTPClient = URLSessionHTTPClient(),
         webSocketClient: WebSocketClient? = URLSessionWebSocketClient.platformDefault

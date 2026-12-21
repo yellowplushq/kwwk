@@ -145,62 +145,62 @@ public enum AgyBinaryInstallError: Error, LocalizedError, Sendable, Equatable {
 /// extracting a single byte.
 public enum AgyBinaryManager {
     /// Pinned official `agy` version installed on demand.
-    public static let pinnedVersion = "1.5.25"
-    public static let pinnedReleaseTag = "1.5.25-4542227695927296"
+    public static let pinnedVersion = "1.6.1"
+    public static let pinnedReleaseTag = "1.6.1-5833254750781440"
     public static let stampFilename = "agy.stamp.json"
 
     /// Injectable archive download seam (`(url, destinationFile) -> Void`) for tests.
     public typealias ArchiveDownloader = @Sendable (_ url: URL, _ destinationFile: URL) async throws -> Void
 
-    /// Pinned official release catalog for `agy v1.5.25` (`1.5.25-4542227695927296`).
+    /// Pinned official release catalog for `agy v1.6.1` (`1.6.1-5833254750781440`).
     public static let pinnedArtifacts: [AgyPlatform: AgyReleaseArtifact] = [
         .darwinArm64: AgyReleaseArtifact(
             version: pinnedVersion,
             releaseTag: pinnedReleaseTag,
             platform: .darwinArm64,
-            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/darwin-arm/cli_mac_arm64.tar.gz")!,
-            sha256: "e9ed99d5c5fda4dd3e426382e1b4d89965f52bfedea5883f9539225cb3f408c7",
-            sha512: "e007426b67a3fbff14bd954c1061cb839b3229562731a5a4968448bddcf4a68c0d6d55e5ed6de0bbf049673e31a4fd3b50522848b6e0c142996ed79352c2e40a"
+            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/darwin-arm/cli_mac_arm64.tar.gz")!,
+            sha256: "9308bbf606a651a87bce3aa554c29aad4f4e3f7cec3af0c1b1099a7446dfccaf",
+            sha512: "d520f3b82986213f36b05220ce6fd4b249b4d41a5ac6b18de3db81631d79bbb6cf996550ebe74e7c46c638e11e9e01a3af05a9d95c375df4be956aac4c961e78"
         ),
         .darwinX64: AgyReleaseArtifact(
             version: pinnedVersion,
             releaseTag: pinnedReleaseTag,
             platform: .darwinX64,
-            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/darwin-x64/cli_mac_x64.tar.gz")!,
-            sha256: "bd2b65c41a0d5790f162de3b47b5769612d2919a264ef0115aa7eada95fe4782",
-            sha512: "243220c0275aa4349300cbbe9e59da3ed0eb60c753d0acaada777aa5bfe5862a03cc883df19e2cd126ed3e537d10faf1d38681ec61cb0e4edf278fb6300ccac5"
+            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/darwin-x64/cli_mac_x64.tar.gz")!,
+            sha256: "09c458affd73bce52fb1336bd94795401dfafa2c8dbadb176ce48df89072b5a2",
+            sha512: "9c1679e9c8bee175a1bfea011b31df1621e3078a9f60e5d4b83a065f64af80f08617b9d40d98d50574a8d09345b6c1cb2ccf62a5f292ca009386ca8d7cb7215e"
         ),
         .linuxX64: AgyReleaseArtifact(
             version: pinnedVersion,
             releaseTag: pinnedReleaseTag,
             platform: .linuxX64,
-            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64/cli_linux_x64.tar.gz")!,
-            sha256: "1b46028b579c9e14ddff352caa5d921a4e9c6bd81cdfa936ab4c48ec5c217210",
-            sha512: "b14aeb6be86ba4111ed327e18c6b7b624bb17d34dbf9d72b9e3abb77af7caf1108a45fe6f480764f1e95adeb684bc4112642bc0ce4d5a7637a6eef74edf85e0a"
+            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-x64/cli_linux_x64.tar.gz")!,
+            sha256: "773d7e6bdcd48d5d522e09ffa100b56d3247a95d570f41ad72fe4ce4dd2f963b",
+            sha512: "30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0"
         ),
         .linuxArm64: AgyReleaseArtifact(
             version: pinnedVersion,
             releaseTag: pinnedReleaseTag,
             platform: .linuxArm64,
-            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-arm/cli_linux_arm64.tar.gz")!,
-            sha256: "b0b2245872d8d1663d62567ecb8c58138c92597aca8ebaabcdfa30b03bfb9115",
-            sha512: "dc0b974affde9623b159eec34d72fd48f0d220538a7fa60c68ff78615e65b732a3e02069f0c46c3c7d25493a19f9a6da6fe60dd71d35dc3eb1dc5718b747d446"
+            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-arm/cli_linux_arm64.tar.gz")!,
+            sha256: "ca5075ade756035c111c4e7a94387e28aa51d07e2eba7f3cdebd44a01ae895aa",
+            sha512: "285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474"
         ),
         .linuxX64Musl: AgyReleaseArtifact(
             version: pinnedVersion,
             releaseTag: pinnedReleaseTag,
             platform: .linuxX64Musl,
-            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-x64-musl/cli_linux_x64_musl.tar.gz")!,
-            sha256: "e8f5894f3bc78d8139da53113110761cd3426aa85362f4e68d8c1b9991df9a9f",
-            sha512: "2b61481376d21aae1bd1f940b23b10a84aa7c123e7fd6c07983b9de1899969eabdc1a19a480d4aa94a30eed02ab7f4a6eefae5922c67f486aea93fb8b5f8820a"
+            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-x64-musl/cli_linux_x64_musl.tar.gz")!,
+            sha256: "0e5b22d92b4b1198aa5d04c480c29af2e63c5b40a5db51ce23a854e5e6cf89d8",
+            sha512: "3083fa3981831e7d5e232e789fbf10fe8fe890448f223b8a2910991846904cc463760535d1f854649ea95e12996116b435c086dc9cff0b0af5241516ed03cd3a"
         ),
         .linuxArm64Musl: AgyReleaseArtifact(
             version: pinnedVersion,
             releaseTag: pinnedReleaseTag,
             platform: .linuxArm64Musl,
-            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.25-4542227695927296/linux-arm-musl/cli_linux_arm64_musl.tar.gz")!,
-            sha256: "85683f699b605ee5a1866b9e762e1f58bbe692e2cf46db9fcb5a0d7ae3397917",
-            sha512: "cb8e95157889f8b38b32eaa75b530473e602cdc800b7026ca30aae31fe3acd0ccfe7ad4f77f682350455f9507756811fe83d6835e7198eb89109cef1bf250195"
+            url: URL(string: "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.6.1-5833254750781440/linux-arm-musl/cli_linux_arm64_musl.tar.gz")!,
+            sha256: "b63aae5aca5037cb5f40513b24f4d9aa53e3eaaf3bdbf33a9abf6f9581f45b6a",
+            sha512: "cb52ad3c4b7a4886b4b31c06b884843680d044aa182d27f45dc93a83e318f89adba92eb95f97747e4ec5e5b1f346fd96dd196a062ad6e297e5fc0ac9b6775134"
         ),
     ]
 

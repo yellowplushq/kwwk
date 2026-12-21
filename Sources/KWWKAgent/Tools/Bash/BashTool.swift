@@ -23,8 +23,21 @@ public let kwwkDefaultShellPath: String = {
     return candidates.first { FileManager.default.isExecutableFile(atPath: $0) } ?? "/bin/sh"
 }()
 #else
-public let kwwkDefaultShellPath = "/bin/sh"
+/// Prefer GNU bash when executable so brace expansion (`{a,b}`), `pipefail`,
+/// `[[ ... ]]`, and other standard bash features work out of the box instead
+/// of failing under dash or BusyBox `/bin/sh`. Falls back to `/bin/sh` when
+/// bash is absent.
+public let kwwkDefaultShellPath: String = resolveDefaultShellPath()
 #endif
+
+/// Resolves the default shell binary from ordered candidates, preferring bash
+/// when executable and falling back to `/bin/sh`.
+func resolveDefaultShellPath(
+    candidates: [String] = ["/bin/bash", "/usr/bin/bash", "/bin/sh"],
+    isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
+) -> String {
+    candidates.first(where: isExecutable) ?? "/bin/sh"
+}
 
 /// Runtime command boundary for shell-enabled coding tools.
 ///

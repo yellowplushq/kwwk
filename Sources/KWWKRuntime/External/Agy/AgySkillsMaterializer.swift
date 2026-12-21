@@ -110,7 +110,7 @@ public struct AgySkillsMaterializer: Sendable {
                 continue
             }
 
-            let skillSize = Self.directoryFileBytes(at: resolvedSource)
+            let skillSize = Self.skillDeclarationBytes(at: resolvedSource)
             if totalBytes + skillSize > budgetBytes {
                 skippedOverBudget.append(item.rawName)
                 continue
@@ -221,6 +221,26 @@ public struct AgySkillsMaterializer: Sendable {
                 }
             }
         }
+    }
+
+    /// Compute the UTF-8 byte footprint of the skill's `SKILL.md` declaration
+    /// loaded into `agy`'s prompt declaration pool. Companion assets, scripts,
+    /// and reference files are read on demand rather than injected into the
+    /// declaration pool, so counting the entire directory tree against the
+    /// 20 KB declaration budget would wrongly evict skills that ship helper
+    /// assets. Falls back to `directoryFileBytes(at:)` only when no regular
+    /// `SKILL.md` file exists.
+    public static func skillDeclarationBytes(at directory: URL) -> Int {
+        let fm = FileManager.default
+        let skillDoc = directory.appendingPathComponent("SKILL.md").resolvingSymlinksInPath()
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: skillDoc.path, isDirectory: &isDir),
+           !isDir.boolValue,
+           let attrs = try? fm.attributesOfItem(atPath: skillDoc.path),
+           let size = attrs[.size] as? NSNumber {
+            return size.intValue
+        }
+        return directoryFileBytes(at: directory)
     }
 
     /// Compute total UTF-8 / byte size of all regular files under `directory`

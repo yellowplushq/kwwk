@@ -495,6 +495,93 @@ struct ToolExecutionPolicyTests {
         #expect(toolResultMessages(in: agent.state.messages).map(\.toolCallId) == ["d1", "n1", "n2"])
     }
 
+    @Test("task_poll batched with multiple non-blocking siblings executes siblings first then polls cleanly")
+    func taskPollWithMultipleNonBlockingSiblingsSucceeds() async throws {
+        let faux = await registerFauxProvider()
+        defer { faux.unregister() }
+
+        let manager = BackgroundTaskManager()
+        let (taskId, _) = await manager.spawn(
+            runner: ImmediateDoneTestRunner(),
+            sessionId: "s-batch-ok"
+        )
+        defer { Task { await manager.killAll(sessionId: nil) } }
+
+        faux.setResponses([
+            .message(fauxAssistantMessage(
+                blocks: [
+                    fauxToolCall(name: "bot_set_agent_status", arguments: [:], id: "status-1"),
+                    fauxToolCall(
+                        name: "task_poll",
+                        arguments: .object([
+                            "task_ids": .array([.string(taskId)]),
+                            "timeout_seconds": .int(30),
+                        ]),
+                        id: "poll-2"
+                    ),
+                    fauxToolCall(name: "bot_react_message", arguments: [:], id: "react-3"),
+                    fauxToolCall(name: "read", arguments: [:], id: "read-4"),
+                ],
+                stopReason: .toolUse
+            )),
+            .message(fauxAssistantMessage("all succeeded")),
+        ])
+
+        let tracker = ExecutionOverlapTracker()
+        func makeSibling(_ name: String) -> AgentTool {
+            AgentTool(
+                name: name,
+                label: name,
+                description: name,
+                parameters: ["type": "object"],
+                execute: { id, _, _, _ in
+                    await tracker.enter(id, lane: nil)
+                    try await Task.sleep(nanoseconds: 20_000_000)
+                    await tracker.exit(id, lane: nil)
+                    return AgentToolResult(content: [.text(TextContent(text: "\(name)-ok"))])
+                }
+            )
+        }
+        var pollTool = createTaskPollTool(manager: manager, sessionId: "s-batch-ok")
+        let basePoll = pollTool.execute
+        pollTool.execute = { id, args, cancellation, onUpdate in
+            await tracker.enter(id, lane: nil)
+            let res = try await basePoll(id, args, cancellation, onUpdate)
+            await tracker.exit(id, lane: nil)
+            return res
+        }
+
+        let agent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(
+                model: faux.getModel(),
+                tools: [
+                    makeSibling("bot_set_agent_status"),
+                    makeSibling("bot_react_message"),
+                    makeSibling("read"),
+                    pollTool,
+                ]
+            ),
+            toolExecution: .parallel
+        ))
+
+        try await agent.prompt("update status, react, read, and poll")
+
+        let events = await tracker.events()
+        let pollStart = try #require(events.firstIndex(of: "start:poll-2"))
+        for siblingId in ["status-1", "react-3", "read-4"] {
+            let siblingEnd = try #require(events.firstIndex(of: "end:\(siblingId)"))
+            #expect(siblingEnd < pollStart, "sibling \(siblingId) must finish before deferred task_poll starts")
+        }
+
+        let results = toolResultMessages(in: agent.state.messages)
+        #expect(results.map(\.toolCallId) == ["status-1", "poll-2", "react-3", "read-4"])
+        #expect(results.allSatisfy { !$0.isError })
+        #expect(resultText(results[0]) == "bot_set_agent_status-ok")
+        #expect(resultText(results[1]).contains(taskId))
+        #expect(resultText(results[2]) == "bot_react_message-ok")
+        #expect(resultText(results[3]) == "read-ok")
+    }
+
     @Test("Cursor inline exec serializes calls sharing a static lane")
     func cursorInlineSerializesSameLane() async throws {
         let faux = await registerFauxProvider()
@@ -603,6 +690,24 @@ private struct NeverFinishingTestRunner: BackgroundTaskRunner {
         cancellation _: CancellationHandle,
         onDone _: @escaping @Sendable (BackgroundTaskOutcome) -> Void
     ) {}
+}
+
+private struct ImmediateDoneTestRunner: BackgroundTaskRunner {
+    let spec = BackgroundTaskSpec(
+        kind: "test",
+        label: "done",
+        description: nil,
+        hardTimeoutSeconds: 60
+    )
+
+    func run(
+        taskId _: String,
+        outputFile _: URL,
+        cancellation _: CancellationHandle,
+        onDone: @escaping @Sendable (BackgroundTaskOutcome) -> Void
+    ) {
+        onDone(BackgroundTaskOutcome(success: true, summary: "done", details: nil, errorMessage: nil))
+    }
 }
 
 private enum PolicyTestError: Error {

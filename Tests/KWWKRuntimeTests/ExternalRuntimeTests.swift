@@ -535,6 +535,45 @@ struct ExternalRuntimeTests {
         #expect(fm.fileExists(atPath: brokenTarget.appendingPathComponent("SKILL.md").path))
     }
 
+    @Test("AgySkillsMaterializer budgets by SKILL.md declaration size, not companion assets")
+    func agySkillsMaterializerBudgetsBySkillDocNotCompanionAssets() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory
+            .appendingPathComponent("kwwk-skills-assets-\(UUID().uuidString.lowercased())", isDirectory: true)
+        let externalStore = tmp.appendingPathComponent("external-skills", isDirectory: true)
+        let workspace = tmp.appendingPathComponent("workspace", isDirectory: true)
+        try fm.createDirectory(at: externalStore, withIntermediateDirectories: true)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        // Skill with a compact 2 KB SKILL.md plus 50 KB of companion assets/scripts.
+        let richSkill = externalStore.appendingPathComponent("rich-skill", isDirectory: true)
+        let assetsDir = richSkill.appendingPathComponent("assets", isDirectory: true)
+        try fm.createDirectory(at: assetsDir, withIntermediateDirectories: true)
+        try String(repeating: "s", count: 2_000).write(
+            to: richSkill.appendingPathComponent("SKILL.md"),
+            atomically: true,
+            encoding: .utf8
+        )
+        try Data(repeating: 0x42, count: 50_000).write(
+            to: assetsDir.appendingPathComponent("bundle.bin")
+        )
+
+        #expect(AgySkillsMaterializer.directoryFileBytes(at: richSkill) == 52_000)
+        #expect(AgySkillsMaterializer.skillDeclarationBytes(at: richSkill) == 2_000)
+
+        let materializer = AgySkillsMaterializer()
+        let report = try materializer.materialize(
+            skills: [AgySkillSource(name: "rich-skill", sourceDirectory: richSkill)],
+            cwd: workspace
+        )
+        #expect(report.materialized == ["rich-skill"])
+        #expect(report.skippedOverBudget.isEmpty)
+        #expect(report.totalBytes == 2_000)
+        #expect(fm.fileExists(atPath: workspace.appendingPathComponent(".agent/skills/rich-skill/SKILL.md").path))
+        #expect(fm.fileExists(atPath: workspace.appendingPathComponent(".agent/skills/rich-skill/assets/bundle.bin").path))
+    }
+
     @Test("StdioProcessSupervisor resets started on failure and rejects directories in findExecutable; ACPClient pre-cancelled request does not hang")
     func processStartResetAndACPCancellation() async throws {
         // Directory with +x must not be returned by findExecutable.
@@ -689,9 +728,13 @@ struct ExternalRuntimeTests {
         #expect(stamp.binaryPath == installedBinary.path)
 
         // 5. All pinned official release artifacts carry real hex SHA-256 & SHA-512 digests.
+        #expect(AgyBinaryManager.pinnedVersion == "1.6.1")
+        #expect(AgyBinaryManager.pinnedReleaseTag == "1.6.1-5833254750781440")
         let hexChars = CharacterSet(charactersIn: "0123456789abcdef")
         for candidatePlatform in AgyPlatform.allCases {
             let artifact = try #require(AgyBinaryManager.pinnedArtifacts[candidatePlatform])
+            #expect(artifact.version == AgyBinaryManager.pinnedVersion)
+            #expect(artifact.releaseTag == AgyBinaryManager.pinnedReleaseTag)
             #expect(artifact.sha256.count == 64)
             #expect(artifact.sha256.unicodeScalars.allSatisfy { hexChars.contains($0) })
             let sha512 = try #require(artifact.sha512)
