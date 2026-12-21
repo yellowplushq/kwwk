@@ -85,6 +85,21 @@ public struct ModelCompat: Codable, Sendable, Hashable {
             || supportsToolSearch == true
     }
 
+    // MARK: google-generative-ai / google-vertex
+    /// How the model takes its thinking setting: "level" sends
+    /// `thinkingConfig.thinkingLevel` (Gemini 3 and later, Gemma 4), "budget"
+    /// sends `thinkingConfig.thinkingBudget` (Gemini 2.5). pi's catalog sets
+    /// it on every Gemini and Vertex row (pi ab4f5645a), so a Gemini id
+    /// without a version (gemini-helium, gemini-pro-latest) is still asked
+    /// by level. nil ⇒ from the model id and `thinkingLevelMap`.
+    public var thinkingConfig: String?
+    /// pi's catalog sets it on every Gemini and Vertex row: true for Gemini 3
+    /// and later, including ids without a version such as gemini-pro-latest
+    /// (pi ab4f5645a). kwwk reads it as the Gemini 3+ signal for thought
+    /// signatures (an unsigned step gets Google's skip value); the ids a call
+    /// goes back with keep kwwk's own rule. nil ⇒ from the model id.
+    public var requiresToolCallId: Bool?
+
     // MARK: openai-responses
     /// The `reasoning.summary` level a Responses request carries when reasoning
     /// is engaged and the caller named no `StreamOptions.reasoningSummary`.

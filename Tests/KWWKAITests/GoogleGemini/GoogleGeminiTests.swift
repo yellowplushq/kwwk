@@ -407,6 +407,50 @@ struct GoogleGeminiTests {
         #expect(parts.first?["thoughtSignature"] as? String == GoogleGeminiProvider.skipThoughtSignature)
     }
 
+    // pi's catalog sets the Gemini API flags on every Gemini and Vertex row
+    // (pi ab4f5645a): `thinkingConfig` and, for Gemini 3 and later,
+    // `requiresToolCallId`, which also covers ids without a version such as
+    // gemini-pro-latest that the id checks miss.
+    @Test("the catalog's Gemini flags pick the thinking format and the skip signature")
+    func catalogGeminiFlags() async throws {
+        let foreign = Model(id: "claude-src", name: "Claude", api: "anthropic-messages", provider: "anthropic",
+                            baseURL: "", contextWindow: 200_000, maxTokens: 8192)
+        for id in ["gemini-pro-latest", "gemini-flash-latest", "gemini-robotics-er-2-preview"] {
+            let row = try #require(ModelsCatalog.model(provider: "google", id: id))
+            #expect(row.compat?.thinkingConfig == "level", "\(id)")
+            #expect(row.compat?.requiresToolCallId == true, "\(id)")
+            let parts = try await Self.sentCallParts(model: row, calls: [
+                ToolCall(id: "c1", name: "read", arguments: .object([:])),
+            ], from: foreign)
+            #expect(parts.first?["thoughtSignature"] as? String == GoogleGeminiProvider.skipThoughtSignature, "\(id)")
+        }
+        let older = try #require(ModelsCatalog.model(provider: "google", id: "gemini-2.5-flash"))
+        #expect(older.compat?.thinkingConfig == "budget")
+        #expect(older.compat?.requiresToolCallId == false)
+
+        // The flag wins over the id either way.
+        var level = Self.reasoningModel("gemini-unversioned")
+        var levelCompat = ModelCompat()
+        levelCompat.thinkingConfig = "level"
+        level.compat = levelCompat
+        let levelSent = try await Self.sentThinkingConfig(level, .high)
+        #expect(levelSent?["thinkingLevel"] as? String == "HIGH")
+        #expect(levelSent?["thinkingBudget"] == nil)
+
+        var budget = Self.reasoningModel("gemini-3.8-flash")
+        var budgetCompat = ModelCompat()
+        budgetCompat.thinkingConfig = "budget"
+        budgetCompat.requiresToolCallId = false
+        budget.compat = budgetCompat
+        let budgetSent = try await Self.sentThinkingConfig(budget, .high)
+        #expect(budgetSent?["thinkingLevel"] == nil)
+        #expect(budgetSent?["thinkingBudget"] as? Int == -1)
+        let unsigned = try await Self.sentCallParts(model: budget, calls: [
+            ToolCall(id: "c1", name: "read", arguments: .object([:])),
+        ], from: foreign)
+        #expect(unsigned.first?["thoughtSignature"] == nil)
+    }
+
     @Test("a level the catalog lists, or a model it does not describe, goes as before")
     func listedLevelsUnchanged() async throws {
         let flash = Self.levelModel("gemini-3.5-flash", [

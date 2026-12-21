@@ -475,14 +475,22 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
         id.range(of: #"gemini-helium([.-]|$)"#, options: .regularExpression) != nil
     }
 
+    /// `compat.thinkingConfig` when the catalog sets it (pi sets it on every
+    /// Gemini and Vertex row), else the model id and `thinkingLevelMap`.
     private static func usesThinkingLevel(_ model: Model) -> Bool {
+        if let format = model.compat?.thinkingConfig { return format == "level" }
         let id = model.id.lowercased()
         return isGemini3Pro(id) || isGemini3Flash(id) || isGemma4(id) || isGemini4(id)
             || isGeminiHelium(id) || model.thinkingLevelMap != nil
     }
 
-    private static func requiresThoughtSignature(_ id: String) -> Bool {
-        (geminiMajorVersion(id) ?? 0) >= 3 || isGeminiHelium(id.lowercased())
+    /// Gemini 3 and later: `compat.requiresToolCallId`, pi's catalog flag for
+    /// Gemini 3+ that also covers ids without a version (gemini-pro-latest,
+    /// gemini-flash-latest, gemini-robotics-er-2-preview), else the model id.
+    private static func requiresThoughtSignature(_ model: Model) -> Bool {
+        if let gemini3OrLater = model.compat?.requiresToolCallId { return gemini3OrLater }
+        let id = model.id
+        return (geminiMajorVersion(id) ?? 0) >= 3 || isGeminiHelium(id.lowercased())
     }
 
     /// Map a reasoning level to a Gemini `thinkingLevel` string, mirroring pi's
@@ -733,7 +741,7 @@ public final class GoogleGeminiProvider: APIProvider, @unchecked Sendable {
                 // #687). A step it never signed — another model's calls, or
                 // this model's through another provider — goes with the
                 // value Google documents for history it did not write.
-                if requiresThoughtSignature(model.id),
+                if requiresThoughtSignature(model),
                    !parts.contains(where: { $0["functionCall"] != nil && $0["thoughtSignature"] != nil }),
                    let first = parts.firstIndex(where: { $0["functionCall"] != nil }) {
                     parts[first]["thoughtSignature"] = skipThoughtSignature
