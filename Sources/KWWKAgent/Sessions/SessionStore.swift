@@ -186,12 +186,11 @@ public actor SessionStore {
         if !FileManager.default.fileExists(atPath: url.path) {
             try create(id: id, cwd: cwd, model: model, provider: provider)
         }
-        let persistable = try externalizeImages(in: Self.removingInternalMessageSource(message))
         try appendEntry(
             id: id,
             .message(
                 timestamp: Timestamp.now(),
-                message: persistable
+                message: Self.removingInternalMessageSource(message)
             )
         )
     }
@@ -268,9 +267,7 @@ public actor SessionStore {
         let trustedRecap = replacementMessages.first.flatMap {
             CompactionPlanner.summaryText(from: $0)
         } == nil ? nil : true
-        let persistableMessages = try replacementMessages.map {
-            try externalizeImages(in: Self.removingInternalMessageSource($0))
-        }
+        let persistableMessages = replacementMessages.map(Self.removingInternalMessageSource)
         let meta = latestMetaBySession[id]
         try appendEntry(
             id: id,
@@ -340,8 +337,6 @@ public actor SessionStore {
         }
         _ = try parseHeader(String(first), path: url.path)
 
-        let blobsDir = Self.blobsDirectory(forSessionFile: url)
-        var blobCache: [String: String?] = [:]
         var rewrittenEntries: [Entry] = []
         rewrittenEntries.reserveCapacity(max(0, lines.count - 1))
         var changedCount = 0
@@ -360,8 +355,7 @@ public actor SessionStore {
 
             switch entry {
             case .message(let timestamp, let message):
-                let hydrated = Self.hydrateImages(in: message, blobsDirectory: blobsDir, cache: &blobCache)
-                let rewrite = transform([hydrated])
+                let rewrite = transform([message])
                 changedCount += rewrite.changedCount
                 rewrittenEntries.append(.message(
                     timestamp: timestamp,
@@ -369,10 +363,7 @@ public actor SessionStore {
                 ))
 
             case .compaction(let timestamp, var compaction):
-                let hydrated = compaction.replacementMessages.map {
-                    Self.hydrateImages(in: $0, blobsDirectory: blobsDir, cache: &blobCache)
-                }
-                let rewrite = transform(hydrated)
+                let rewrite = transform(compaction.replacementMessages)
                 changedCount += rewrite.changedCount
                 compaction.replacementMessages = rewrite.messages
                 rewrittenEntries.append(.compaction(
@@ -391,22 +382,7 @@ public actor SessionStore {
         data.append(contentsOf: first.utf8)
         data.append(0x0A)
         for entry in rewrittenEntries {
-            let persistableEntry: Entry
-            switch entry {
-            case .message(let timestamp, let message):
-                persistableEntry = .message(
-                    timestamp: timestamp,
-                    message: try Self.externalizeImages(in: message, blobsDirectory: blobsDir)
-                )
-            case .compaction(let timestamp, var compaction):
-                compaction.replacementMessages = try compaction.replacementMessages.map {
-                    try Self.externalizeImages(in: $0, blobsDirectory: blobsDir)
-                }
-                persistableEntry = .compaction(timestamp: timestamp, compaction: compaction)
-            case .meta:
-                persistableEntry = entry
-            }
-            data.append(try Self.encoder.encode(persistableEntry))
+            data.append(try Self.encoder.encode(entry))
             data.append(0x0A)
         }
         try replaceAtomically(url: url, data: data)
@@ -535,10 +511,7 @@ public actor SessionStore {
             let entry = try Self.decodeEntry(slice, path: url.path, line: lineNumber)
             replay.apply(entry, tracksMessages: !beforeLastCompaction)
         }
-        return Self.hydrateImages(
-            in: replay.loaded,
-            blobsDirectory: Self.blobsDirectory(forSessionFile: url)
-        )
+        return replay.loaded
     }
 
     func loadContext(at url: URL, tailChunkSize: Int = defaultTailChunkSize) throws -> LoadedSession {
@@ -655,10 +628,7 @@ public actor SessionStore {
                 throw SessionStoreError.undecodableEntry(path: url.path, line: preceding + 1)
             }
         }
-        return Self.hydrateImages(
-            in: replay.loaded,
-            blobsDirectory: Self.blobsDirectory(forSessionFile: url)
-        )
+        return replay.loaded
     }
 
     struct RecoveredLoad: Sendable {
@@ -832,10 +802,7 @@ public actor SessionStore {
             )
         }
 
-        let loaded = Self.hydrateImages(
-            in: replay.loaded,
-            blobsDirectory: Self.blobsDirectory(forSessionFile: url)
-        )
+        let loaded = replay.loaded
         latestMetaBySession[loaded.header.id] = MetaSnapshot(
             model: loaded.model,
             provider: loaded.provider,
