@@ -9,6 +9,12 @@ public enum Truncate {
     /// How long a grep may run before it returns what it has (seconds).
     public static let grepDefaultTimeBudgetSeconds: Double = 30
     public static let grepMaxTimeBudgetSeconds: Double = 600
+    /// How long a `find` walk may run before returning partial matches (seconds).
+    public static let findDefaultTimeBudgetSeconds: Double = 30
+    public static let findMaxTimeBudgetSeconds: Double = 600
+    /// How long an `ls` listing may run before returning partial entries (seconds).
+    public static let lsDefaultTimeBudgetSeconds: Double = 30
+    public static let lsMaxTimeBudgetSeconds: Double = 600
     /// Inline bash output: the first and last bytes; the middle stays in the output file.
     public static let bashHeadBytes = 4 * 1024
     public static let bashTailBytes = 12 * 1024

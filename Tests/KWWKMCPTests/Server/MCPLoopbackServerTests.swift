@@ -640,4 +640,71 @@ struct MCPLoopbackServerTests {
         }
         #expect(err3.code == JSONRPCErrorObject.invalidParams)
     }
+
+    @Test("MCPLoopbackServer collects all schema validation errors with parameter summary and suggests closest matches for unknown tools")
+    func validationDiagnosticsAndClosestToolHints() async throws {
+        let schema: JSONValue = .object([
+            "type": "object",
+            "properties": .object([
+                "channel_id": .object(["type": "string"]),
+                "text": .object(["type": "string"]),
+                "limit": .object(["type": "integer"]),
+            ]),
+            "required": .array([.string("channel_id"), .string("text")]),
+        ])
+        let sendTool = MCPRegisteredTool(
+            descriptor: MCPTool(name: "bot_send_message", description: "Send a chat message", inputSchema: schema)
+        ) { _ in
+            MCPCallToolResult(content: [.text("sent")])
+        }
+        let server = MCPLoopbackServer(tools: [sendTool])
+        _ = try await server.start()
+        defer { Task { await server.stop() } }
+
+        let url = try #require(server.url)
+        let auth = "Bearer \(server.bearerToken)"
+
+        // 1. Multi-error validation + compact parameter summary.
+        let invalidReq = try JSONRPCMessage.request(
+            id: .int(41),
+            method: "tools/call",
+            params: .object([
+                "name": "bot_send_message",
+                "arguments": .object(["limit": .string("ten")]),
+            ])
+        ).encoded()
+        let invalidResp = try await postJSON(url: url, body: invalidReq, authHeader: auth)
+        #expect(invalidResp.status == 200)
+        guard case .response(.int(41), let res41)? = try JSONRPCMessage.decodeAll(invalidResp.body).first else {
+            Issue.record("expected JSON-RPC tool error result")
+            return
+        }
+        let parsed41 = MCPCallToolResult(json: res41)
+        #expect(parsed41.isError)
+        guard case .text(let msg41)? = parsed41.content.first else {
+            Issue.record("expected text error payload")
+            return
+        }
+        #expect(msg41.contains("3 validation errors:"))
+        #expect(msg41.contains("channel_id"))
+        #expect(msg41.contains("text"))
+        #expect(msg41.contains("$.limit"))
+        #expect(msg41.contains("Parameters — required: channel_id (string), text (string)"))
+
+        // 2. Unknown tool name suggests closest match.
+        let typoReq = try JSONRPCMessage.request(
+            id: .int(42),
+            method: "tools/call",
+            params: .object([
+                "name": "bot_send_mesage",
+                "arguments": .object([:]),
+            ])
+        ).encoded()
+        let typoResp = try await postJSON(url: url, body: typoReq, authHeader: auth)
+        guard case .error(.int(42), let err42)? = try JSONRPCMessage.decodeAll(typoResp.body).first else {
+            Issue.record("expected JSON-RPC invalidParams error")
+            return
+        }
+        #expect(err42.message.contains("Did you mean: bot_send_message"))
+    }
 }

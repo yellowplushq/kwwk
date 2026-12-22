@@ -150,6 +150,50 @@ struct ProviderImageBudgetTests {
         #expect(imageData(in: context) == (0..<6).map { "image-\($0)" })
     }
 
+    @Test("stepped batch eviction preserves clamped prefix across consecutive turns past limit")
+    func steppedBatchEvictionPreservesPrefix() {
+        func transcript(imageCount: Int) -> Context {
+            Context(messages: (0..<imageCount).map { index in
+                .toolResult(ToolResultMessage(
+                    toolCallId: "call-\(index)",
+                    toolName: "screenshot",
+                    content: [toolResultImage("img-\(index)")],
+                    timestamp: Int64(index)
+                ))
+            })
+        }
+
+        // Anthropic limit = 90 -> step = 20.
+        // At 91 images, drops 20 (indices 0..<20) and keeps 20..<91.
+        // Turns 91..110 all drop the exact same 0..<20 prefix so the first 91 messages
+        // remain byte-identical across 20 consecutive turns (preserving prompt cache!).
+        let anthropic = visionModel(provider: "anthropic")
+        #expect(ProviderImageBudget.evictionStep(for: 90) == 20)
+        let baseline91 = ProviderImageBudget.clamp(transcript(imageCount: 91), for: anthropic)
+        #expect(imageData(in: baseline91) == (20..<91).map { "img-\($0)" })
+
+        for turnCount in 92...110 {
+            let clamped = ProviderImageBudget.clamp(transcript(imageCount: turnCount), for: anthropic)
+            #expect(imageData(in: clamped) == (20..<turnCount).map { "img-\($0)" })
+            #expect(Array(clamped.messages.prefix(91)) == baseline91.messages)
+        }
+
+        // Turn 111 crosses the next step boundary: drops 40 (indices 0..<40), keeps 40..<111.
+        let turn111 = ProviderImageBudget.clamp(transcript(imageCount: 111), for: anthropic)
+        #expect(imageData(in: turn111) == (40..<111).map { "img-\($0)" })
+        let turn112 = ProviderImageBudget.clamp(transcript(imageCount: 112), for: anthropic)
+        #expect(Array(turn112.messages.prefix(111)) == turn111.messages)
+
+        // Devin Claude limit = 20 -> step = 5: turns 21..25 share identical clamped prefix.
+        let devinClaude = Model(id: "claude-sonnet-5", api: "devin-agent", provider: "devin", input: [.text, .image])
+        let baseline21 = ProviderImageBudget.clamp(transcript(imageCount: 21), for: devinClaude)
+        #expect(imageData(in: baseline21) == (5..<21).map { "img-\($0)" })
+        for turnCount in 22...25 {
+            let clamped = ProviderImageBudget.clamp(transcript(imageCount: turnCount), for: devinClaude)
+            #expect(Array(clamped.messages.prefix(21)) == baseline21.messages)
+        }
+    }
+
     private func visionModel(provider: String) -> Model {
         Model(
             id: "vision",

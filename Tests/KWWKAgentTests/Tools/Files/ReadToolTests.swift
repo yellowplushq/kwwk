@@ -778,6 +778,103 @@ struct FindToolTests {
         // `src/*.swift` does not cross into src/nested — that needs src/**/*.swift.
         #expect(!output.contains("buried.swift"))
     }
+
+    @Test("find skips .airbuild/worktree, .engine/session-store, .git, and node_modules unless explicitly targeted")
+    func defaultDirectoryExclusions() async throws {
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for rel in [
+            "Sources",
+            ".airbuild/worktree/wt-001",
+            ".engine/session-store/sess-1",
+            ".git/hooks",
+            "node_modules/pkg",
+        ] {
+            try FileManager.default.createDirectory(
+                at: dir.appendingPathComponent(rel),
+                withIntermediateDirectories: true
+            )
+        }
+        try write("ok", to: dir.appendingPathComponent("Sources/App.swift"))
+        try write("wt", to: dir.appendingPathComponent(".airbuild/worktree/wt-001/Worktree.swift"))
+        try write("ss", to: dir.appendingPathComponent(".engine/session-store/sess-1/Session.swift"))
+        try write("git", to: dir.appendingPathComponent(".git/hooks/Hook.swift"))
+        try write("nm", to: dir.appendingPathComponent("node_modules/pkg/Dep.swift"))
+
+        let tool = createFindTool(cwd: dir.path)
+        let rootResult = try await tool.execute(
+            "call-root",
+            ["pattern": .string("*.swift"), "path": .string(".")],
+            nil,
+            nil
+        )
+        let rootOut = textOutput(rootResult)
+        #expect(rootOut.contains("App.swift"))
+        #expect(!rootOut.contains("Worktree.swift"))
+        #expect(!rootOut.contains("Session.swift"))
+        #expect(!rootOut.contains("Hook.swift"))
+        #expect(!rootOut.contains("Dep.swift"))
+
+        // Explicitly targeting inside an excluded directory still walks it.
+        let explicitWorktree = textOutput(try await tool.execute(
+            "call-wt",
+            ["pattern": .string("*.swift"), "path": .string(".airbuild/worktree")],
+            nil,
+            nil
+        ))
+        #expect(explicitWorktree.contains("Worktree.swift"))
+
+        let explicitSessionStore = textOutput(try await tool.execute(
+            "call-ss",
+            ["pattern": .string("*.swift"), "path": .string(".engine/session-store")],
+            nil,
+            nil
+        ))
+        #expect(explicitSessionStore.contains("Session.swift"))
+
+        let explicitNodeModules = textOutput(try await tool.execute(
+            "call-nm",
+            ["pattern": .string("*.swift"), "path": .string("node_modules/pkg")],
+            nil,
+            nil
+        ))
+        #expect(explicitNodeModules.contains("Dep.swift"))
+    }
+
+    @Test("find returns partial matches with a clear timeout note when timeBudget expires")
+    func findTimeoutReturnsPartialResults() async throws {
+        struct PartialTimeoutFindOps: FindOperations {
+            func find(pattern: String, cwd: String, limit: Int?) async throws -> [String] { [] }
+            func find(
+                pattern: String,
+                cwd: String,
+                limit: Int?,
+                timeBudget: Double?,
+                cancellation: CancellationHandle?
+            ) async throws -> FindSearchResult {
+                FindSearchResult(
+                    files: ["\(cwd)/Sources/A.swift", "\(cwd)/Sources/B.swift"],
+                    timedOut: true,
+                    timeoutSeconds: timeBudget ?? 30
+                )
+            }
+        }
+
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let tool = createFindTool(cwd: dir.path, options: FindToolOptions(operations: PartialTimeoutFindOps()))
+        let result = try await tool.execute(
+            "call-timeout",
+            ["pattern": .string("*.swift"), "timeoutSeconds": .int(5)],
+            nil,
+            nil
+        )
+        let output = textOutput(result)
+        #expect(output.contains("A.swift"))
+        #expect(output.contains("B.swift"))
+        #expect(output.contains("[timed out after 5s: showing 2 partial matches"))
+        #expect(result.details?["timedOut"] == .bool(true))
+    }
 }
 
 @Suite("LS tool")
@@ -834,5 +931,42 @@ struct LSToolTests {
         )
 
         #expect(textOutput(result).contains("outside.txt"))
+    }
+
+    @Test("ls returns partial entries with a clear timeout note when timeBudget expires")
+    func lsTimeoutReturnsPartialEntries() async throws {
+        struct PartialTimeoutLSOps: LSOperations {
+            func list(path: String) async throws -> [LSEntry] { [] }
+            func list(
+                path: String,
+                limit: Int?,
+                timeBudget: Double?,
+                cancellation: CancellationHandle?
+            ) async throws -> LSListResult {
+                LSListResult(
+                    entries: [
+                        LSEntry(name: "alpha", kind: .directory, size: 64),
+                        LSEntry(name: "beta.txt", kind: .file, size: 12),
+                    ],
+                    timedOut: true,
+                    timeoutSeconds: timeBudget ?? 30
+                )
+            }
+        }
+
+        let dir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let tool = createLSTool(cwd: dir.path, options: LSToolOptions(operations: PartialTimeoutLSOps()))
+        let result = try await tool.execute(
+            "call-ls-timeout",
+            ["path": .string("."), "timeoutSeconds": .int(3)],
+            nil,
+            nil
+        )
+        let output = textOutput(result)
+        #expect(output.contains("alpha/"))
+        #expect(output.contains("beta.txt"))
+        #expect(output.contains("[timed out after 3s: showing 2 partial entries"))
+        #expect(result.details?["timedOut"] == .bool(true))
     }
 }

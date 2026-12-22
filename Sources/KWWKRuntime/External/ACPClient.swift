@@ -66,11 +66,21 @@ public struct ACPInitializeInfo: Sendable, Hashable {
 public struct ACPSessionInfo: Sendable, Hashable {
     public var sessionId: String
     public var model: String?
+    public var currentModeId: String?
+    public var availableModeIds: [String]
     public var raw: JSONValue
 
-    public init(sessionId: String, model: String? = nil, raw: JSONValue = .object([:])) {
+    public init(
+        sessionId: String,
+        model: String? = nil,
+        currentModeId: String? = nil,
+        availableModeIds: [String] = [],
+        raw: JSONValue = .object([:])
+    ) {
         self.sessionId = sessionId
         self.model = model
+        self.currentModeId = currentModeId
+        self.availableModeIds = availableModeIds
         self.raw = raw
     }
 }
@@ -451,6 +461,18 @@ public final class ACPClient: Sendable {
         )
     }
 
+    @discardableResult
+    public func setMode(sessionId: String, modeId: String, timeoutMs: Int? = nil) async throws -> JSONValue {
+        try await request(
+            method: "session/set_mode",
+            params: .object([
+                "sessionId": .string(sessionId),
+                "modeId": .string(modeId),
+            ]),
+            timeoutMs: resolveBoundedTimeout(timeoutMs)
+        )
+    }
+
     public func prompt(
         sessionId: String,
         text: String,
@@ -691,7 +713,14 @@ public final class ACPClient: Sendable {
         } else {
             model = nil
         }
-        return ACPSessionInfo(sessionId: sessionId, model: model, raw: result)
+        let (currentModeId, availableModeIds) = Self.parseSessionModes(result)
+        return ACPSessionInfo(
+            sessionId: sessionId,
+            model: model,
+            currentModeId: currentModeId,
+            availableModeIds: availableModeIds,
+            raw: result
+        )
     }
 
     private func parseSessionInfoOrFallback(_ result: JSONValue, fallbackSessionId: String) -> ACPSessionInfo {
@@ -709,7 +738,34 @@ public final class ACPClient: Sendable {
         } else {
             model = nil
         }
-        return ACPSessionInfo(sessionId: sessionId, model: model, raw: result)
+        let (currentModeId, availableModeIds) = Self.parseSessionModes(result)
+        return ACPSessionInfo(
+            sessionId: sessionId,
+            model: model,
+            currentModeId: currentModeId,
+            availableModeIds: availableModeIds,
+            raw: result
+        )
+    }
+
+    private static func parseSessionModes(_ result: JSONValue) -> (currentModeId: String?, availableModeIds: [String]) {
+        guard case .object(let modes)? = result["modes"] else {
+            return (nil, [])
+        }
+        let currentModeId: String? = if case .string(let id)? = modes["currentModeId"], !id.isEmpty {
+            id
+        } else {
+            nil
+        }
+        var available: [String] = []
+        if case .array(let items)? = modes["availableModes"] {
+            for item in items {
+                if case .string(let id)? = item["id"], !id.isEmpty {
+                    available.append(id)
+                }
+            }
+        }
+        return (currentModeId, available)
     }
 
     private func parsePromptResult(_ result: JSONValue) -> ACPPromptResult {
@@ -842,6 +898,11 @@ public final class ACPClient: Sendable {
 
     @discardableResult
     public func setModel(sessionId: String, modelId: String, timeoutMs: Int? = nil) async throws -> JSONValue {
+        throw RuntimeError.unsupportedPlatform(runtime: "acp")
+    }
+
+    @discardableResult
+    public func setMode(sessionId: String, modeId: String, timeoutMs: Int? = nil) async throws -> JSONValue {
         throw RuntimeError.unsupportedPlatform(runtime: "acp")
     }
 

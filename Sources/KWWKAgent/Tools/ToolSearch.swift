@@ -274,6 +274,7 @@ public final class ToolCatalog: Sendable {
     private let parentInstructions: String?
     private let toolFilter: (@Sendable (String) -> Bool)?
     private let state = NIOLockedValueBox(State())
+    private let directToolNamesProvider = NIOLockedValueBox<(@Sendable () -> [String])?>(nil)
 
     /// - Parameters:
     ///   - instructions: System-prompt text describing where the deferred
@@ -360,6 +361,21 @@ public final class ToolCatalog: Sendable {
     /// Feed `agent` this catalog's `tool_search`, loaded tools and instructions.
     public func bind(to agent: Agent) {
         agent.state.toolCatalog = self
+        setDirectToolNamesProvider { [weak agentState = agent.state] in
+            agentState?.tools.map(\.name) ?? []
+        }
+    }
+
+    /// Supply the live direct (always-exposed) tool names so `call_tool` can
+    /// tell the model when it accidentally wrapped a direct tool name or
+    /// misspelled one.
+    public func setDirectToolNamesProvider(_ provider: (@Sendable () -> [String])?) {
+        directToolNamesProvider.withLockedValue { $0 = provider }
+    }
+
+    /// Current direct tool names visible on the bound agent, if known.
+    public func directToolNames() -> [String] {
+        directToolNamesProvider.withLockedValue { $0 }?() ?? []
     }
 
     /// The exposure policy configured on this catalog (shared with children).
@@ -851,24 +867,43 @@ public func makeCallDeferredTool(catalog: ToolCatalog) -> AgentTool {
 
             guard let target = await catalog.resolveTool(named: name, cancellation: cancellation) else {
                 try cancellation?.throwIfCancelled()
+                let directNames = catalog.directToolNames().filter {
+                    $0 != callDeferredToolName && $0 != toolSearchToolName
+                }
+                if directNames.contains(name) {
+                    throw CodingToolError.invalidArgument(
+                        "\(callDeferredToolName): '\(name)' is a direct tool, not a deferred tool. Call '\(name)' directly instead of wrapping it in `\(callDeferredToolName)`."
+                    )
+                }
+                let deferredNames = catalog.registeredTools.map(\.name)
+                let deferredSuggestions = JSONSchema.closestToolNames(for: name, in: deferredNames, limit: 3)
+                let directSuggestions = JSONSchema.closestToolNames(for: name, in: directNames, limit: 2)
+                var hintParts: [String] = []
+                if !deferredSuggestions.isEmpty {
+                    hintParts.append("Did you mean deferred tool: \(deferredSuggestions.joined(separator: ", "))?")
+                }
+                if !directSuggestions.isEmpty {
+                    hintParts.append("Or direct tool (call directly): \(directSuggestions.joined(separator: ", "))?")
+                }
+                if hintParts.isEmpty {
+                    hintParts.append("If it is already in your tool list, call it directly; otherwise use `\(toolSearchToolName)` to find available deferred tools.")
+                }
                 let note = unavailableNote(await catalog.unavailableSources())
                 let suffix = note.map { "\n\n" + $0 } ?? ""
                 throw CodingToolError.invalidArgument(
-                    "\(callDeferredToolName): unknown deferred tool '\(name)'. If it is already in your tool list, call it directly; otherwise use `\(toolSearchToolName)` to find available deferred tools.\(suffix)"
+                    "\(callDeferredToolName): unknown deferred tool '\(name)'. \(hintParts.joined(separator: " "))\(suffix)"
                 )
             }
             try cancellation?.throwIfCancelled()
 
             let normalizedArgs = target.normalizingBlankOptionalArguments(rawArguments)
-            let validatedArgs: JSONValue
-            do {
-                validatedArgs = try validateToolArguments(
-                    tool: target.toKWWKAITool(),
-                    toolCall: ToolCall(id: toolCallId, name: target.name, arguments: normalizedArgs)
+            let validationErrors = JSONSchema.validateAll(normalizedArgs, against: target.parameters)
+            if !validationErrors.isEmpty {
+                throw CodingToolError.invalidArgument(
+                    "\(target.name): \(JSONSchema.formatValidationErrors(validationErrors, schema: target.parameters))"
                 )
-            } catch {
-                throw CodingToolError.invalidArgument("\(target.name): \(error.displayDescription)")
             }
+            let validatedArgs = normalizedArgs
 
             var result = try await target.execute(toolCallId, validatedArgs, cancellation, onUpdate)
             if result.uiDisplay == nil || result.uiDisplay?.isEmpty == true {

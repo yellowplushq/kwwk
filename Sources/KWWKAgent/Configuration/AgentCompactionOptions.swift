@@ -113,6 +113,21 @@ public enum AgentIdleCompactionSchedule: Sendable, Equatable {
     case afterIdle(TimeInterval)
 }
 
+/// Controls reasoning effort sent on compaction summary requests.
+public enum AgentCompactionSummaryReasoning: Sendable, Equatable {
+    /// Mirror the live agent's effective reasoning (gated on the summary
+    /// model's `reasoning` capability). Default behavior.
+    case inherit
+    /// Explicitly disable reasoning (`nil`) on compaction summary requests,
+    /// even when the live agent has thinking enabled. Useful for dedicated
+    /// summary models that would otherwise spend tens of thousands of tokens
+    /// on reasoning chains.
+    case off
+    /// Request a specific reasoning level (still gated on the summary model's
+    /// `reasoning` capability).
+    case level(ReasoningLevel)
+}
+
 /// Unified compaction configuration for `Agent`, composed from orthogonal
 /// switches with conservative defaults:
 ///
@@ -162,6 +177,25 @@ public struct AgentCompactionOptions: Sendable {
     /// follows the live conversation model dynamically.
     public var summaryModel: Model?
 
+    /// Reasoning policy for compaction summary requests. Defaults to `.inherit`
+    /// (mirrors the live agent's thinking level, gated on the summary model's
+    /// capability). Set `.off` to explicitly suppress reasoning on dedicated
+    /// summary models.
+    public var summaryReasoning: AgentCompactionSummaryReasoning
+
+    /// Optional explicit output token cap (`maxTokens`) applied to compaction
+    /// summary calls (e.g. `8192` for a dedicated summary model). When `nil` or
+    /// `<= 0`, falls back to `config.summaryMaxTokens`. When falling back from
+    /// a failed dedicated `summaryModel` to the conversation model, this
+    /// dedicated override is NOT applied to the conversation model.
+    public var summaryMaxTokens: Int?
+
+    /// When `summaryModel` is configured and differs from the live conversation
+    /// model, automatically fall back to the conversation model (using the
+    /// conversation model's own reasoning and `config`) if the dedicated
+    /// `summaryModel` fails with a non-cancellation error. Default: `true`.
+    public var fallbackToConversationModelOnSummaryFailure: Bool
+
     /// Underlying summary / retention / retry tuning.
     public var config: AgentContextCompactionConfig
 
@@ -185,7 +219,10 @@ public struct AgentCompactionOptions: Sendable {
         summaryModel: Model? = nil,
         config: AgentContextCompactionConfig = .init(),
         backgroundManager: BackgroundTaskManager? = nil,
-        canCompact: (@Sendable () async -> Bool)? = nil
+        canCompact: (@Sendable () async -> Bool)? = nil,
+        summaryReasoning: AgentCompactionSummaryReasoning = .inherit,
+        summaryMaxTokens: Int? = nil,
+        fallbackToConversationModelOnSummaryFailure: Bool = true
     ) {
         self.threshold = threshold
         self.opportunisticThreshold = opportunisticThreshold
@@ -199,6 +236,9 @@ public struct AgentCompactionOptions: Sendable {
         self.config = config
         self.backgroundManager = backgroundManager
         self.canCompact = canCompact
+        self.summaryReasoning = summaryReasoning
+        self.summaryMaxTokens = summaryMaxTokens
+        self.fallbackToConversationModelOnSummaryFailure = fallbackToConversationModelOnSummaryFailure
     }
 
     /// Derive a subagent compaction policy from a parent agent's configuration:
@@ -219,7 +259,10 @@ public struct AgentCompactionOptions: Sendable {
             summaryModel: summaryModel,
             config: config,
             backgroundManager: backgroundManager,
-            canCompact: nil
+            canCompact: nil,
+            summaryReasoning: summaryReasoning,
+            summaryMaxTokens: summaryMaxTokens,
+            fallbackToConversationModelOnSummaryFailure: fallbackToConversationModelOnSummaryFailure
         )
     }
 

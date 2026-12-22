@@ -756,14 +756,26 @@ extension Agent {
     }
 
     /// Reasoning level for compaction-summary requests issued on this agent's
-    /// behalf, mirroring the live turn's effective reasoning (gated on the
-    /// summary model's capability). An absent level encodes to an explicit
-    /// "reasoning disabled" on several wire formats, and reasoning-mandatory
-    /// endpoints (e.g. xAI Grok behind OpenRouter) reject that with a 400 —
-    /// which would permanently wedge compaction while live turns keep working.
-    func summaryReasoning(for summaryModel: Model) -> ReasoningLevel? {
-        guard summaryModel.reasoning, state.thinkingLevel != .off else { return nil }
-        return thinkingLevelToReasoning(state.thinkingLevel)
+    /// behalf. Defaults to the configured `compaction.summaryReasoning` policy
+    /// (`.inherit`, mirroring the live turn's effective reasoning gated on the
+    /// summary model's capability). Passing an explicit `policy` overrides the
+    /// agent's configured setting (e.g. `.inherit` during fallback to the
+    /// conversation model).
+    func summaryReasoning(
+        for summaryModel: Model,
+        policy: AgentCompactionSummaryReasoning? = nil
+    ) -> ReasoningLevel? {
+        guard summaryModel.reasoning else { return nil }
+        let effectivePolicy = policy ?? compaction?.summaryReasoning ?? .inherit
+        switch effectivePolicy {
+        case .inherit:
+            guard state.thinkingLevel != .off else { return nil }
+            return thinkingLevelToReasoning(state.thinkingLevel)
+        case .off:
+            return nil
+        case .level(let level):
+            return level
+        }
     }
 
     private func runLifecycle(

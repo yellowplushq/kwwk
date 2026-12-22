@@ -48,11 +48,32 @@ enum ProviderImageBudget {
         return limit(for: provider)
     }
 
+    /// Number of oldest images evicted in a single batch once a transcript
+    /// exceeds `limit`. Dropping only `imageCount - limit` moves the eviction
+    /// cut by one image on every subsequent turn, mutating the request prefix
+    /// and invalidating prompt caches (e.g. Anthropic's) on every screenshot.
+    /// Quantizing drops to multiples of `step` keeps the clamped prefix
+    /// byte-identical for `step` consecutive turns (matching
+    /// `MistralConversationsProvider.imageStep`). Small limits (`< 8`) keep
+    /// `step == 1` so tight budgets still preserve as many images as allowed.
+    static func evictionStep(for limit: Int) -> Int {
+        guard limit >= 8 else { return 1 }
+        return max(1, min(limit / 4, 20))
+    }
+
+    static func dropCount(imageCount: Int, limit: Int) -> Int {
+        let excess = imageCount - limit
+        guard excess > 0 else { return 0 }
+        let step = evictionStep(for: limit)
+        let quantized = ((excess + step - 1) / step) * step
+        return min(imageCount, quantized)
+    }
+
     static func clamp(_ context: Context, for model: Model) -> Context {
         guard model.input.contains(.image) else { return context }
 
         let imageCount = countImages(in: context.messages)
-        var remainingImageCountToDrop = imageCount - limit(for: model)
+        var remainingImageCountToDrop = dropCount(imageCount: imageCount, limit: limit(for: model))
         guard remainingImageCountToDrop > 0 else { return context }
 
         var clamped = context

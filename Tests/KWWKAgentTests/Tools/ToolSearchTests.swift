@@ -625,4 +625,83 @@ struct ToolCatalogTests {
         agent.state.model = responsesModel
         #expect(agent.state.effectiveTools.map(\.name) == ["calculate", toolSearchToolName, "list_schedules"])
     }
+
+    @Test("call_tool reports all validation errors with parameter summary, detects direct tool names, and suggests closest deferred matches")
+    func callToolValidationAndUnknownToolDiagnostics() async throws {
+        let faux = await registerFauxProvider()
+        defer { faux.unregister() }
+
+        let sendTool = AgentTool(
+            name: "bot_send_message",
+            label: "bot_send_message",
+            description: "Send a message",
+            parameters: .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "channel_id": .object(["type": .string("string")]),
+                    "text": .object(["type": .string("string")]),
+                    "priority": .object(["type": .string("integer")]),
+                ]),
+                "required": .array([.string("channel_id"), .string("text")]),
+            ]),
+            execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "sent"))]) }
+        )
+
+        let catalog = ToolCatalog(exposureMode: .staticProxy)
+        catalog.setTools([sendTool, namedTool("bot_list_channels", "List channels")])
+        let agent = Agent(initialState: AgentInitialState(
+            model: faux.getModel(),
+            tools: [makeCalculateTool()]
+        ))
+        catalog.bind(to: agent)
+        let callTool = catalog.staticProxyCallTool
+
+        // 1. Multiple missing/invalid fields reported together with parameter summary.
+        do {
+            _ = try await callTool.execute(
+                "c-invalid",
+                .object([
+                    "name": .string("bot_send_message"),
+                    "arguments": .object(["priority": .string("urgent")]),
+                ]),
+                nil,
+                nil
+            )
+            Issue.record("expected validation error")
+        } catch let CodingToolError.invalidArgument(message) {
+            #expect(message.contains("bot_send_message:"))
+            #expect(message.contains("3 validation errors:"))
+            #expect(message.contains("channel_id"))
+            #expect(message.contains("text"))
+            #expect(message.contains("$.priority"))
+            #expect(message.contains("Parameters — required: channel_id (string), text (string)"))
+        }
+
+        // 2. Direct tool name passed to call_tool gives explicit direct-call hint.
+        do {
+            _ = try await callTool.execute(
+                "c-direct",
+                .object(["name": .string("calculate"), "arguments": .object([:])]),
+                nil,
+                nil
+            )
+            Issue.record("expected direct tool hint error")
+        } catch let CodingToolError.invalidArgument(message) {
+            #expect(message.contains("is a direct tool"))
+            #expect(message.contains("Call 'calculate' directly"))
+        }
+
+        // 3. Misspelled deferred tool name suggests closest match.
+        do {
+            _ = try await callTool.execute(
+                "c-typo",
+                .object(["name": .string("bot_send_mesage"), "arguments": .object([:])]),
+                nil,
+                nil
+            )
+            Issue.record("expected unknown tool suggestion error")
+        } catch let CodingToolError.invalidArgument(message) {
+            #expect(message.contains("Did you mean deferred tool: bot_send_message"))
+        }
+    }
 }

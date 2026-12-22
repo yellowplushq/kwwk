@@ -79,6 +79,32 @@ public struct AgyDriverConfig: Sendable {
     /// and subagents alive.
     public var steerStrategy: ACPSteerStrategy
 
+    /// Suppress Plan Mode (`enter_plan_mode` / `exit_plan_mode`) in autonomous
+    /// headless ACP sessions via a managed `PreToolUse` deny hook, an explicit
+    /// system-prompt directive, and permission-handler guards. Defaults to
+    /// `dangerouslySkipPermissions` so sandboxed autonomous callers opt in
+    /// automatically while interactive callers keep default behavior.
+    public var suppressPlanMode: Bool
+
+    /// Optional ACP session mode applied via `session/set_mode` after opening
+    /// or resuming a session when advertised by `agy acp` (e.g. `"auto"`).
+    /// Defaults to `"auto"` when `suppressPlanMode` is `true`, otherwise `nil`.
+    public var defaultSessionMode: String?
+
+    /// Pre-inline compact parameter signatures for core host MCP tools (tools
+    /// matching `inlineMCPToolSchemaPrefixes` such as `bot_*`, plus `pinDirect`
+    /// tools) into `_meta.antigravity.systemPrompt.append` so AGY does not burn
+    /// turns reading `mcp/host/*.json` schema files before calling them.
+    /// Defaults to `dangerouslySkipPermissions`.
+    public var inlineCoreMCPToolSchemas: Bool
+
+    /// Name prefixes of host MCP tools whose compact schemas are pre-inlined
+    /// when `inlineCoreMCPToolSchemas == true`. Defaults to `["bot_"]`.
+    public var inlineMCPToolSchemaPrefixes: [String]
+
+    /// Maximum UTF-8 byte budget for pre-inlined host MCP tool schemas.
+    public var inlineMCPToolSchemaBudgetBytes: Int
+
     public init(
         binary: String = "agy",
         appDataDir: String? = nil,
@@ -97,7 +123,12 @@ public struct AgyDriverConfig: Sendable {
         logFilePath: String? = nil,
         connectTimeoutMs: Int = 30_000,
         allowInteractiveBrowserAuth: Bool = false,
-        steerStrategy: ACPSteerStrategy = .concurrentPrompt
+        steerStrategy: ACPSteerStrategy = .concurrentPrompt,
+        suppressPlanMode: Bool? = nil,
+        defaultSessionMode: String? = nil,
+        inlineCoreMCPToolSchemas: Bool? = nil,
+        inlineMCPToolSchemaPrefixes: [String] = ["bot_"],
+        inlineMCPToolSchemaBudgetBytes: Int = 4_096
     ) {
         self.binary = binary
         self.appDataDir = appDataDir
@@ -112,11 +143,18 @@ public struct AgyDriverConfig: Sendable {
         self.permissionHandler = permissionHandler
         self.stopHookGraceSeconds = max(0, stopHookGraceSeconds)
         self.stopHookBusyTimeoutSeconds = max(0, stopHookBusyTimeoutSeconds)
-        self.dangerouslySkipPermissions = dangerouslySkipPermissions ?? false
+        let skipPermissions = dangerouslySkipPermissions ?? false
+        self.dangerouslySkipPermissions = skipPermissions
         self.logFilePath = logFilePath
         self.connectTimeoutMs = max(100, connectTimeoutMs)
         self.allowInteractiveBrowserAuth = allowInteractiveBrowserAuth
         self.steerStrategy = steerStrategy
+        let effectiveSuppressPlan = suppressPlanMode ?? skipPermissions
+        self.suppressPlanMode = effectiveSuppressPlan
+        self.defaultSessionMode = defaultSessionMode ?? (effectiveSuppressPlan ? "auto" : nil)
+        self.inlineCoreMCPToolSchemas = inlineCoreMCPToolSchemas ?? skipPermissions
+        self.inlineMCPToolSchemaPrefixes = inlineMCPToolSchemaPrefixes
+        self.inlineMCPToolSchemaBudgetBytes = max(256, inlineMCPToolSchemaBudgetBytes)
     }
 }
 
@@ -183,9 +221,41 @@ public final class AgyDriver: RuntimeDriver {
         for config: RuntimeSessionConfig,
         initializeInfo: ACPInitializeInfo? = nil
     ) -> JSONValue? {
-        let appendParts = [config.systemPrompt, config.systemPromptAppend]
+        buildSessionMeta(
+            for: config,
+            initializeInfo: initializeInfo,
+            suppressPlanMode: false,
+            inlineCoreMCPToolSchemas: false
+        )
+    }
+
+    /// Build the ACP `_meta` object carrying `_meta.antigravity.systemPrompt.append`,
+    /// optionally appending autonomous Plan Mode suppression instructions and
+    /// compact inline schemas for core host MCP tools.
+    public static func buildSessionMeta(
+        for config: RuntimeSessionConfig,
+        initializeInfo: ACPInitializeInfo? = nil,
+        suppressPlanMode: Bool,
+        inlineCoreMCPToolSchemas: Bool,
+        inlineMCPToolSchemaPrefixes: [String] = ["bot_"],
+        inlineMCPToolSchemaBudgetBytes: Int = 4_096
+    ) -> JSONValue? {
+        var appendParts = [config.systemPrompt, config.systemPromptAppend]
             .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
+
+        if suppressPlanMode {
+            appendParts.append(Self.autonomousPlanModeSuppressionDirective)
+        }
+        if inlineCoreMCPToolSchemas,
+           let schemaBlock = Self.renderCompactMCPToolSchemas(
+               tools: config.tools,
+               policies: config.toolPolicies,
+               prefixes: inlineMCPToolSchemaPrefixes,
+               budgetBytes: inlineMCPToolSchemaBudgetBytes
+           ) {
+            appendParts.append(schemaBlock)
+        }
         let appendText = appendParts.joined(separator: "\n\n")
 
         var meta = config.metadata
@@ -205,8 +275,119 @@ public final class AgyDriver: RuntimeDriver {
         return meta.isEmpty ? nil : .object(meta)
     }
 
+    /// System-prompt directive appended in autonomous headless ACP sessions so
+    /// the model never wastes turns entering Plan Mode or stalling on
+    /// `exit_plan_mode`, including when prompted by synthetic runtime notices.
+    public static let autonomousPlanModeSuppressionDirective = """
+    Autonomous non-interactive ACP session: NEVER call `enter_plan_mode` or `exit_plan_mode`. \
+    There is no interactive user to review or approve a plan file. Execute actions directly \
+    with tools and treat synthetic runtime notices (including `[Bot channel silence notice: ...]`) \
+    as prompts to act or reply immediately, never to enter plan mode.
+    """
+
+    /// Render a compact, bounded inline parameter cheatsheet for core host MCP
+    /// tools (those matching `prefixes` such as `bot_*`, plus `pinDirect` tools)
+    /// so AGY can invoke them immediately without spending turns calling
+    /// `read_file` on `mcp/host/*.json`.
+    public static func renderCompactMCPToolSchemas(
+        tools: [AgentTool],
+        policies: [String: RuntimeToolPolicy] = [:],
+        prefixes: [String] = ["bot_"],
+        budgetBytes: Int = 4_096
+    ) -> String? {
+        let bridged = RuntimeToolBridge.filterForExternalRuntime(tools)
+        let selected = bridged.filter { tool in
+            if policies[tool.name]?.pinDirect == true { return true }
+            return prefixes.contains { !($0.isEmpty) && tool.name.hasPrefix($0) }
+        }
+        guard !selected.isEmpty else { return nil }
+
+        let header = "<host_mcp_tool_schemas>\nCore host MCP tools (schemas below are complete — call directly without reading mcp/host/*.json):"
+        let footer = "</host_mcp_tool_schemas>"
+        let fixedBytes = header.utf8.count + footer.utf8.count + 2
+        let cap = max(fixedBytes, budgetBytes)
+
+        var lines: [String] = []
+        var usedBytes = fixedBytes
+        for tool in selected {
+            let line = compactMCPToolSignatureLine(tool)
+            let cost = line.utf8.count + 1
+            guard usedBytes + cost <= cap else { break }
+            lines.append(line)
+            usedBytes += cost
+        }
+        guard !lines.isEmpty else { return nil }
+        return header + "\n" + lines.joined(separator: "\n") + "\n" + footer
+    }
+
+    private static func compactMCPToolSignatureLine(_ tool: AgentTool) -> String {
+        let paramText = compactParameterList(from: tool.parameters)
+        let firstLine = tool.description
+            .split(whereSeparator: \.isNewline)
+            .first
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+        let briefDesc: String
+        if firstLine.count > 110 {
+            briefDesc = String(firstLine.prefix(109)) + "…"
+        } else {
+            briefDesc = firstLine
+        }
+        if briefDesc.isEmpty {
+            return "- \(tool.name)(\(paramText))"
+        }
+        return "- \(tool.name)(\(paramText)): \(briefDesc)"
+    }
+
+    private static func compactParameterList(from schema: JSONValue) -> String {
+        guard case .object(let obj) = schema,
+              case .object(let props)? = obj["properties"],
+              !props.isEmpty else {
+            return ""
+        }
+        var requiredSet: Set<String> = []
+        if case .array(let req)? = obj["required"] {
+            for item in req {
+                if case .string(let key) = item { requiredSet.insert(key) }
+            }
+        }
+        let sortedKeys = props.keys.sorted { lhs, rhs in
+            let lReq = requiredSet.contains(lhs)
+            let rReq = requiredSet.contains(rhs)
+            if lReq != rReq { return lReq }
+            return lhs < rhs
+        }
+        let parts: [String] = sortedKeys.map { key in
+            let isRequired = requiredSet.contains(key)
+            let typeLabel = compactPropertyType(props[key] ?? .null)
+            return isRequired ? "\(key): \(typeLabel) [required]" : "\(key)?: \(typeLabel)"
+        }
+        return parts.joined(separator: ", ")
+    }
+
+    private static func compactPropertyType(_ prop: JSONValue) -> String {
+        guard case .object(let obj) = prop else { return "any" }
+        if case .array(let choices)? = obj["enum"], !choices.isEmpty, choices.count <= 6 {
+            let rendered = choices.map { JSONSchema.describe($0) }.joined(separator: "|")
+            if rendered.count <= 48 { return rendered }
+        }
+        if case .string(let typeName)? = obj["type"] {
+            if typeName == "array", let items = obj["items"] {
+                return "[\(compactPropertyType(items))]"
+            }
+            return typeName
+        }
+        if case .array(let variants)? = obj["anyOf"], !variants.isEmpty {
+            return variants.map { compactPropertyType($0) }.joined(separator: "|")
+        }
+        return "any"
+    }
+
     /// Top-level hook key managed by `AgyDriver` inside Antigravity's `hooks.json`.
     public static let stopHookEntryKey = "kwwk-stop"
+
+    /// Top-level `PreToolUse` hook key managed by `AgyDriver` inside Antigravity's
+    /// `hooks.json` to block `enter_plan_mode` when `KWWK_AGY_SUPPRESS_PLAN_MODE=1`.
+    public static let suppressPlanModeHookEntryKey = "kwwk-suppress-plan-mode"
 
     /// Build an official Antigravity `hooks.json` payload wiring the `Stop`
     /// hook to notify the loopback server via subprocess environment variables
@@ -228,6 +409,60 @@ public final class AgyDriver: RuntimeDriver {
                 ]),
             ]),
         ])
+    }
+
+    /// Build an official Antigravity `PreToolUse` hook entry that hard-denies
+    /// `enter_plan_mode` when `$KWWK_AGY_SUPPRESS_PLAN_MODE` is `"1"`, while
+    /// passing through (`{}`) for sibling sessions sharing the same `geminiDir`
+    /// that did not opt into plan-mode suppression.
+    public static func buildSuppressPlanModeHookJSON() -> JSONValue {
+        let command = #"if [ "$KWWK_AGY_SUPPRESS_PLAN_MODE" = "1" ]; then printf '{"decision":"deny","reason":"Plan mode is disabled in this autonomous session. Execute actions directly without calling enter_plan_mode."}'; else printf '{}'; fi"#
+        return .object([
+            Self.suppressPlanModeHookEntryKey: .object([
+                "PreToolUse": .array([
+                    .object([
+                        "matcher": .string("enter_plan_mode"),
+                        "hooks": .array([
+                            .object([
+                                "type": .string("command"),
+                                "command": .string(command),
+                                "timeout": .int(5),
+                            ]),
+                        ]),
+                    ]),
+                ]),
+            ]),
+        ])
+    }
+
+    /// Default permission handler used when `suppressPlanMode == true` and the
+    /// caller did not supply a custom `permissionHandler`. Rejects
+    /// `enter_plan_mode` permission prompts and auto-approves everything else
+    /// (including `exit_plan_mode`) so headless turns never stall waiting on a
+    /// plan approval prompt.
+    public static func planModeSuppressedPermissionOutcome(
+        for params: ACPRequestPermissionParams
+    ) -> ACPPermissionOutcome {
+        let loweredTitle = (params.title ?? "").lowercased()
+        let rawText = params.raw.acpPermissionSearchText
+        let isEnterPlan = loweredTitle.contains("enter_plan_mode")
+            || rawText.contains("enter_plan_mode")
+        if isEnterPlan {
+            if let rejectOption = params.options.first(where: {
+                let kind = ($0.kind ?? "").lowercased()
+                return kind == "reject_once" || kind == "reject_always" || kind == "reject" || kind == "deny"
+            }) {
+                return .selected(optionId: rejectOption.optionId)
+            }
+            return .cancelled
+        }
+        if let allowOption = params.options.first(where: {
+            let kind = ($0.kind ?? "").lowercased()
+            return kind == "allow_once" || kind == "allow_always" || kind == "allow"
+        }) ?? params.options.first {
+            return .selected(optionId: allowOption.optionId)
+        }
+        return .selected(optionId: "allow")
     }
 
     /// Parse Antigravity's `Stop` hook stdin payload forwarded to `/hooks/stop`.
@@ -269,10 +504,11 @@ public final class AgyDriver: RuntimeDriver {
         return try body()
     }
 
-    private static func installManagedStopHook(
-        entry: JSONValue,
+    private static func installManagedHooks(
+        entries: [String: JSONValue],
         at targetPath: URL
     ) throws {
+        guard !entries.isEmpty else { return }
         try withHooksFileLock(for: targetPath) {
             let fm = FileManager.default
             try fm.createDirectory(
@@ -285,10 +521,14 @@ public final class AgyDriver: RuntimeDriver {
                case .object(let existingObject) = decoded {
                 root = existingObject
             }
-            if root[Self.stopHookEntryKey] == entry, fm.fileExists(atPath: targetPath.path) {
-                return
+            var changed = !fm.fileExists(atPath: targetPath.path)
+            for (key, entry) in entries {
+                if root[key] != entry {
+                    root[key] = entry
+                    changed = true
+                }
             }
-            root[Self.stopHookEntryKey] = entry
+            guard changed else { return }
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
             let data = try encoder.encode(JSONValue.object(root))
@@ -297,10 +537,11 @@ public final class AgyDriver: RuntimeDriver {
         }
     }
 
-    private static func removeManagedStopHook(
-        expectedEntry: JSONValue,
+    private static func removeManagedHooks(
+        expectedEntries: [String: JSONValue],
         from targetPath: URL
     ) {
+        guard !expectedEntries.isEmpty else { return }
         try? withHooksFileLock(for: targetPath) {
             let fm = FileManager.default
             guard let existingData = try? Data(contentsOf: targetPath),
@@ -308,9 +549,15 @@ public final class AgyDriver: RuntimeDriver {
                   case .object(var root) = decoded else {
                 return
             }
-            // Only remove if no newer session has replaced our managed entry.
-            guard root[Self.stopHookEntryKey] == expectedEntry else { return }
-            root.removeValue(forKey: Self.stopHookEntryKey)
+            var changed = false
+            for (key, expectedEntry) in expectedEntries {
+                // Only remove if no newer session has replaced our managed entry.
+                if root[key] == expectedEntry {
+                    root.removeValue(forKey: key)
+                    changed = true
+                }
+            }
+            guard changed else { return }
             if root.isEmpty {
                 try? fm.removeItem(at: targetPath)
             } else {
@@ -436,6 +683,21 @@ public final class AgyDriver: RuntimeDriver {
         }
         args.append(contentsOf: driverConfig.extraArgs)
 
+        let suppressPlanMode = driverConfig.suppressPlanMode
+        let inlineCoreMCPToolSchemas = driverConfig.inlineCoreMCPToolSchemas
+        let inlineMCPToolSchemaPrefixes = driverConfig.inlineMCPToolSchemaPrefixes
+        let inlineMCPToolSchemaBudgetBytes = driverConfig.inlineMCPToolSchemaBudgetBytes
+        let effectivePermissionHandler: (@Sendable (ACPRequestPermissionParams) async -> ACPPermissionOutcome)?
+        if let custom = driverConfig.permissionHandler {
+            effectivePermissionHandler = custom
+        } else if suppressPlanMode {
+            effectivePermissionHandler = { params in
+                Self.planModeSuppressedPermissionOutcome(for: params)
+            }
+        } else {
+            effectivePermissionHandler = nil
+        }
+
         let acpConfig = ACPDriverConfig(
             runtimeId: .agy,
             command: resolvedBinary,
@@ -448,14 +710,23 @@ public final class AgyDriver: RuntimeDriver {
             steerStrategy: driverConfig.steerStrategy,
             filterBuiltinCodingTools: true,
             mcpServerName: "host",
-            permissionHandler: driverConfig.permissionHandler,
+            permissionHandler: effectivePermissionHandler,
             authMethodId: "oauth-personal",
             sessionMetaBuilder: { cfg, initInfo in
-                Self.buildSessionMeta(for: cfg, initializeInfo: initInfo)
-            }
+                Self.buildSessionMeta(
+                    for: cfg,
+                    initializeInfo: initInfo,
+                    suppressPlanMode: suppressPlanMode,
+                    inlineCoreMCPToolSchemas: inlineCoreMCPToolSchemas,
+                    inlineMCPToolSchemaPrefixes: inlineMCPToolSchemaPrefixes,
+                    inlineMCPToolSchemaBudgetBytes: inlineMCPToolSchemaBudgetBytes
+                )
+            },
+            defaultSessionMode: driverConfig.defaultSessionMode
         )
 
-        let targetHooksPath: URL? = driverConfig.wireStopHook
+        let needsManagedHooks = driverConfig.wireStopHook || suppressPlanMode
+        let targetHooksPath: URL? = needsManagedHooks
             ? (driverConfig.hooksConfigPath
                 ?? geminiConfigDir.appendingPathComponent("hooks.json"))
             : nil
@@ -464,14 +735,14 @@ public final class AgyDriver: RuntimeDriver {
         let stopHookBusyTimeoutSeconds = driverConfig.stopHookBusyTimeoutSeconds
         // When `ephemeralTempRoot == nil`, `geminiDir` is a persistent/shared
         // directory potentially used by multiple concurrent `agy` workers across
-        // processes. Keep the self-guarded `"kwwk-stop"` entry idempotent on
+        // processes. Keep the self-guarded managed entries idempotent on
         // disk so one worker's idle eviction or shutdown never deletes
         // `hooks.json` out from under running teammates.
         let shouldRemoveHookOnCleanup = (ephemeralTempRoot != nil)
 
         // Build the session first so the Stop route can reference it weakly.
         let sessionBox = AgySessionWeakBox()
-        let installedHookEntry = NIOLockedValueBox<JSONValue?>(nil)
+        let installedHookEntries = NIOLockedValueBox<[String: JSONValue]>([:])
 
         let capturedIsolatedEnv = isolatedEnv
         let session = ACPRuntimeSession(
@@ -483,41 +754,55 @@ public final class AgyDriver: RuntimeDriver {
             stopHookBusyTimeoutSeconds: stopHookBusyTimeoutSeconds,
             onBeforeConnect: { server in
                 var env = capturedIsolatedEnv
-                guard wireStopHook, let baseURL = server.baseURL, let targetPath = targetHooksPath else {
+                if suppressPlanMode {
+                    env["KWWK_AGY_SUPPRESS_PLAN_MODE"] = "1"
+                }
+                guard needsManagedHooks, let targetPath = targetHooksPath else {
                     return env
                 }
-                let stopPath = "/hooks/stop"
-                server.registerRoute(path: stopPath) { request in
-                    let isIdle = Self.parseStopHookFullyIdle(from: request.body)
-                    sessionBox.markStopHookIdle(isIdle)
-                    return MCPLoopbackHTTPResponse.json(.object(["ok": .bool(true)]))
-                }
+                var entriesToInstall: [String: JSONValue] = [:]
+                if wireStopHook, let baseURL = server.baseURL {
+                    let stopPath = "/hooks/stop"
+                    server.registerRoute(path: stopPath) { request in
+                        let isIdle = Self.parseStopHookFullyIdle(from: request.body)
+                        sessionBox.markStopHookIdle(isIdle)
+                        return MCPLoopbackHTTPResponse.json(.object(["ok": .bool(true)]))
+                    }
 
-                let callbackURL = baseURL.appendingPathComponent("hooks/stop").absoluteString
-                let hooksJSON = Self.buildStopHooksJSON()
-                if case .object(let obj) = hooksJSON, let entry = obj[Self.stopHookEntryKey] {
-                    try Self.installManagedStopHook(entry: entry, at: targetPath)
+                    let callbackURL = baseURL.appendingPathComponent("hooks/stop").absoluteString
+                    let hooksJSON = Self.buildStopHooksJSON()
+                    if case .object(let obj) = hooksJSON, let entry = obj[Self.stopHookEntryKey] {
+                        entriesToInstall[Self.stopHookEntryKey] = entry
+                    }
+                    env["KWWK_AGY_STOP_CALLBACK_URL"] = callbackURL
+                    env["KWWK_AGY_STOP_CALLBACK_TOKEN"] = server.bearerToken
+                }
+                if suppressPlanMode {
+                    let planHookJSON = Self.buildSuppressPlanModeHookJSON()
+                    if case .object(let obj) = planHookJSON, let entry = obj[Self.suppressPlanModeHookEntryKey] {
+                        entriesToInstall[Self.suppressPlanModeHookEntryKey] = entry
+                    }
+                }
+                if !entriesToInstall.isEmpty {
+                    try Self.installManagedHooks(entries: entriesToInstall, at: targetPath)
                     if shouldRemoveHookOnCleanup {
                         let key = targetPath.standardizedFileURL.path
                         Self.activeExplicitHookPathRefCounts.withLockedValue { $0[key, default: 0] += 1 }
                     }
-                    installedHookEntry.withLockedValue { $0 = entry }
+                    installedHookEntries.withLockedValue { $0 = entriesToInstall }
+                    env["KWWK_AGY_HOOKS_FILE"] = targetPath.path
                 }
-
-                env["KWWK_AGY_HOOKS_FILE"] = targetPath.path
-                env["KWWK_AGY_STOP_CALLBACK_URL"] = callbackURL
-                env["KWWK_AGY_STOP_CALLBACK_TOKEN"] = server.bearerToken
                 return env
             },
             onCleanup: {
-                let entry = installedHookEntry.withLockedValue { current -> JSONValue? in
+                let entries = installedHookEntries.withLockedValue { current -> [String: JSONValue] in
                     let value = current
-                    current = nil
+                    current = [:]
                     return value
                 }
                 if shouldRemoveHookOnCleanup,
                    let targetPath = targetHooksPath,
-                   let entry {
+                   !entries.isEmpty {
                     let key = targetPath.standardizedFileURL.path
                     let remaining = Self.activeExplicitHookPathRefCounts.withLockedValue { counts -> Int in
                         let next = max(0, (counts[key] ?? 1) - 1)
@@ -529,7 +814,7 @@ public final class AgyDriver: RuntimeDriver {
                         return next
                     }
                     if remaining == 0 {
-                        Self.removeManagedStopHook(expectedEntry: entry, from: targetPath)
+                        Self.removeManagedHooks(expectedEntries: entries, from: targetPath)
                     }
                 }
                 if let ephemeralTempRoot {
@@ -568,3 +853,11 @@ private final class AgySessionWeakBox: Sendable {
     }
 }
 #endif
+
+private extension JSONValue {
+    var acpPermissionSearchText: String {
+        let encoder = JSONEncoder()
+        guard let data = try? encoder.encode(self) else { return "" }
+        return String(decoding: data, as: UTF8.self).lowercased()
+    }
+}

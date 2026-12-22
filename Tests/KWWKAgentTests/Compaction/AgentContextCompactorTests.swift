@@ -1110,6 +1110,155 @@ struct AgentContextCompactorTests {
         ]
     }
 
+    @Test("dedicated summaryModel honors summaryReasoning .off and summaryMaxTokens and falls back to conversation model on failure")
+    func dedicatedSummaryModelReasoningMaxTokensAndFallback() async {
+        let mainModel = Model(
+            id: "main-reasoning",
+            api: "main-api",
+            provider: "main-provider",
+            reasoning: true,
+            contextWindow: 32_000,
+            maxTokens: 16_384
+        )
+        let summaryModel = Model(
+            id: "deepseek-v4.1-flash",
+            api: "openai-completions",
+            provider: "openrouter",
+            reasoning: true,
+            contextWindow: 128_000,
+            maxTokens: 65_536
+        )
+
+        actor CallRecorder {
+            struct Call: Sendable {
+                let modelId: String
+                let reasoning: ReasoningLevel?
+                let maxTokens: Int?
+                let systemPrompt: String
+            }
+            var calls: [Call] = []
+            func record(_ call: Call) { calls.append(call) }
+            func all() -> [Call] { calls }
+        }
+
+        // 1. Happy path: summaryReasoning == .off suppresses reasoning, summaryMaxTokens == 8_192 caps wire maxTokens,
+        //    and the summary prompt instructs preserving <active-working-set>.
+        let happyRecorder = CallRecorder()
+        let happyAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(
+                model: mainModel,
+                thinkingLevel: .high,
+                messages: conversation(model: mainModel)
+            ),
+            streamFn: { model, context, options in
+                await happyRecorder.record(.init(
+                    modelId: model.id,
+                    reasoning: options?.reasoning,
+                    maxTokens: options?.maxTokens,
+                    systemPrompt: context.systemPrompt ?? ""
+                ))
+                let pair = AssistantMessageStream.makeStream()
+                pair.continuation.end(AssistantMessage(
+                    content: [.text(TextContent(text: "## Goal\nDone\n## Active Working Set\n<active-working-set>foo.swift:42</active-working-set>"))],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id
+                ))
+                return pair.stream
+            },
+            compaction: AgentCompactionOptions(
+                summaryModel: summaryModel,
+                summaryReasoning: .off,
+                summaryMaxTokens: 8_192
+            )
+        ))
+
+        let happyOutcome = await AgentContextCompactor.compactAgent(
+            agent: happyAgent,
+            sessionId: "summary-options-happy"
+        )
+        #expect(happyOutcome == .compacted(messagesCompacted: 2, hasRunningTasksLedger: false))
+        let happyCalls = await happyRecorder.all()
+        #expect(happyCalls.count == 1)
+        #expect(happyCalls[0].modelId == summaryModel.id)
+        #expect(happyCalls[0].reasoning == nil)
+        #expect(happyCalls[0].maxTokens == 8_192)
+        #expect(happyCalls[0].systemPrompt.contains("<active-working-set>"))
+        #expect(happyCalls[0].systemPrompt.contains("## Active Working Set"))
+
+        // 2. Fallback path: when the dedicated summaryModel fails, compaction automatically
+        //    falls back to the live conversation model with the live model's own reasoning
+        //    (.high) and config (without inheriting the dedicated summaryMaxTokens cap).
+        let fallbackRecorder = CallRecorder()
+        let fallbackAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(
+                model: mainModel,
+                thinkingLevel: .high,
+                messages: conversation(model: mainModel)
+            ),
+            streamFn: { model, context, options in
+                await fallbackRecorder.record(.init(
+                    modelId: model.id,
+                    reasoning: options?.reasoning,
+                    maxTokens: options?.maxTokens,
+                    systemPrompt: context.systemPrompt ?? ""
+                ))
+                let pair = AssistantMessageStream.makeStream()
+                if model.id == summaryModel.id {
+                    pair.continuation.end(AssistantMessage(
+                        content: [],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id,
+                        stopReason: .error,
+                        errorMessage: "OpenRouter 503 upstream overloaded",
+                        failure: ProviderFailure(
+                            message: "OpenRouter 503 upstream overloaded",
+                            httpStatus: 503,
+                            shouldRetry: false
+                        )
+                    ))
+                } else {
+                    pair.continuation.end(AssistantMessage(
+                        content: [.text(TextContent(text: "## Goal\nFallback summary succeeded"))],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id
+                    ))
+                }
+                return pair.stream
+            },
+            compaction: AgentCompactionOptions(
+                summaryModel: summaryModel,
+                config: AgentContextCompactionConfig(
+                    summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),
+                    useNativeCompaction: false
+                ),
+                summaryReasoning: .off,
+                summaryMaxTokens: 8_192
+            )
+        ))
+
+        let fallbackOutcome = await AgentContextCompactor.compactAgent(
+            agent: fallbackAgent,
+            sessionId: "summary-options-fallback",
+            config: AgentContextCompactionConfig(
+                summaryRetryPolicy: ProviderRetryPolicy(maxAttempts: 1, baseDelayMs: 0),
+                useNativeCompaction: false
+            )
+        )
+        #expect(fallbackOutcome == .compacted(messagesCompacted: 2, hasRunningTasksLedger: false))
+        let fallbackCalls = await fallbackRecorder.all()
+        #expect(fallbackCalls.count == 2)
+        #expect(fallbackCalls[0].modelId == summaryModel.id)
+        #expect(fallbackCalls[0].reasoning == nil)
+        #expect(fallbackCalls[0].maxTokens == 8_192)
+        #expect(fallbackCalls[1].modelId == mainModel.id)
+        #expect(fallbackCalls[1].reasoning == .high)
+        #expect(fallbackCalls[1].maxTokens == nil)
+        #expect(text(from: fallbackAgent.state.messages.first).contains("Fallback summary succeeded"))
+    }
+
     private func text(from message: Message?) -> String {
         guard case .user(let user) = message else { return "" }
         return user.content.compactMap { block in

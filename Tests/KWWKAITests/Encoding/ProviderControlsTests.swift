@@ -287,7 +287,7 @@ struct ProviderControlsTests {
                 #expect(actual == expected)
                 #expect(expected.url.path == "/llm/v1/chat/completions")
                 #expect(expected.headers["x-session-id"] == "session-1")
-                #expect(expected.imageCount == min(images, 90))
+                #expect(expected.imageCount == images - ProviderImageBudget.dropCount(imageCount: images, limit: 90))
                 #expect(expected.body["max_completion_tokens"] == nil)
                 #expect(expected.body["max_tokens"] == nil)
             }
@@ -323,7 +323,7 @@ struct ProviderControlsTests {
                 }
                 #expect(actual == expected)
                 #expect(expected.url.path == "/llm/v1/messages")
-                #expect(expected.imageCount == min(images, 90))
+                #expect(expected.imageCount == images - ProviderImageBudget.dropCount(imageCount: images, limit: 90))
                 #expect(expected.body["max_tokens"] as? Int == 64_000)
             }
         }

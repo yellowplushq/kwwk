@@ -28,6 +28,12 @@ public struct MCPRegisteredTool: Sendable {
     public var priority: Int
     public var pinDirect: Bool
     public var lane: MCPToolExecutionLane
+    /// When `true` (default), `MCPLoopbackServer` validates incoming arguments
+    /// against `descriptor.inputSchema` using `JSONSchema.validateAll` and
+    /// returns all missing/invalid properties plus a compact parameter summary.
+    /// Bridges that perform custom pre-normalization + validation (such as
+    /// `RuntimeToolBridge`) can set this to `false`.
+    public var validatesArguments: Bool
     public var handler: MCPServerToolHandler
 
     public init(
@@ -35,12 +41,14 @@ public struct MCPRegisteredTool: Sendable {
         priority: Int = 0,
         pinDirect: Bool = false,
         lane: MCPToolExecutionLane = .concurrent,
+        validatesArguments: Bool = true,
         handler: @escaping MCPServerToolHandler
     ) {
         self.descriptor = descriptor
         self.priority = priority
         self.pinDirect = pinDirect
         self.lane = lane
+        self.validatesArguments = validatesArguments
         self.handler = handler
     }
 }
@@ -636,11 +644,19 @@ public final class MCPLoopbackServer: Sendable {
         }
 
         guard let registered = snapshot.toolsByName[name] else {
+            let suggestions = JSONSchema.closestToolNames(
+                for: name,
+                in: Array(snapshot.toolsByName.keys),
+                limit: 3
+            )
+            let hint = suggestions.isEmpty
+                ? ""
+                : ". Did you mean: \(suggestions.joined(separator: ", "))?"
             return .error(
                 id: id,
                 error: JSONRPCErrorObject(
                     code: JSONRPCErrorObject.invalidParams,
-                    message: "Unknown tool: \(name)"
+                    message: "Unknown tool: \(name)\(hint)"
                 )
             )
         }
@@ -691,11 +707,19 @@ public final class MCPLoopbackServer: Sendable {
             )
         }
         guard let target = toolsByName[targetName] else {
+            let suggestions = JSONSchema.closestToolNames(
+                for: targetName,
+                in: Array(toolsByName.keys),
+                limit: 3
+            )
+            let hint = suggestions.isEmpty
+                ? ""
+                : ". Did you mean: \(suggestions.joined(separator: ", "))?"
             return .error(
                 id: id,
                 error: JSONRPCErrorObject(
                     code: JSONRPCErrorObject.invalidParams,
-                    message: "Unknown target tool: \(targetName)"
+                    message: "Unknown target tool: \(targetName)\(hint)"
                 )
             )
         }
@@ -739,6 +763,17 @@ public final class MCPLoopbackServer: Sendable {
         tool: MCPRegisteredTool,
         arguments: JSONValue
     ) async -> JSONRPCMessage {
+        if tool.validatesArguments {
+            let validationErrors = JSONSchema.validateAll(arguments, against: tool.descriptor.inputSchema)
+            if !validationErrors.isEmpty {
+                let formatted = "\(tool.descriptor.name): \(JSONSchema.formatValidationErrors(validationErrors, schema: tool.descriptor.inputSchema))"
+                let errResult = MCPCallToolResult(
+                    content: [.text(formatted)],
+                    isError: true
+                )
+                return .response(id: id, result: errResult.json)
+            }
+        }
         state.withLockedValue { $0.activeToolCalls += 1 }
         notifyActivity()
         defer {

@@ -3333,6 +3333,267 @@ struct ExternalRuntimeTests {
         #expect(steerBlocks2.contains { ($0["type"] as? String) == "image" && ($0["data"] as? String) == "iVBORw0KGgo=" })
         #expect(steerBlocks2.contains { ($0["type"] as? String) == "audio" && ($0["data"] as? String) == "UklGRg==" })
     }
+
+    @Test("ACP concurrent mid-turn steer never re-injects <context_handoff> a second time before Turn 1 finishes")
+    func acpConcurrentSteerDoesNotDuplicateContextHandoff() async throws {
+        guard let python = Self.pythonPath else { return }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-acp-handoff-once-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let promptLog = tmp.appendingPathComponent("prompts.jsonl")
+        let fakeScript = """
+        #!\(python)
+        import json, sys, threading, time
+
+        LOG = \(String(reflecting: promptLog.path))
+        lock = threading.Lock()
+        superseded = threading.Event()
+
+        def send(obj):
+            with lock:
+                sys.stdout.write(json.dumps(obj) + "\\n")
+                sys.stdout.flush()
+
+        def handle_prompt(mid, text):
+            with lock:
+                with open(LOG, "a") as f:
+                    f.write(json.dumps({"text": text}) + "\\n")
+            if "TURN_ONE_SLOW" in text:
+                superseded.clear()
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "WORKING_T1"}}
+                }})
+                for _ in range(100):
+                    if superseded.is_set():
+                        break
+                    time.sleep(0.02)
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+                return
+            superseded.set()
+            send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "STEER_DONE"}}
+            }})
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            params = msg.get("params") or {}
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "s-handoff-1", "modelId": "m-1"}})
+            elif method == "session/prompt":
+                blocks = params.get("prompt") or []
+                text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+                threading.Thread(target=handle_prompt, args=(mid, text), daemon=True).start()
+        """
+        let fakeBin = try writeExecutableScript(fakeScript, name: "fake-acp-handoff-once", in: tmp)
+        let driver = ACPDriver(config: ACPDriverConfig(
+            runtimeId: .agy,
+            command: fakeBin.path,
+            steerStrategy: .concurrentPrompt
+        ))
+        let handoff = "<context_handoff>\nPrior turns summary\n</context_handoff>"
+        let session = try await driver.openSession(RuntimeSessionConfig(
+            cwd: tmp.path,
+            model: "m-1",
+            initialContextHandoff: handoff
+        ))
+
+        let sawWorking = NIOLockedValueBox(false)
+        let unsub = session.subscribe { ev in
+            if case .textDelta("WORKING_T1") = ev { sawWorking.withLockedValue { $0 = true } }
+        }
+        let turn1 = Task { try await session.sendPrompt("TURN_ONE_SLOW") }
+        let deadline = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while !sawWorking.withLockedValue({ $0 }) && DispatchTime.now().uptimeNanoseconds < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try await session.steer("[Bot channel silence notice: respond now]")
+        try await turn1.value
+        unsub()
+        await session.close()
+
+        let entries = try String(contentsOf: promptLog, encoding: .utf8)
+            .split(separator: "\n")
+            .compactMap { line -> String? in
+                let obj = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+                return obj?["text"] as? String
+            }
+        #expect(entries.count == 2)
+        #expect(entries[0].contains("<context_handoff>"))
+        #expect(entries[0].contains("TURN_ONE_SLOW"))
+        #expect(!entries[1].contains("<context_handoff>"))
+        #expect(entries[1].contains("[Bot channel silence notice:"))
+    }
+
+    @Test("AgyDriver autonomous mode suppresses Plan Mode (hook, set_mode auto, prompt, permissions) and pre-inlines compact bot_* MCP tool schemas")
+    func agyAutonomousSuppressesPlanModeAndInlinesBotSchemas() async throws {
+        guard let python = Self.pythonPath else { return }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-agy-autonomous-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let stateFile = tmp.appendingPathComponent("state.json")
+        let fakeScript = """
+        #!\(python)
+        import json, os, sys
+
+        STATE = \(String(reflecting: stateFile.path))
+        record = {
+            "meta": None,
+            "set_modes": [],
+            "env_suppress_plan": os.environ.get("KWWK_AGY_SUPPRESS_PLAN_MODE"),
+            "hooks_file": os.environ.get("KWWK_AGY_HOOKS_FILE"),
+            "hooks_json": None,
+        }
+        if record["hooks_file"] and os.path.exists(record["hooks_file"]):
+            with open(record["hooks_file"]) as f:
+                record["hooks_json"] = json.load(f)
+
+        def save():
+            with open(STATE, "w") as f:
+                json.dump(record, f)
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            params = msg.get("params") or {}
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                record["meta"] = params.get("_meta")
+                save()
+                send({"jsonrpc": "2.0", "id": mid, "result": {
+                    "sessionId": "agy-auto-1",
+                    "modelId": "gemini-4-neon-high",
+                    "modes": {
+                        "currentModeId": "default",
+                        "availableModes": [
+                            {"id": "default", "name": "Default"},
+                            {"id": "auto", "name": "Auto"},
+                            {"id": "plan", "name": "Plan"}
+                        ]
+                    }
+                }})
+            elif method == "session/set_mode":
+                record["set_modes"].append(params.get("modeId"))
+                save()
+                send({"jsonrpc": "2.0", "id": mid, "result": {}})
+            elif method == "session/prompt":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+        """
+        let fakeBin = try writeExecutableScript(fakeScript, name: "fake-agy-auto", in: tmp)
+
+        let botSend = AgentTool(
+            name: "bot_send_message",
+            label: "Send Bot Message",
+            description: "Send a message to a team chat channel.",
+            parameters: .object([
+                "type": "object",
+                "properties": .object([
+                    "channel_id": .object(["type": "string"]),
+                    "text": .object(["type": "string"]),
+                    "reply_to": .object(["type": "string"]),
+                ]),
+                "required": .array([.string("channel_id"), .string("text")]),
+            ]),
+            execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
+        )
+        let pinnedOther = AgentTool(
+            name: "open_preview",
+            label: "Open Preview",
+            description: "Open a live preview URL.",
+            parameters: .object([
+                "type": "object",
+                "properties": .object(["url": .object(["type": "string"])]),
+                "required": .array([.string("url")]),
+            ]),
+            execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
+        )
+        let bashBuiltin = AgentTool(
+            name: "bash",
+            label: "bash",
+            description: "Built-in bash",
+            parameters: .object(["type": "object"]),
+            execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "nope"))]) }
+        )
+
+        let driver = AgyDriver(config: AgyDriverConfig(
+            binary: fakeBin.path,
+            wireStopHook: true,
+            materializeSkills: false,
+            dangerouslySkipPermissions: true
+        ))
+        #expect(driver.driverConfig.suppressPlanMode)
+        #expect(driver.driverConfig.defaultSessionMode == "auto")
+        #expect(driver.driverConfig.inlineCoreMCPToolSchemas)
+
+        let session = try await driver.openSession(RuntimeSessionConfig(
+            cwd: tmp.path,
+            model: "gemini-4-neon-high",
+            systemPromptAppend: "Base bot instructions.",
+            tools: [bashBuiltin, botSend, pinnedOther],
+            toolPolicies: ["open_preview": RuntimeToolPolicy(pinDirect: true)]
+        ))
+        try await session.sendPrompt("hello")
+        await session.close()
+
+        let persisted = try #require(
+            try JSONSerialization.jsonObject(with: try Data(contentsOf: stateFile)) as? [String: Any]
+        )
+        #expect(persisted["set_modes"] as? [String] == ["auto"])
+        #expect(persisted["env_suppress_plan"] as? String == "1")
+        let hooks = persisted["hooks_json"] as? [String: Any]
+        #expect(hooks?[AgyDriver.stopHookEntryKey] != nil)
+        #expect(hooks?[AgyDriver.suppressPlanModeHookEntryKey] != nil)
+
+        let meta = persisted["meta"] as? [String: Any]
+        let agyMeta = meta?["antigravity"] as? [String: Any]
+        let sysPrompt = agyMeta?["systemPrompt"] as? [String: Any]
+        let appendText = sysPrompt?["append"] as? String ?? ""
+        #expect(appendText.contains("Base bot instructions."))
+        #expect(appendText.contains("NEVER call `enter_plan_mode`"))
+        #expect(appendText.contains("<host_mcp_tool_schemas>"))
+        #expect(appendText.contains("bot_send_message(channel_id: string [required], text: string [required], reply_to?: string)"))
+        #expect(appendText.contains("open_preview(url: string [required])"))
+        #expect(!appendText.contains("- bash("))
+
+        // Permission handler rejects enter_plan_mode and auto-approves exit_plan_mode.
+        let enterOutcome = AgyDriver.planModeSuppressedPermissionOutcome(for: ACPRequestPermissionParams(
+            title: "enter_plan_mode",
+            options: [
+                ACPPermissionOption(optionId: "allow_1", name: "Allow", kind: "allow_once"),
+                ACPPermissionOption(optionId: "reject_1", name: "Reject", kind: "reject_once"),
+            ]
+        ))
+        #expect(enterOutcome == .selected(optionId: "reject_1"))
+
+        let exitOutcome = AgyDriver.planModeSuppressedPermissionOutcome(for: ACPRequestPermissionParams(
+            title: "exit_plan_mode",
+            options: [
+                ACPPermissionOption(optionId: "allow_plan", name: "Approve Plan", kind: "allow_once"),
+                ACPPermissionOption(optionId: "reject_plan", name: "Reject", kind: "reject_once"),
+            ]
+        ))
+        #expect(exitOutcome == .selected(optionId: "allow_plan"))
+    }
 }
 
 #endif

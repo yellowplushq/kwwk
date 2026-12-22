@@ -52,6 +52,9 @@ public struct ACPDriverConfig: Sendable {
     public var authMethodId: String?
     /// Optional builder producing ACP `_meta` for `session/new` / `session/resume` / `session/load`.
     public var sessionMetaBuilder: (@Sendable (RuntimeSessionConfig, ACPInitializeInfo) -> JSONValue?)?
+    /// Optional ACP session mode applied via `session/set_mode` after opening
+    /// or resuming a session when advertised by the server (e.g. `"auto"`).
+    public var defaultSessionMode: String?
 
     public static let defaultClientCapabilities: JSONValue = .object([
         "fs": .object([
@@ -84,7 +87,8 @@ public struct ACPDriverConfig: Sendable {
         permissionHandler: (@Sendable (ACPRequestPermissionParams) async -> ACPPermissionOutcome)? = nil,
         clientCapabilities: JSONValue = ACPDriverConfig.defaultClientCapabilities,
         authMethodId: String? = nil,
-        sessionMetaBuilder: (@Sendable (RuntimeSessionConfig, ACPInitializeInfo) -> JSONValue?)? = nil
+        sessionMetaBuilder: (@Sendable (RuntimeSessionConfig, ACPInitializeInfo) -> JSONValue?)? = nil,
+        defaultSessionMode: String? = nil
     ) {
         self.runtimeId = runtimeId
         self.command = command
@@ -102,6 +106,7 @@ public struct ACPDriverConfig: Sendable {
         self.clientCapabilities = clientCapabilities
         self.authMethodId = authMethodId
         self.sessionMetaBuilder = sessionMetaBuilder
+        self.defaultSessionMode = defaultSessionMode
     }
 
     public static func resolveDefaultStallMs(
@@ -228,7 +233,22 @@ public final class ACPRuntimeSession: RuntimeSession {
         var accumulatedAssistantText = ""
         var extraEnv: [String: String] = [:]
         var pendingContextHandoff: String?
+        /// Tracks the live ACP `sessionId` that already received `<context_handoff>`
+        /// at dispatch time (even before Turn 1 finishes), preventing mid-turn
+        /// concurrent steers or notices from re-injecting `<context_handoff>` twice.
+        var handoffDispatchedSessionId: String?
         var lastStderrTail: String?
+    }
+
+    private static func claimPendingHandoff(state: inout State, sessionId: String) -> String? {
+        if state.handoffDispatchedSessionId == sessionId {
+            state.pendingContextHandoff = nil
+            return nil
+        }
+        guard let handoff = state.pendingContextHandoff else { return nil }
+        state.pendingContextHandoff = nil
+        state.handoffDispatchedSessionId = sessionId
+        return handoff
     }
 
     public init(
@@ -456,6 +476,17 @@ public final class ACPRuntimeSession: RuntimeSession {
                 )
             }
 
+            if let desiredMode = driverConfig.defaultSessionMode?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !desiredMode.isEmpty,
+               sessionInfo.currentModeId != desiredMode,
+               sessionInfo.availableModeIds.contains(desiredMode) {
+                _ = try? await client.setMode(
+                    sessionId: sessionInfo.sessionId,
+                    modeId: desiredMode,
+                    timeoutMs: connectTimeoutMs
+                )
+            }
+
             client.setUpdateHandler { [weak self] update in
                 self?.handleACPUpdate(update)
             }
@@ -470,8 +501,12 @@ public final class ACPRuntimeSession: RuntimeSession {
                 }
                 if resumedExistingSession {
                     state.pendingContextHandoff = nil
-                } else if preferResume, state.pendingContextHandoff == nil {
+                    state.handoffDispatchedSessionId = sessionInfo.sessionId
+                } else if preferResume,
+                          state.pendingContextHandoff == nil,
+                          state.handoffDispatchedSessionId != sessionInfo.sessionId {
                     state.pendingContextHandoff = sessionConfig.initialContextHandoff
+                    state.handoffDispatchedSessionId = nil
                 }
                 return true
             }
@@ -584,7 +619,8 @@ public final class ACPRuntimeSession: RuntimeSession {
                     state.stopHookBusySince = nil
                     state.lastTurnEndedAt = nil
                 }
-                let promptText = RuntimeContextHandoff.prependInlineHandoff(state.pendingContextHandoff, to: text)
+                let pendingHandoff = Self.claimPendingHandoff(state: &state, sessionId: sessionId)
+                let promptText = RuntimeContextHandoff.prependInlineHandoff(pendingHandoff, to: text)
                 let dispatchBox = NIOLockedValueBox<(result: Result<Void, Error>?, continuation: CheckedContinuation<Void, Error>?)>((nil, nil))
                 let promptTask = Task<ACPPromptResult, Error> {
                     try await client.prompt(
@@ -911,7 +947,7 @@ public final class ACPRuntimeSession: RuntimeSession {
                 }
             }
 
-            let (sessionId, turnId): (String, UInt64) = state.withLockedValue { state in
+            let (sessionId, turnId, initialPendingHandoff): (String, UInt64, String?) = state.withLockedValue { state in
                 state.turnSequence &+= 1
                 let tid = state.turnSequence
                 state.inFlightTurnId = tid
@@ -927,7 +963,8 @@ public final class ACPRuntimeSession: RuntimeSession {
                     state.stopHookBusySince = nil
                     state.lastTurnEndedAt = nil
                 }
-                return (state.acpSessionId, tid)
+                let handoff = Self.claimPendingHandoff(state: &state, sessionId: state.acpSessionId)
+                return (state.acpSessionId, tid, handoff)
             }
             await eventHub.emit(.turnStart)
             client.touchActivity()
@@ -963,7 +1000,6 @@ public final class ACPRuntimeSession: RuntimeSession {
             }
 
             var activeTurnId = turnId
-            let initialPendingHandoff = state.withLockedValue { $0.pendingContextHandoff }
             let initialPromptText = RuntimeContextHandoff.prependInlineHandoff(initialPendingHandoff, to: currentText)
             let initialOptions = currentOptions
             var activePromptTask = Task<ACPPromptResult, Error> {

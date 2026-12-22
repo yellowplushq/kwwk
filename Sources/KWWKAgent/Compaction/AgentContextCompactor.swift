@@ -216,18 +216,61 @@ public enum AgentContextCompactor {
         if agent.state.verboseEnabled { onVerbose = { @Sendable event in await agent.emitVerbose(event) } }
         let usageCollector = CompactionUsageCollector(onVerbose: onVerbose)
         defer { agent.noteCompactionUsage(usageCollector.usage) }
+        let baseConfig = agent.resolvedCompactionConfig(config)
+        var primaryConfig = baseConfig
+        if let maxTokensOverride = agent.compaction?.summaryMaxTokens, maxTokensOverride > 0 {
+            primaryConfig.summaryMaxTokens = maxTokensOverride
+        }
+        let allowsSummaryModelFallback = (agent.compaction?.fallbackToConversationModelOnSummaryFailure ?? true)
+            && !Self.modelsMatch(summaryModel, model)
         let result = await CompactionUsageCollector.$current.withValue(usageCollector) {
-            await compactContextDetailed(
+            let primary = await compactContextDetailed(
                 context: context,
                 model: model,
                 compactionModel: summaryModel,
                 backgroundManager: backgroundManager,
                 sessionId: sessionId,
-                config: agent.resolvedCompactionConfig(config),
+                config: primaryConfig,
                 targetTokens: targetTokens,
                 additionalMessages: additionalMessages,
                 respectMinimumMessages: respectMinimumMessages,
                 summaryReasoning: agent.summaryReasoning(for: summaryModel),
+                authResolver: agent.authResolver,
+                transformContext: agent.transformContext,
+                convertToLlm: agent.convertToLlm,
+                streamFn: { model, context, options in
+                    try await agent.streamForCompaction(
+                        model: model,
+                        context: context,
+                        options: options
+                    )
+                },
+                cancellation: cancellation
+            )
+            guard allowsSummaryModelFallback,
+                  case .failure(let detailed) = primary,
+                  cancellation?.isCancelled != true,
+                  !Task.isCancelled,
+                  detailed.providerFailure?.category != .cancelled,
+                  case .failed(let reason) = detailed.failure,
+                  reason != AgentContextCompactionError.cancelled.localizedDescription else {
+                return primary
+            }
+            await onVerbose?(VerboseEvent(
+                source: "compaction",
+                message: "dedicated summary model \(summaryModel.provider)/\(summaryModel.id) failed (\(reason)); falling back to conversation model \(model.provider)/\(model.id)"
+            ))
+            return await compactContextDetailed(
+                context: context,
+                model: model,
+                compactionModel: model,
+                backgroundManager: backgroundManager,
+                sessionId: sessionId,
+                config: baseConfig,
+                targetTokens: targetTokens,
+                additionalMessages: additionalMessages,
+                respectMinimumMessages: respectMinimumMessages,
+                summaryReasoning: agent.summaryReasoning(for: model, policy: .inherit),
                 authResolver: agent.authResolver,
                 transformContext: agent.transformContext,
                 convertToLlm: agent.convertToLlm,
@@ -319,6 +362,10 @@ public enum AgentContextCompactor {
         lhs.systemPrompt == rhs.systemPrompt
             && lhs.messages == rhs.messages
             && toolSchemasMatch(lhs.tools, rhs.tools)
+    }
+
+    private static func modelsMatch(_ lhs: Model, _ rhs: Model) -> Bool {
+        lhs.id == rhs.id && lhs.api == rhs.api && lhs.provider == rhs.provider
     }
 
     private static func toolSchemasMatch(_ lhs: [AgentTool], _ rhs: [AgentTool]) -> Bool {

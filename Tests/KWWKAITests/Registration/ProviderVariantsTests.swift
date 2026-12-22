@@ -20,6 +20,8 @@ struct ProviderVariantsTests {
     static let openaiResponsesSSE = """
     data: {"type":"response.created","response":{"id":"r","status":"in_progress"}}
 
+    data: {"type":"response.output_text.delta","output_index":0,"delta":"ok"}
+
     data: {"type":"response.completed","response":{"id":"r","status":"completed","usage":{"input_tokens":1,"output_tokens":1}}}
 
     """

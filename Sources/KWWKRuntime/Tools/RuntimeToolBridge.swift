@@ -58,20 +58,19 @@ public enum RuntimeToolBridge {
             descriptor: descriptor,
             priority: policy.priority,
             pinDirect: policy.pinDirect,
-            lane: policy.lane
+            lane: policy.lane,
+            validatesArguments: false
         ) { arguments in
             try Task.checkCancellation()
             let callId = "mcp-\(UUID().uuidString.lowercased())"
             let normalizedArgs = tool.normalizingBlankOptionalArguments(arguments)
-            let validatedArgs: JSONValue
-            do {
-                validatedArgs = try validateToolArguments(
-                    tool: Tool(name: tool.name, description: tool.description, parameters: tool.parameters),
-                    toolCall: ToolCall(id: callId, name: tool.name, arguments: normalizedArgs)
+            let validationErrors = JSONSchema.validateAll(normalizedArgs, against: tool.parameters)
+            if !validationErrors.isEmpty {
+                throw CodingToolError.invalidArgument(
+                    "\(tool.name): \(JSONSchema.formatValidationErrors(validationErrors, schema: tool.parameters))"
                 )
-            } catch {
-                throw CodingToolError.invalidArgument("\(tool.name): \(error.displayDescription)")
             }
+            let validatedArgs = normalizedArgs
             let cancellation = CancellationHandle()
             let result = try await withTaskCancellationHandler {
                 try await tool.execute(callId, validatedArgs, cancellation, nil)

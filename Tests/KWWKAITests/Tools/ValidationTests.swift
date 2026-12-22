@@ -77,4 +77,44 @@ struct ValidationTests {
             _ = try validateToolArguments(tool: tool, toolCall: badCall)
         }
     }
+
+    @Test("validateAll collects all missing and invalid fields and formats a compact parameter summary")
+    func validateAllAndFormatSummary() {
+        let schema: JSONValue = [
+            "type": "object",
+            "properties": [
+                "channel_id": ["type": "string"],
+                "text": ["type": "string"],
+                "priority": ["type": "integer"],
+                "mode": ["type": "string", "enum": ["fast", "full"]],
+            ],
+            "required": ["channel_id", "text"],
+        ]
+
+        let errors = JSONSchema.validateAll(
+            .object(["priority": .string("high"), "mode": .string("turbo")]),
+            against: schema
+        )
+        #expect(errors.count == 4)
+        #expect(errors.contains(.missingRequired(path: "$", key: "channel_id")))
+        #expect(errors.contains(.missingRequired(path: "$", key: "text")))
+        #expect(errors.contains(.typeMismatch(path: "$.priority", expected: "integer", got: "\"high\"")))
+        #expect(errors.contains(.notInEnum(path: "$.mode", allowed: ["\"fast\"", "\"full\""])))
+
+        let formatted = JSONSchema.formatValidationErrors(errors, schema: schema)
+        #expect(formatted.contains("4 validation errors:"))
+        #expect(formatted.contains("channel_id"))
+        #expect(formatted.contains("text"))
+        #expect(formatted.contains("$.priority"))
+        #expect(formatted.contains("$.mode"))
+        #expect(formatted.contains("Parameters — required: channel_id (string), text (string); optional:"))
+    }
+
+    @Test("closestToolNames ranks typos and partial names ahead of unrelated tools")
+    func closestToolNamesRanking() {
+        let candidates = ["bot_send_message", "bot_list_channels", "create_schedule", "open_preview"]
+        let matches = JSONSchema.closestToolNames(for: "bot_send_mesage", in: candidates, limit: 2)
+        #expect(matches.first == "bot_send_message")
+        #expect(!matches.contains("open_preview"))
+    }
 }

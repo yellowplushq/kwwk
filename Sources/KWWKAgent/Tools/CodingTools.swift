@@ -109,12 +109,114 @@ public struct GrepSearchResult: Sendable, Equatable {
     }
 }
 
+/// Result of a time-bounded `find` traversal.
+public struct FindSearchResult: Sendable, Equatable {
+    public var files: [String]
+    public var timedOut: Bool
+    public var timeoutSeconds: Double?
+
+    public init(files: [String], timedOut: Bool = false, timeoutSeconds: Double? = nil) {
+        self.files = files
+        self.timedOut = timedOut
+        self.timeoutSeconds = timeoutSeconds
+    }
+}
+
+/// Result of a time-bounded `ls` listing.
+public struct LSListResult: Sendable, Equatable {
+    public var entries: [LSEntry]
+    public var timedOut: Bool
+    public var timeoutSeconds: Double?
+
+    public init(entries: [LSEntry], timedOut: Bool = false, timeoutSeconds: Double? = nil) {
+        self.entries = entries
+        self.timedOut = timedOut
+        self.timeoutSeconds = timeoutSeconds
+    }
+}
+
 public protocol FindOperations: Sendable {
     func find(pattern: String, cwd: String, limit: Int?) async throws -> [String]
+    func find(
+        pattern: String,
+        cwd: String,
+        limit: Int?,
+        timeBudget: Double?,
+        cancellation: CancellationHandle?
+    ) async throws -> FindSearchResult
+}
+
+public extension FindOperations {
+    func find(
+        pattern: String,
+        cwd: String,
+        limit: Int?,
+        timeBudget: Double?,
+        cancellation: CancellationHandle?
+    ) async throws -> FindSearchResult {
+        try cancellation?.throwIfCancelled()
+        guard let budget = timeBudget, budget.isFinite, budget > 0 else {
+            let files = try await find(pattern: pattern, cwd: cwd, limit: limit)
+            return FindSearchResult(files: files, timedOut: false)
+        }
+        return try await withThrowingTaskGroup(of: FindSearchResult.self) { group in
+            group.addTask {
+                let files = try await self.find(pattern: pattern, cwd: cwd, limit: limit)
+                return FindSearchResult(files: files, timedOut: false)
+            }
+            group.addTask {
+                let nanos = UInt64(min(budget, Truncate.findMaxTimeBudgetSeconds) * 1_000_000_000)
+                try await Task.sleep(nanoseconds: nanos)
+                return FindSearchResult(files: [], timedOut: true, timeoutSeconds: budget)
+            }
+            guard let first = try await group.next() else {
+                return FindSearchResult(files: [], timedOut: false)
+            }
+            group.cancelAll()
+            return first
+        }
+    }
 }
 
 public protocol LSOperations: Sendable {
     func list(path: String) async throws -> [LSEntry]
+    func list(
+        path: String,
+        limit: Int?,
+        timeBudget: Double?,
+        cancellation: CancellationHandle?
+    ) async throws -> LSListResult
+}
+
+public extension LSOperations {
+    func list(
+        path: String,
+        limit: Int?,
+        timeBudget: Double?,
+        cancellation: CancellationHandle?
+    ) async throws -> LSListResult {
+        try cancellation?.throwIfCancelled()
+        guard let budget = timeBudget, budget.isFinite, budget > 0 else {
+            let entries = try await list(path: path)
+            return LSListResult(entries: entries, timedOut: false)
+        }
+        return try await withThrowingTaskGroup(of: LSListResult.self) { group in
+            group.addTask {
+                let entries = try await self.list(path: path)
+                return LSListResult(entries: entries, timedOut: false)
+            }
+            group.addTask {
+                let nanos = UInt64(min(budget, Truncate.lsMaxTimeBudgetSeconds) * 1_000_000_000)
+                try await Task.sleep(nanoseconds: nanos)
+                return LSListResult(entries: [], timedOut: true, timeoutSeconds: budget)
+            }
+            guard let first = try await group.next() else {
+                return LSListResult(entries: [], timedOut: false)
+            }
+            group.cancelAll()
+            return first
+        }
+    }
 }
 
 // MARK: - Tool result structures

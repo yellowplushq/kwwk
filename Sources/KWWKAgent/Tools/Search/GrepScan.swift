@@ -339,7 +339,11 @@ final class GrepScan: @unchecked Sendable {
                     let path = dir.hasSuffix("/") ? dir + entry.name : dir + "/" + entry.name
                     switch entry.kind {
                     case .directory:
-                        if pruned.contains(entry.name) { continue }
+                        if configuration.includeIgnored {
+                            if pruned.contains(entry.name) { continue }
+                        } else if Glob.shouldPruneDirectory(path: path, name: entry.name) {
+                            continue
+                        }
                         if ignore?.ignores(path, isDirectory: true) == true { continue }
                         subdirectories.append(path)
                     case .file:
