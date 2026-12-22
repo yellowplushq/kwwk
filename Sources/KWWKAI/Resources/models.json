@@ -20124,51 +20124,6 @@
         "xhigh" : "xhigh"
       }
     },
-    "gemini-helium" : {
-      "api" : "google-vertex",
-      "baseUrl" : "https:\/\/{location}-aiplatform.googleapis.com",
-      "compat" : {
-        "requiresToolCallId" : true,
-        "supportsStrictMode" : true,
-        "thinkingConfig" : "level"
-      },
-      "contextWindow" : 1048576,
-      "cost" : {
-        "cacheRead" : 0.075,
-        "cacheWrite" : 0,
-        "input" : 1.5,
-        "output" : 7.5
-      },
-      "id" : "gemini-helium",
-      "input" : [
-        "text",
-        "image",
-        "audio"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 65536,
-      "name" : "Gemini Helium",
-      "provider" : "google-vertex",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "high" : "high",
-        "low" : "low",
-        "max" : null,
-        "medium" : "medium",
-        "minimal" : "minimal",
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
-    },
     "gemini-robotics-er-2-preview" : {
       "api" : "google-vertex",
       "baseUrl" : "https:\/\/{location}-aiplatform.googleapis.com",

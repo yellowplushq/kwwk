@@ -785,7 +785,7 @@
     }
   },
   "google-vertex": {
-    "$note": "Native audio input modality (kwwk audio content support). gemini-helium is a whole row: models.dev's google-vertex entry, and so pi, does not list it yet (2026-12-22), but Google's Vertex model page does (docs.cloud.google.com/gemini/platform/models/gemini/helium: that id, 1,048,576 context, thinking MINIMAL to XHIGH, thinking_budget refused), at PayGo global and us only (yetone/magpie 36e5effe7). Priced at the global rate on Google's Vertex pricing page. maxTokens is the page's 65,536 single-segment limit, as pi has for the Gemini API's row, not the 1,048,576 that needs long decodes. Drop all but input once pi lists it.",
+    "$note": "Native audio input modality (kwwk audio content support).",
     "gemini-3-flash-preview": {
       "input": ["text", "image", "audio"]
     },
@@ -824,48 +824,6 @@
     },
     "gemini-4-neon": {
       "input": ["text", "image", "audio"]
-    },
-    "gemini-helium": {
-      "id": "gemini-helium",
-      "name": "Gemini Helium",
-      "api": "google-vertex",
-      "provider": "google-vertex",
-      "baseUrl": "https://{location}-aiplatform.googleapis.com",
-      "reasoning": true,
-      "input": ["text", "image", "audio"],
-      "cost": {
-        "input": 1.5,
-        "output": 7.5,
-        "cacheRead": 0.075,
-        "cacheWrite": 0
-      },
-      "contextWindow": 1048576,
-      "maxTokens": 65536,
-      "thinkingLevelMap": {
-        "$replace": true,
-        "off": null,
-        "minimal": "minimal",
-        "low": "low",
-        "medium": "medium",
-        "high": "high",
-        "xhigh": "xhigh",
-        "max": null
-      },
-      "compat": {
-        "thinkingConfig": "level",
-        "requiresToolCallId": true,
-        "supportsStrictMode": true
-      },
-      "inputLimits": {
-        "images": {
-          "resize": {
-            "maxWidth": 2000,
-            "maxHeight": 2000,
-            "maxBytes": 4718592,
-            "jpegQuality": 80
-          }
-        }
-      }
     }
   },
   "nvidia": {
