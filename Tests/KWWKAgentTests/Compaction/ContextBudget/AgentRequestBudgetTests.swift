@@ -42,6 +42,26 @@ struct AgentRequestBudgetTests {
         #expect(AgentRequestBudget.inputTokens(for: model) == 170_000)
     }
 
+    @Test("an output limit that nearly fills the window leaves three quarters for input")
+    func nearFullWindowOutputLimit() {
+        var model = Model(
+            id: "deepseek/deepseek-flash",
+            api: "anthropic-messages",
+            provider: "magpie",
+            contextWindow: 400_000,
+            maxTokens: 393_216
+        )
+        // Taken at face value this left 6_784 input tokens, under a typical
+        // system prompt and tool schemas.
+        #expect(AgentRequestBudget.outputReserveTokens(for: model) == 100_000)
+        #expect(AgentRequestBudget.inputTokens(for: model) == 300_000)
+
+        model.api = "bedrock-converse-stream"
+        model.contextWindow = 131_072
+        model.maxTokens = 128_000
+        #expect(AgentRequestBudget.inputTokens(for: model) == 98_304)
+    }
+
     @Test("OpenRouter reserve floor never swallows a small context window")
     func openRouterSmallWindowReserve() {
         var model = Model(

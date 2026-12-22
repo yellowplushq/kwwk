@@ -40,16 +40,17 @@ public enum OutputTokenPolicy {
     }
 
     /// Highest safe limit this model/route may claim. This also supplies a
-    /// deterministic fallback for malformed metadata (`maxTokens >= context`).
+    /// deterministic fallback for malformed metadata: a `maxTokens` that
+    /// claims more than three quarters of the context window.
     public static func maximumAllowedLimit(for model: Model) -> Int {
         let contextWindow = max(1, model.contextWindow)
         let contextCeiling = max(1, contextWindow - 1)
 
         let modelCeiling: Int
-        if model.maxTokens > 0, model.maxTokens < contextWindow {
-            modelCeiling = model.maxTokens
-        } else if model.maxTokens >= contextWindow {
+        if isImplausibleLimit(model.maxTokens, contextWindow: contextWindow) {
             modelCeiling = max(1, contextWindow / 4)
+        } else if model.maxTokens > 0 {
+            modelCeiling = model.maxTokens
         } else {
             // Zero is an omission sentinel in a few catalogs. It is not a
             // useful automatic limit, but an explicit SDK override can still
@@ -61,6 +62,20 @@ public enum OutputTokenPolicy {
             ? min(contextCeiling, openAIMaximumOutputTokens)
             : contextCeiling
         return max(1, min(modelCeiling, routeCeiling))
+    }
+
+    /// A declared output limit that claims more than three quarters of the
+    /// window is the same catalog mistake as one equal to the window, only
+    /// with a small margin taken off (e.g. Bedrock Qwen3 262_000 of 262_144,
+    /// or a capped 400_000 window paired with a 393_216 output limit). Taken
+    /// at face value it is placed on the wire, where `input + output <= window`
+    /// leaves almost no input, and it is reserved by preflight, which then
+    /// asks compaction for a target smaller than the system prompt and tools.
+    private static func isImplausibleLimit(_ maxTokens: Int, contextWindow: Int) -> Bool {
+        let window = max(1, contextWindow)
+        guard maxTokens > 0 else { return false }
+        guard maxTokens < window else { return true }
+        return maxTokens > window - window / 4
     }
 
     public static func isOpenRouter(_ model: Model) -> Bool {
