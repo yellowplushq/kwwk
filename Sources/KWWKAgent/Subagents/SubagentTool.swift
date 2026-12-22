@@ -2949,7 +2949,7 @@ private func resolveModelString(
     }) {
         return adoptRuntimeFields(from: parent, into: allowed)
     }
-    if let sameProvider = ModelsCatalog.model(provider: parent.provider, id: value) {
+    if let sameProvider = ModelsCatalog.modelOrNewerClaude(provider: parent.provider, id: value) {
         return adoptRuntimeFields(from: parent, into: sameProvider)
     }
     throw CodingToolError.invalidArgument(

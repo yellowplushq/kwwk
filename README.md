@@ -339,7 +339,10 @@ children. A host that wants a ceiling sets it explicitly; `nil` always means
 unbounded. Model-issued overrides
 must name the parent model, a same-provider catalog model, or a host-approved
 `allowedSubagentModels` entry; programmatic `SubagentModel.override` remains
-the trusted host path for custom models. Child completion uses an internal,
+the trusted host path for custom models. Under an `anthropic` parent, a Claude
+id newer than every catalogued model of its family (`claude-sonnet-9-1`) is
+accepted too, with that family's newest row for its capabilities, so a new
+Claude does not wait for a catalog refresh. Child completion uses an internal,
 structured `subagent_yield` contract: a plain provider stop is not treated as
 success. A child that forgets to yield receives at most three internal
 reminders; the final reminder exposes only the yield tool. Missing or explicit

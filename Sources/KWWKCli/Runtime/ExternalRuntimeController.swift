@@ -389,7 +389,12 @@ final class ExternalRuntimeController {
             self?.queuedSteers.removeAll()
             onError(message)
         }
+        // `.turnEnd` reopens the prompt before the session has released the
+        // turn, so a prompt sent right after it waits for that turn to return.
+        let previousPromptTask = activePromptTask
         activePromptTask = Task.detached {
+            await previousPromptTask?.value
+            if Task.isCancelled { return }
             do {
                 try await session.sendPrompt(text, options: RuntimePromptOptions(images: images))
             } catch {

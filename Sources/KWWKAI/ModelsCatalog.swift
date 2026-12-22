@@ -103,6 +103,61 @@ public enum ModelsCatalog {
         return bundledByProvider[provider]?[id]
     }
 
+    /// `model(provider:id:)`, and under `anthropic` also a Claude newer than
+    /// every catalogued model of its family: that family's newest row under
+    /// the asked-for id. Anthropic serves a new Claude before a shipped
+    /// catalog lists it, and one with no row at all would be asked with the
+    /// thinking fields its API refuses.
+    ///
+    /// The price is left out, since the row's is another model's. nil for any
+    /// other unlisted id, so a misspelt or foreign one still fails here.
+    package static func modelOrNewerClaude(provider: String, id: String) -> Model? {
+        if let listed = model(provider: provider, id: id) { return listed }
+        guard provider == "anthropic", let asked = ClaudeModelID(id) else { return nil }
+        let newest = models(for: provider)
+            .compactMap { row in ClaudeModelID(row.id).map { (id: $0, row: row) } }
+            .filter { $0.id.family == asked.family }
+            .max { $0.id.version < $1.id.version }
+        guard let newest, newest.id.version < asked.version else { return nil }
+        var model = newest.row
+        model.id = id
+        model.name = id
+        model.cost = ModelCost()
+        return model
+    }
+
+    /// Anthropic's own spelling of a Claude id: `claude-<family>-<major>`,
+    /// then an optional `-<minor>` and an optional `-<yyyymmdd>`.
+    private struct ClaudeModelID {
+        let family: Substring
+        let version: (major: Int, minor: Int)
+
+        init?(_ id: String) {
+            var parts = id.split(separator: "-", omittingEmptySubsequences: false)[...]
+            guard parts.popFirst() == "claude",
+                  let family = parts.popFirst(), !family.isEmpty,
+                  family.allSatisfy({ $0.isASCII && $0.isLowercase }),
+                  let major = parts.popFirst().flatMap(Self.versionNumber)
+            else { return nil }
+            var minor = 0
+            if let next = parts.first.flatMap(Self.versionNumber) {
+                minor = next
+                parts.removeFirst()
+            }
+            if let date = parts.first, date.count == 8, date.allSatisfy({ $0.isASCII && $0.isNumber }) {
+                parts.removeFirst()
+            }
+            guard parts.isEmpty else { return nil }
+            self.family = family
+            version = (major, minor)
+        }
+
+        private static func versionNumber(_ part: Substring) -> Int? {
+            guard (1...2).contains(part.count), part.allSatisfy({ $0.isASCII && $0.isNumber }) else { return nil }
+            return Int(part)
+        }
+    }
+
     /// All models under a given provider, sorted by id.
     public static func models(for provider: String) -> [Model] {
         let custom = dynamicOverlay.withLockedValue { $0.registered[provider] }

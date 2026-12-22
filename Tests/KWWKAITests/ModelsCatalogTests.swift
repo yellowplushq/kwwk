@@ -129,6 +129,47 @@ struct ModelsCatalogTests {
         }
     }
 
+    @Test("A Claude newer than the catalog takes its family's newest row",
+          arguments: ["claude-sonnet-9-1", "claude-opus-9", "claude-haiku-9-1-20300101"])
+    func newerClaude(id: String) throws {
+        #expect(ModelsCatalog.model(provider: "anthropic", id: id) == nil)
+        let model = try #require(ModelsCatalog.modelOrNewerClaude(provider: "anthropic", id: id))
+        #expect(model.id == id)
+        #expect(model.name == id)
+        #expect(model.provider == "anthropic")
+        #expect(model.api == "anthropic-messages")
+        #expect(model.compat?.forceAdaptiveThinking == true)
+        #expect(model.contextWindow == 1_000_000)
+        // Nobody has published its price.
+        #expect(model.cost == ModelCost())
+    }
+
+    @Test("Only a newer Claude on Anthropic's own route is taken on trust", arguments: [
+        ("anthropic", "sonnet"),
+        ("anthropic", "claude-sonnet"),
+        ("anthropic", "claude-sonnet-9.1"),
+        ("anthropic", "claude-sonnet-9-1-fast"),
+        ("anthropic", "claude-sonnet-9-1-1"),
+        ("anthropic", "claude-unknown-9-1"),
+        ("anthropic", "claude-opus-4-1"),
+        ("anthropic", "gpt-9"),
+        ("openai", "claude-sonnet-9-1"),
+        ("openrouter", "anthropic/claude-sonnet-9.1"),
+        ("uncatalogued-relay", "claude-sonnet-9-1"),
+    ])
+    func notTakenOnTrust(provider: String, id: String) {
+        #expect(ModelsCatalog.modelOrNewerClaude(provider: provider, id: id) == nil)
+    }
+
+    @Test("A listed model resolves to its own row")
+    func listedModelIsUnchanged() throws {
+        for provider in ["anthropic", "openai"] {
+            for row in ModelsCatalog.models(for: provider) {
+                #expect(ModelsCatalog.modelOrNewerClaude(provider: provider, id: row.id) == row)
+            }
+        }
+    }
+
     @Test("cost values are parsed as Doubles (per 1M tokens)")
     func costDecoded() {
         let models = ModelsCatalog.all.filter { $0.cost.input > 0 }

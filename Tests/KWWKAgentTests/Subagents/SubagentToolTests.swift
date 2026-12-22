@@ -3,6 +3,11 @@ import Testing
 @testable import KWWKAgent
 @testable import KWWKAI
 
+private actor SubagentServedModel {
+    private(set) var model: Model?
+    func record(_ model: Model) { self.model = model }
+}
+
 @Suite("Subagent tool")
 struct SubagentToolTests {
     @Test("coding agent exposes agent, agent_send, and agent_history whenever subagents are configured")
@@ -779,6 +784,55 @@ struct SubagentToolTests {
                 nil
             )
         }
+    }
+
+    @Test("tool-call model override may name a Claude newer than the catalog")
+    func newerClaudeModelOverride() async throws {
+        let id = "claude-sonnet-9-1"
+        try #require(ModelsCatalog.model(provider: "anthropic", id: id) == nil)
+        func run(model: String, parentProvider: String) async throws -> (detail: String?, served: Model?) {
+            let faux = await registerFauxProvider(RegisterFauxProviderOptions(
+                provider: parentProvider,
+                models: [FauxModelDefinition(id: "parent-model")]
+            ))
+            defer { faux.unregister() }
+            let served = SubagentServedModel()
+            faux.setResponses([.factory { _, _, _, model in
+                await served.record(model)
+                return subagentYieldMessage("done")
+            }])
+            let tool = createAgentTool(
+                cwd: FileManager.default.currentDirectoryPath,
+                subagents: [minimalSubagent()],
+                parentModel: faux.getModel(),
+                parentTools: .readOnly,
+                bashEnvironment: testBashEnvironment
+            )
+            let result = try await tool.execute(
+                "call-newer-claude",
+                .object([
+                    "description": .string("newer model"),
+                    "prompt": .string("use the newer model"),
+                    "subagent_type": .string("mini"),
+                    "model": .string(model),
+                ]),
+                nil,
+                nil
+            )
+            let model = await served.model
+            #expect(model?.api == faux.api)
+            return (detailString(result, "model"), model)
+        }
+
+        let newer = try await run(model: id, parentProvider: "anthropic")
+        #expect(newer.detail == id)
+        #expect(newer.served?.id == id)
+        #expect(newer.served?.provider == "anthropic")
+        #expect(newer.served?.compat?.forceAdaptiveThinking == true)
+
+        // Neither a misspelling nor a host's own provider label gets this.
+        await #expect(throws: Error.self) { try await run(model: "sonnet", parentProvider: "anthropic") }
+        await #expect(throws: Error.self) { try await run(model: id, parentProvider: "uncatalogued-relay") }
     }
 
     @Test("public agent tool overload reads live parent agent state")

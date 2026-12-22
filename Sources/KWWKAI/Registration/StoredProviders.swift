@@ -360,7 +360,7 @@ private func registerAnthropicOAuth(
     ), scope: "anthropic")
 
     let modelId = modelOverride ?? "claude-opus-4-8"
-    let catalog = ModelsCatalog.model(provider: "anthropic", id: modelId)
+    let catalog = ModelsCatalog.modelOrNewerClaude(provider: "anthropic", id: modelId)
     let catalogContext = catalog?.contextWindow ?? 200_000
     let contextWindow = context1m ? 1_000_000 : min(catalogContext, 200_000)
     // Claude Code's OAuth wire requests at most 64k output tokens. Keep the
@@ -766,7 +766,7 @@ private func registerAnthropicAPIKey(
     await APIRegistry.shared.register(AnthropicProvider(defaultAPIKey: creds.access), scope: "anthropic")
 
     let modelId = modelOverride ?? "claude-opus-4-8"
-    let catalog = ModelsCatalog.model(provider: "anthropic", id: modelId)
+    let catalog = ModelsCatalog.modelOrNewerClaude(provider: "anthropic", id: modelId)
     let model = Model(
         id: modelId,
         name: catalog?.name ?? modelId,

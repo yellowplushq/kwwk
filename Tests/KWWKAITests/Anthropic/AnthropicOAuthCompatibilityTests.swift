@@ -43,4 +43,27 @@ struct AnthropicOAuthCompatibilityTests {
         #expect((body["output_config"] as? [String: Any])?["effort"] as? String == "xhigh")
         #expect(client.lastRequest?.headers["anthropic-beta"]?.contains("interleaved-thinking") != true)
     }
+
+    /// Newer Claudes answer 400 to both `budget_tokens` and
+    /// `thinking: disabled`, which is what a model with no compat is sent.
+    @Test("A Claude newer than the catalog is asked the way its family is", arguments: [ReasoningLevel.high, nil])
+    func newerThanCatalogRequest(reasoning: ReasoningLevel?) async throws {
+        let resolved = try await resolve("claude-sonnet-9-1")
+        #expect(resolved.model.id == "claude-sonnet-9-1")
+        #expect(resolved.model.contextWindow == 200_000)
+        #expect(resolved.model.maxTokens == AnthropicProvider.claudeCodeMaximumOutputTokens)
+        let client = StubSSEClient(body: ProviderVariantsTests.anthropicSSE)
+        let provider = ProviderVariants.anthropicOAuth(accessToken: "test-oauth", client: client)
+        _ = await provider.stream(
+            model: resolved.model,
+            context: Context(messages: [.user(UserMessage(text: "hello"))]),
+            options: StreamOptions(reasoning: reasoning)
+        ).result()
+        let data = try #require(client.lastRequest?.body)
+        let body = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(body["model"] as? String == "claude-sonnet-9-1")
+        let thinking = body["thinking"] as? [String: Any]
+        #expect(thinking?["type"] as? String == (reasoning == nil ? nil : "adaptive"))
+        #expect(thinking?["budget_tokens"] == nil)
+    }
 }

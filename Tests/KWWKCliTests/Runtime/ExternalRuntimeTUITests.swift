@@ -981,6 +981,106 @@ struct ExternalRuntimeTUITests {
 
         await controller.close()
     }
+
+    @Test("a prompt sent on turnEnd waits for the ending turn instead of failing", .timeLimit(.minutes(1)))
+    @MainActor
+    func promptSentOnTurnEndWaitsForTheEndingTurn() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-turn-end-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let session = SlowFinishRuntimeSession()
+        let controller = ExternalRuntimeController(
+            cwd: tmp.path,
+            sessionDirectory: tmp,
+            sessionId: "turn-end-1",
+            driverFactory: { _, _ in SlowFinishRuntimeDriver(session: session) },
+            ensureAgyInstalled: { _ in "/usr/bin/true" },
+            agyAuthStatus: { AgyAuthStatus(source: .hostDefault) },
+            agyModelList: { _ in [] }
+        )
+        let nativeAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(model: makeDummyModel(), tools: []),
+            sessionId: "turn-end-1",
+            cwd: tmp.path
+        ))
+        let renderer = TranscriptRenderer()
+        var errors: [String] = []
+        var turnEnds = 0
+        func submit(_ text: String) {
+            controller.submit(
+                text: text, images: [], renderer: renderer, onUpdateUI: {}, onError: { errors.append($0) }
+            )
+        }
+        _ = try await controller.switchRuntime(
+            to: .agy,
+            model: "mock",
+            nativeAgent: nativeAgent,
+            hostTools: [],
+            onEvent: { event in
+                controller.applyRuntimeEvent(event, to: renderer)
+                guard case .turnEnd = event else { return }
+                turnEnds += 1
+                if turnEnds == 1 { submit("second") }
+            },
+            onStatus: { _ in }
+        )
+
+        submit("first")
+        while turnEnds < 2, errors.isEmpty {
+            try await Task.sleep(nanoseconds: 5_000_000)
+        }
+        #expect(errors.isEmpty)
+        #expect(session.prompts == ["first", "second"])
+        await controller.close()
+    }
+}
+
+/// Emits `.turnEnd` well before `sendPrompt` returns, and refuses a prompt
+/// while one is running, as the ACP session does.
+private final class SlowFinishRuntimeSession: RuntimeSession, @unchecked Sendable {
+    let runtimeId: RuntimeIdentifier = .agy
+    let events: AsyncThrowingStream<RuntimeEvent, Error>
+    private let continuation: AsyncThrowingStream<RuntimeEvent, Error>.Continuation
+    private let lock = NSLock()
+    private var active = false
+    private var accepted: [String] = []
+
+    init() {
+        (events, continuation) = AsyncThrowingStream<RuntimeEvent, Error>.makeStream()
+    }
+
+    var runtimeSessionId: String { get async { "slow-finish" } }
+    var currentModel: String { get async { "mock" } }
+    var prompts: [String] { lock.withLock { accepted } }
+
+    func sendPrompt(_ text: String, options: RuntimePromptOptions) async throws {
+        try lock.withLock {
+            if active { throw RuntimeError.invalidState("A prompt turn is already active") }
+            active = true
+            accepted.append(text)
+        }
+        continuation.yield(.turnEnd(RuntimeTurnEndInfo(stopReason: .stop)))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        lock.withLock { active = false }
+    }
+
+    func steer(_ text: String, options: RuntimePromptOptions) async throws {}
+    func setModel(_ model: String) async throws {}
+    func abort() async {}
+    func close() async { continuation.finish() }
+    func idleCheck() async -> RuntimeIdleState { RuntimeIdleState(isIdle: true) }
+}
+
+private struct SlowFinishRuntimeDriver: RuntimeDriver {
+    let id: RuntimeIdentifier = .agy
+    let capabilities = RuntimeCapabilities()
+    let session: SlowFinishRuntimeSession
+
+    func isAvailable() async -> Bool { true }
+    func openSession(_ config: RuntimeSessionConfig) async throws -> any RuntimeSession { session }
+    func resumeSession(_ resume: RuntimeResumeConfig) async throws -> any RuntimeSession { session }
 }
 
 private final class TestFlagBox: @unchecked Sendable {
