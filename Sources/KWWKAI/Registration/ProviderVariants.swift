@@ -173,7 +173,7 @@ public enum ProviderVariants {
     /// Matches the npm latest (2026-12-22).
     /// Older versions are rejected with claude_code_version_too_old (5.2 needs
     /// 2.1.290 or newer).
-    public static let claudeCodeVersion = "2.1.355"
+    public static let claudeCodeVersion = "2.1.356"
 
     public static func anthropicOAuth(
         accessToken: String? = nil,
