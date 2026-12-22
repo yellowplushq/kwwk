@@ -113,10 +113,19 @@ public final class AnthropicProvider: APIProvider, NativeCompactionProvider, @un
                 text: "Compact the preceding conversation; do not continue the task."
             )))
         }
+        // Anthropic's server-side compaction pass replaces the system layer and
+        // strips prior thinking blocks, so leaving prompt caching on causes a
+        // full cache_creation write on pre-compaction history that is discarded
+        // immediately after compaction. Default to `.none` unless the caller
+        // explicitly opted into a cache retention mode.
+        var compactOptions = options ?? StreamOptions()
+        if compactOptions.cacheRetention == nil {
+            compactOptions.cacheRetention = CacheRetention.none
+        }
         let encoded = try Self.encodeBody(
             model: effective,
             context: nativeContext,
-            options: options,
+            options: compactOptions,
             systemPromptPrefix: systemPromptPrefix,
             maximumOutputTokens: maximumOutputTokens,
             fallbackEnabled: fallbackEnabled,
@@ -128,10 +137,15 @@ public final class AnthropicProvider: APIProvider, NativeCompactionProvider, @un
             "type": "compact_20260112", "trigger": ["type": "input_tokens", "value": 50_000],
             "pause_after_compaction": true, "instructions": .string(instructions),
         ]]]
-        var headers = makeHeaders(model: effective, context: context, options: options, url: url, fallbackEnabled: fallbackEnabled)
+        var headers = makeHeaders(model: effective, context: context, options: compactOptions, url: url, fallbackEnabled: fallbackEnabled)
         headers["accept"] = "application/json"
-        let beta = headers["anthropic-beta"].map { $0 + "," } ?? ""
-        headers["anthropic-beta"] = beta + "compact-2026-01-12"
+        let existingBetas = (headers["anthropic-beta"] ?? "")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        if !existingBetas.contains("compact-2026-01-12") {
+            headers["anthropic-beta"] = (existingBetas + ["compact-2026-01-12"]).joined(separator: ",")
+        }
         // Written as `encodeBody` writes the streaming request.
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]

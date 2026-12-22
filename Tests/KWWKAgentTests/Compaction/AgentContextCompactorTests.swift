@@ -1141,8 +1141,7 @@ struct AgentContextCompactorTests {
             func all() -> [Call] { calls }
         }
 
-        // 1. Happy path: summaryReasoning == .off suppresses reasoning, summaryMaxTokens == 8_192 caps wire maxTokens,
-        //    and the summary prompt instructs preserving <active-working-set>.
+        // 1. Happy path: summaryReasoning == .off suppresses reasoning and summaryMaxTokens == 8_192 caps wire maxTokens.
         let happyRecorder = CallRecorder()
         let happyAgent = Agent(options: AgentOptions(
             initialState: AgentInitialState(
@@ -1159,7 +1158,7 @@ struct AgentContextCompactorTests {
                 ))
                 let pair = AssistantMessageStream.makeStream()
                 pair.continuation.end(AssistantMessage(
-                    content: [.text(TextContent(text: "## Goal\nDone\n## Active Working Set\n<active-working-set>foo.swift:42</active-working-set>"))],
+                    content: [.text(TextContent(text: "## Goal\nDone"))],
                     api: model.api,
                     provider: model.provider,
                     model: model.id
@@ -1183,8 +1182,6 @@ struct AgentContextCompactorTests {
         #expect(happyCalls[0].modelId == summaryModel.id)
         #expect(happyCalls[0].reasoning == nil)
         #expect(happyCalls[0].maxTokens == 8_192)
-        #expect(happyCalls[0].systemPrompt.contains("<active-working-set>"))
-        #expect(happyCalls[0].systemPrompt.contains("## Active Working Set"))
 
         // 2. Fallback path: when the dedicated summaryModel fails, compaction automatically
         //    falls back to the live conversation model with the live model's own reasoning
@@ -1257,6 +1254,214 @@ struct AgentContextCompactorTests {
         #expect(fallbackCalls[1].reasoning == .high)
         #expect(fallbackCalls[1].maxTokens == nil)
         #expect(text(from: fallbackAgent.state.messages.first).contains("Fallback summary succeeded"))
+    }
+
+    @Test("Anthropic warm-cache compaction forks the live context byte-identically, defers tool unloading, and falls back on toolUse")
+    func anthropicForkedCacheSafeCompaction() async throws {
+        var compat = ModelCompat()
+        compat.supportsMidConvoSystemMessages = true
+        compat.supportsMidConvoToolChanges = true
+        let claude = Model(
+            id: "claude-opus-5-6",
+            name: "Claude Opus 5.6",
+            api: "anthropic-messages",
+            provider: "anthropic",
+            reasoning: true,
+            contextWindow: 400_000,
+            maxTokens: 64_000,
+            compat: compat
+        )
+
+        let coreTool = AgentTool(
+            name: "read",
+            label: "Read",
+            description: "Read a file",
+            parameters: ["type": "object", "properties": [:]],
+            execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
+        )
+        let unusedDeferredTool = AgentTool(
+            name: "mcp__extra__unused",
+            label: "Unused",
+            description: "Unused deferred tool",
+            parameters: ["type": "object", "properties": [:]],
+            execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
+        )
+
+        let catalog = ToolCatalog(owns: { $0.hasPrefix("mcp__") }, prepare: { _ in })
+        catalog.setTools([unusedDeferredTool])
+
+        let initialMessages: [Message] = [
+            .system(SystemMessage(toolsAdded: [coreTool.toKWWKAITool(), unusedDeferredTool.toKWWKAITool()])),
+            .user(UserMessage(text: "Investigate cache miss " + String(repeating: "context ", count: 200))),
+            .assistant(AssistantMessage(
+                content: [.toolCall(ToolCall(id: "c1", name: "read", arguments: [:]))],
+                api: claude.api,
+                provider: claude.provider,
+                model: claude.id,
+                stopReason: .toolUse
+            )),
+            .toolResult(ToolResultMessage(toolCallId: "c1", toolName: "read", content: [.text(TextContent(text: "file body"))])),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "Analyzed the file."))],
+                api: claude.api,
+                provider: claude.provider,
+                model: claude.id
+            )),
+            .user(UserMessage(text: "Continue")),
+        ]
+
+        actor ForkCapture {
+            struct Call {
+                let systemPrompt: String?
+                let toolNames: [String]
+                let hasSystemToolDeclaration: Bool
+                let lastUserText: String?
+                let reasoning: ReasoningLevel?
+                let toolChoice: ToolChoice?
+                let parallelToolCalls: Bool?
+                let priorUserCacheAnchor: Bool
+                let cacheRetention: CacheRetention?
+            }
+            var calls: [Call] = []
+            func record(_ call: Call) { calls.append(call) }
+            func all() -> [Call] { calls }
+        }
+
+        // 1. Happy path: forked request preserves live systemPrompt, live tools (including unused deferred tool),
+        //    inline SystemMessage declarations, reasoning/toolChoice/parallelToolCalls, and sets cacheControlOnPriorUserTurn.
+        let capture = ForkCapture()
+        let agent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(
+                systemPrompt: "Live system prompt",
+                model: claude,
+                thinkingLevel: .high,
+                tools: [coreTool, unusedDeferredTool],
+                messages: initialMessages
+            ),
+            streamFn: { model, context, options in
+                let lastUserText: String? = {
+                    guard case .user(let u)? = context.messages.last,
+                          case .text(let t)? = u.content.first else { return nil }
+                    return t.text
+                }()
+                await capture.record(.init(
+                    systemPrompt: context.systemPrompt,
+                    toolNames: (context.tools ?? []).map(\.name),
+                    hasSystemToolDeclaration: context.messages.contains {
+                        if case .system = $0 { return true }
+                        return false
+                    },
+                    lastUserText: lastUserText,
+                    reasoning: options?.reasoning,
+                    toolChoice: options?.toolChoice,
+                    parallelToolCalls: options?.parallelToolCalls,
+                    priorUserCacheAnchor: options?.cacheControlOnPriorUserTurn == true,
+                    cacheRetention: options?.cacheRetention
+                ))
+                let pair = AssistantMessageStream.makeStream()
+                pair.continuation.end(AssistantMessage(
+                    content: [.text(TextContent(text: "## Goal\nCached summary"))],
+                    api: model.api,
+                    provider: model.provider,
+                    model: model.id,
+                    usage: Usage(input: 120, output: 80, cacheRead: 250_000, cacheWrite: 0, totalTokens: 250_200)
+                ))
+                return pair.stream
+            },
+            toolChoice: .auto,
+            parallelToolCalls: false
+        ))
+        catalog.bind(to: agent)
+        catalog.restore(from: initialMessages)
+
+        let outcome = await AgentContextCompactor.compactAgent(
+            agent: agent,
+            sessionId: "forked-anthropic-happy",
+            config: AgentContextCompactionConfig(keepRecentTokens: 40)
+        )
+        guard case .compacted = outcome else {
+            Issue.record("expected forked compaction to succeed: \(outcome)")
+            return
+        }
+        let calls = await capture.all()
+        #expect(calls.count == 1)
+        #expect(calls[0].systemPrompt == "Live system prompt")
+        #expect(calls[0].toolNames.contains("read"))
+        #expect(calls[0].toolNames.contains("mcp__extra__unused"))
+        #expect(calls[0].hasSystemToolDeclaration)
+        #expect(calls[0].lastUserText?.contains("[Context Compaction Request]") == true)
+        #expect(calls[0].lastUserText?.contains("Active Working Set") == false)
+        #expect(calls[0].reasoning == .high)
+        #expect(calls[0].toolChoice == .auto)
+        #expect(calls[0].parallelToolCalls == false)
+        #expect(calls[0].priorUserCacheAnchor)
+        #expect(calls[0].cacheRetention == nil)
+
+        // Post-compaction tool declaration drops the unused deferred tool while keeping core tools.
+        #expect(TranscriptTools.currentTools(in: agent.state.messages).map(\.name) == ["read"])
+        #expect(agent.takeCompactionUsage()?.cacheRead == 250_000)
+
+        // 2. Fallback path: if the forked turn attempts a tool call, fall back cleanly to local uncached summary.
+        let fallbackCapture = ForkCapture()
+        let fallbackAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(
+                systemPrompt: "Live system prompt",
+                model: claude,
+                thinkingLevel: .high,
+                tools: [coreTool],
+                messages: initialMessages
+            ),
+            streamFn: { model, context, options in
+                let isForked = options?.cacheControlOnPriorUserTurn == true
+                await fallbackCapture.record(.init(
+                    systemPrompt: context.systemPrompt,
+                    toolNames: (context.tools ?? []).map(\.name),
+                    hasSystemToolDeclaration: false,
+                    lastUserText: nil,
+                    reasoning: options?.reasoning,
+                    toolChoice: options?.toolChoice,
+                    parallelToolCalls: options?.parallelToolCalls,
+                    priorUserCacheAnchor: isForked,
+                    cacheRetention: options?.cacheRetention
+                ))
+                let pair = AssistantMessageStream.makeStream()
+                if isForked {
+                    pair.continuation.end(AssistantMessage(
+                        content: [.toolCall(ToolCall(id: "bad_call", name: "read", arguments: [:]))],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id,
+                        stopReason: .toolUse
+                    ))
+                } else {
+                    pair.continuation.end(AssistantMessage(
+                        content: [.text(TextContent(text: "## Goal\nLocal fallback summary"))],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id
+                    ))
+                }
+                return pair.stream
+            }
+        ))
+
+        let fallbackOutcome = await AgentContextCompactor.compactAgent(
+            agent: fallbackAgent,
+            sessionId: "forked-anthropic-fallback",
+            config: AgentContextCompactionConfig(
+                keepRecentTokens: 40,
+                summaryRetryPolicy: .init(maxAttempts: 1, baseDelayMs: 0)
+            )
+        )
+        guard case .compacted = fallbackOutcome else {
+            Issue.record("expected fallback compaction to succeed: \(fallbackOutcome)")
+            return
+        }
+        let fbCalls = await fallbackCapture.all()
+        #expect(fbCalls.count == 2)
+        #expect(fbCalls[0].priorUserCacheAnchor)
+        #expect(!fbCalls[1].priorUserCacheAnchor)
+        #expect(fbCalls[1].cacheRetention == CacheRetention.none)
     }
 
     private func text(from message: Message?) -> String {

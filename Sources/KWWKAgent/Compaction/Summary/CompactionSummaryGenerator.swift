@@ -199,8 +199,7 @@ enum CompactionSummaryGenerator {
                 ## Early Progress
                 ## Context for Continuation
 
-                Preserve exact tool calls, results, errors, paths, key line numbers/symbols, partial edits,
-                1-line visual verdicts from recent screenshots, and state needed to continue,
+                Preserve exact tool calls, results, errors, paths, partial edits, and state needed to continue,
                 including any raw suffix that follows. Target under \(max(50, config.summaryWordTarget / 2)) words.
                 """,
                 userPrefix: "Records of an agent turn to summarize. The task follows them.\n\n" + recordsOpenTag,
@@ -236,12 +235,7 @@ enum CompactionSummaryGenerator {
                 ## Key Decisions
                 ## Next Steps
                 ## Critical Context
-                ## Active Working Set
                 ## Additional Notes
-
-                In `## Active Working Set`, include a concise `<active-working-set>...</active-working-set>` block preserving:
-                - Recently read or modified file paths with key line numbers and symbols currently under active work
-                - 1-line visual verdicts from recent screenshots or UI inspections so the agent does not re-read files or retake screenshots post-compaction
 
                 Preserve exact paths, symbols, commands, errors, test outcomes, branch/worktree state,
                 user corrections, unresolved questions, and promises that still constrain the work.
@@ -342,7 +336,7 @@ enum CompactionSummaryGenerator {
         return min(max(1, desired), max(1, model.contextWindow - 1))
     }
 
-    private static func summaryText(from result: AssistantMessage) throws -> String {
+    static func summaryText(from result: AssistantMessage) throws -> String {
         guard result.stopReason == .stop else {
             switch result.stopReason {
             case .length:

@@ -1233,4 +1233,94 @@ struct SessionStoreTests {
         let loaded = try await store.load(id: id)
         #expect(text(from: loaded.messages.first).contains("billed summary"))
     }
+
+    @Test("SessionRecorder stamps compaction markers with the active switched model and provider")
+    func recorderPersistsSwitchedModelOnCompaction() async throws {
+        let (store, dir) = tempStore()
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let initialModel = Model(
+            id: "old-model",
+            name: "Old",
+            api: "test",
+            provider: "old-provider",
+            contextWindow: 2_000,
+            maxTokens: 1_000
+        )
+        let switchedModel = Model(
+            id: "claude-opus-5-6",
+            name: "Claude Opus 5.6",
+            api: "anthropic-messages",
+            provider: "anthropic",
+            contextWindow: 2_000,
+            maxTokens: 1_000
+        )
+        let highUsage = AssistantMessage(
+            content: [.text(TextContent(text: "large answer"))],
+            api: switchedModel.api,
+            provider: switchedModel.provider,
+            model: switchedModel.id,
+            usage: Usage(input: 1_600, output: 1)
+        )
+        let agent = Agent(
+            options: AgentOptions(
+                initialState: AgentInitialState(
+                    model: initialModel,
+                    messages: [userMsg("seed"), assistantMsg("reply")]
+                ),
+                streamFn: { model, _, options in
+                    let isCompaction = options?.cacheControlOnPriorUserTurn == true
+                    let message = isCompaction
+                        ? AssistantMessage(
+                            content: [.text(TextContent(text: "## Goal\nSwitched model summary"))],
+                            api: model.api,
+                            provider: model.provider,
+                            model: model.id
+                        )
+                        : highUsage
+                    let pair = AssistantMessageStream.makeStream()
+                    pair.continuation.end(message)
+                    return pair.stream
+                },
+                compaction: AgentCompactionOptions(
+                    threshold: 0.5,
+                    config: AgentContextCompactionConfig(minMessages: 1, keepRecentTokens: 10)
+                )
+            )
+        )
+
+        let id = "sess-switched-model-compact"
+        let recorder = SessionRecorder(
+            store: store,
+            sessionId: id,
+            cwd: "/w",
+            model: initialModel.id,
+            provider: initialModel.provider
+        )
+        await recorder.ensureCreated()
+        let unsubscribe = recorder.attach(to: agent)
+        defer { unsubscribe() }
+
+        // Switch the live agent to a new provider/model after the session header was created.
+        agent.state.model = switchedModel
+        try await agent.prompt("establish high usage on switched model")
+        try await agent.prompt("trigger compaction on switched model")
+
+        let raw = try String(contentsOf: dir.appendingPathComponent("\(id).jsonl"), encoding: .utf8)
+        let compactionLine = try #require(
+            raw.split(separator: "\n").first { $0.contains(#""type":"compaction""#) }
+        )
+        let entry = try JSONDecoder().decode(SessionStore.Entry.self, from: Data(compactionLine.utf8))
+        guard case .compaction(_, let compaction) = entry else {
+            Issue.record("expected compaction entry")
+            return
+        }
+        #expect(compaction.model == "claude-opus-5-6")
+        #expect(compaction.provider == "anthropic")
+
+        let loaded = try await store.load(id: id)
+        #expect(loaded.header.model == "old-model")
+        #expect(loaded.model == "claude-opus-5-6")
+        #expect(loaded.provider == "anthropic")
+    }
 }

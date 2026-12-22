@@ -25,6 +25,8 @@ public final class SessionRecorder: Sendable {
         let contextWindow: Int?
         let reason: SessionStore.CompactionReason
         let usage: Usage?
+        let model: String?
+        let provider: String?
     }
 
     private enum TranscriptRewrite: Sendable {
@@ -188,12 +190,15 @@ public final class SessionRecorder: Sendable {
                 let usage = self.takePendingCompactionUsage()
                 self.noteSummaryUsage(agent.takeCompactionUsage())
                 if case .compacted(let messagesCompacted, _) = outcome {
+                    let activeModel = agent.state.model
                     await self.recordCompaction(
                         messages: agent.state.messages,
                         messagesCompacted: messagesCompacted,
                         tokensBefore: usage?.tokens,
                         contextWindow: usage?.window,
-                        reason: .compact
+                        reason: .compact,
+                        model: activeModel.id,
+                        provider: activeModel.provider
                     )
                 }
             default:
@@ -225,7 +230,9 @@ public final class SessionRecorder: Sendable {
         tokensBefore: Int? = nil,
         contextWindow: Int? = nil,
         reason: SessionStore.CompactionReason,
-        summaryUsage: Usage? = nil
+        summaryUsage: Usage? = nil,
+        model: String? = nil,
+        provider: String? = nil
     ) async {
         await enqueue(.compaction(PendingCompaction(
             replacementMessages: replacementMessages.map(redactedForPersistence),
@@ -236,7 +243,9 @@ public final class SessionRecorder: Sendable {
             tokensBefore: tokensBefore,
             contextWindow: contextWindow,
             reason: reason,
-            usage: combinedSummaryUsage(summaryUsage)
+            usage: combinedSummaryUsage(summaryUsage),
+            model: model,
+            provider: provider
         )))
     }
 
@@ -361,6 +370,12 @@ public final class SessionRecorder: Sendable {
             try await persist(messages: messages)
 
         case .compaction(let compaction):
+            try await store.createIfMissing(
+                id: sessionId,
+                cwd: cwd,
+                model: compaction.model ?? model,
+                provider: compaction.provider ?? provider
+            )
             try await store.appendCompaction(
                 id: sessionId,
                 cwd: cwd,
@@ -371,8 +386,8 @@ public final class SessionRecorder: Sendable {
                 contextWindow: compaction.contextWindow,
                 reason: compaction.reason,
                 usage: compaction.usage,
-                model: model,
-                provider: provider
+                model: compaction.model,
+                provider: compaction.provider
             )
             state.withLockedValue {
                 $0.persistedCount = compaction.replacementMessages.count

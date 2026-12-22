@@ -264,6 +264,11 @@ public actor SessionStore {
         if !FileManager.default.fileExists(atPath: url.path) {
             try create(id: id, cwd: cwd, model: model, provider: provider)
         }
+        if model != nil || provider != nil {
+            var snapshot = latestMetaBySession[id] ?? MetaSnapshot()
+            snapshot.merge(model: model, provider: provider)
+            latestMetaBySession[id] = snapshot
+        }
         let trustedRecap = replacementMessages.first.flatMap {
             CompactionPlanner.summaryText(from: $0)
         } == nil ? nil : true
@@ -282,8 +287,8 @@ public actor SessionStore {
                     trustedRecap: trustedRecap,
                     reason: reason,
                     usage: usage,
-                    model: meta?.model,
-                    provider: meta?.provider,
+                    model: model ?? meta?.model,
+                    provider: provider ?? meta?.provider,
                     thinkingLevel: meta?.thinkingLevel,
                     title: meta?.title
                 )

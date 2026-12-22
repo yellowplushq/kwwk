@@ -1,7 +1,4 @@
 import Foundation
-#if canImport(FoundationNetworking)
-import FoundationNetworking
-#endif
 import Testing
 @testable import KWWKAI
 
@@ -1608,98 +1605,6 @@ struct OpenAIResponsesTests {
         return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
-    @Test("chatgpt-codex silently retries at most once on completely empty .stop responses")
-    func codexEmptyStopAutoRetry() async throws {
-        let emptyStopSSE = """
-        event: response.created
-        data: {"type":"response.created","response":{"id":"resp_empty_1"}}
-
-        event: response.completed
-        data: {"type":"response.completed","response":{"id":"resp_empty_1","status":"completed","output":[],"usage":{"input_tokens":100,"output_tokens":0,"output_tokens_details":{"reasoning_tokens":0}}}}
-
-        """
-
-        var codexModel = Self.model
-        codexModel.api = "chatgpt-codex"
-        codexModel.provider = "chatgpt-codex"
-
-        // 1. Empty stop on attempt 1 -> retries once silently and returns attempt 2's text.
-        let recoveringClient = SequencedStubSSEClient(bodies: [emptyStopSSE, Self.textSSE])
-        let recoveringProvider = OpenAIResponsesProvider(
-            api: "chatgpt-codex",
-            client: recoveringClient,
-            webSocketClient: nil,
-            defaultAPIKey: "k"
-        )
-        let recovered = await recoveringProvider.stream(
-            model: codexModel,
-            context: Context(messages: [.user(UserMessage(text: "hello"))]),
-            options: nil
-        ).result()
-        #expect(recoveringClient.requestCount == 2)
-        #expect(recovered.stopReason == .stop)
-        let recoveredText = recovered.content.compactMap { block -> String? in
-            if case .text(let t) = block { return t.text }
-            return nil
-        }.joined()
-        #expect(!recoveredText.isEmpty)
-
-        // 2. Bounded at max 1 retry: two consecutive empty stops return after 2 attempts.
-        let persistentEmptyClient = SequencedStubSSEClient(bodies: [emptyStopSSE, emptyStopSSE, Self.textSSE])
-        let persistentProvider = OpenAIResponsesProvider(
-            api: "chatgpt-codex",
-            client: persistentEmptyClient,
-            webSocketClient: nil,
-            defaultAPIKey: "k"
-        )
-        let stillEmpty = await persistentProvider.stream(
-            model: codexModel,
-            context: Context(messages: [.user(UserMessage(text: "hello"))]),
-            options: nil
-        ).result()
-        #expect(persistentEmptyClient.requestCount == 2)
-        #expect(stillEmpty.stopReason == .stop)
-        #expect(stillEmpty.content.isEmpty)
-
-        // 3. Non-codex model does NOT auto-retry an empty stop.
-        let openaiClient = SequencedStubSSEClient(bodies: [emptyStopSSE, Self.textSSE])
-        let openaiProvider = OpenAIResponsesProvider(
-            api: "openai-responses",
-            client: openaiClient,
-            webSocketClient: nil,
-            defaultAPIKey: "k"
-        )
-        _ = await openaiProvider.stream(
-            model: Self.model,
-            context: Context(messages: [.user(UserMessage(text: "hello"))]),
-            options: nil
-        ).result()
-        #expect(openaiClient.requestCount == 1)
-
-        // 4. Empty text WITH reasoning tokens does NOT trigger empty-stop retry.
-        let reasoningOnlySSE = """
-        event: response.created
-        data: {"type":"response.created","response":{"id":"resp_reason_1"}}
-
-        event: response.completed
-        data: {"type":"response.completed","response":{"id":"resp_reason_1","status":"completed","output":[],"usage":{"input_tokens":100,"output_tokens":42,"output_tokens_details":{"reasoning_tokens":42}}}}
-
-        """
-        let reasoningClient = SequencedStubSSEClient(bodies: [reasoningOnlySSE, Self.textSSE])
-        let reasoningProvider = OpenAIResponsesProvider(
-            api: "chatgpt-codex",
-            client: reasoningClient,
-            webSocketClient: nil,
-            defaultAPIKey: "k"
-        )
-        _ = await reasoningProvider.stream(
-            model: codexModel,
-            context: Context(messages: [.user(UserMessage(text: "hello"))]),
-            options: nil
-        ).result()
-        #expect(reasoningClient.requestCount == 1)
-    }
-
     private static func waitUntil(
         timeoutNanoseconds: UInt64 = 1_000_000_000,
         _ predicate: @escaping @Sendable () -> Bool
@@ -1838,46 +1743,5 @@ final class StubWebSocketConnection: WebSocketConnection, @unchecked Sendable {
 
     func close() {
         lock.withLock { _closed = true }
-    }
-}
-
-private final class SequencedStubSSEClient: HTTPClient, @unchecked Sendable {
-    private let lock = NSLock()
-    private var bodies: [String]
-    private var _requestCount = 0
-
-    init(bodies: [String]) {
-        self.bodies = bodies
-    }
-
-    var requestCount: Int {
-        lock.withLock { _requestCount }
-    }
-
-    func stream(
-        url: URL,
-        method: String,
-        headers: [String: String],
-        body requestBody: Data?,
-        cancellation: CancellationHandle?
-    ) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>) {
-        let nextBody: String = lock.withLock {
-            _requestCount += 1
-            if !bodies.isEmpty {
-                return bodies.removeFirst()
-            }
-            return ""
-        }
-        let response = HTTPURLResponse(
-            url: url,
-            statusCode: 200,
-            httpVersion: "HTTP/1.1",
-            headerFields: ["content-type": "text/event-stream"]
-        )!
-        let stream = AsyncThrowingStream<Data, Error> { continuation in
-            continuation.yield(Data(nextBody.utf8))
-            continuation.finish()
-        }
-        return (response, stream)
     }
 }

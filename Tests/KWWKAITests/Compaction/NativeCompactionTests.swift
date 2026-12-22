@@ -549,6 +549,85 @@ struct NativeCompactionTests {
         #expect(!json.contains("old prompt 1\""))
         #expect(encoded.count < 100_000)
     }
+
+    @Test("cacheControlOnPriorUserTurn anchors Anthropic cache_control on the preceding user turn without caching the appended compaction prompt")
+    func anthropicPriorUserTurnCacheAnchor() throws {
+        let tool = Tool(name: "read", description: "read files", parameters: ["type": "object"])
+        var options = StreamOptions()
+        options.cacheControlOnPriorUserTurn = true
+
+        // Idle compaction shape: [user(M0), assistant(A0), user(compact_prompt)]
+        let idleMessages: [Message] = [
+            .user(UserMessage(text: "original question")),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "assistant reply"))],
+                api: Self.claude.api,
+                provider: Self.claude.provider,
+                model: Self.claude.id
+            )),
+            .user(UserMessage(text: "[Context Compaction Request]")),
+        ]
+        let idleEncoded = try AnthropicProvider.encodeBody(
+            model: Self.claude,
+            context: Context(systemPrompt: "sys", messages: idleMessages, tools: [tool]),
+            options: options
+        )
+        let idleBody = try JSONDecoder().decode([String: JSONValue].self, from: idleEncoded)
+        let idleWireMessages = try #require(idleBody["messages"]?.arrayValue)
+        #expect(idleWireMessages.count == 3)
+        #expect(idleWireMessages[0]["content"]?.arrayValue?.last?["cache_control"] != nil)
+        #expect(idleWireMessages[2]["content"]?.arrayValue?.last?["cache_control"] == nil)
+        #expect(idleBody["tools"]?.arrayValue?.last?["cache_control"] != nil)
+        #expect(idleBody["system"]?.arrayValue?.last?["cache_control"] != nil)
+
+        // Mid-turn preflight shape: [user(M0), assistant(toolCall), toolResult, user(compact_prompt)]
+        // toolResult and compact_prompt merge into wire messages[2]; cache_control still anchors on messages[0].
+        let midTurnMessages: [Message] = [
+            .user(UserMessage(text: "original question")),
+            .assistant(AssistantMessage(
+                content: [.toolCall(ToolCall(id: "call_1", name: "read", arguments: [:]))],
+                api: Self.claude.api,
+                provider: Self.claude.provider,
+                model: Self.claude.id,
+                stopReason: .toolUse
+            )),
+            .toolResult(ToolResultMessage(toolCallId: "call_1", toolName: "read", content: [.text(TextContent(text: "file contents"))])),
+            .user(UserMessage(text: "[Context Compaction Request]")),
+        ]
+        let midEncoded = try AnthropicProvider.encodeBody(
+            model: Self.claude,
+            context: Context(systemPrompt: "sys", messages: midTurnMessages, tools: [tool]),
+            options: options
+        )
+        let midBody = try JSONDecoder().decode([String: JSONValue].self, from: midEncoded)
+        let midWireMessages = try #require(midBody["messages"]?.arrayValue)
+        #expect(midWireMessages.count == 3)
+        #expect(midWireMessages[0]["content"]?.arrayValue?.last?["cache_control"] != nil)
+        #expect(midWireMessages[2]["content"]?.arrayValue?.last?["cache_control"] == nil)
+    }
+
+    @Test("Anthropic compact deduplicates compact-2026-01-12 beta and defaults cacheRetention to none")
+    func anthropicCompactDedupsBetaAndSkipsWastedCacheWrite() async throws {
+        let client = StubSSEClient(body: #"{"stop_reason":"compaction","content":[{"type":"compaction","content":"summary"}]}"#)
+        let provider = AnthropicProvider(client: client, defaultAPIKey: "token")
+        _ = try await provider.compact(
+            model: Self.claude,
+            context: Context(
+                systemPrompt: "sys",
+                messages: [Self.bareRecap(), .user(UserMessage(text: "follow up"))],
+                tools: [Tool(name: "read", description: "read", parameters: ["type": "object"])]
+            ),
+            instructions: "summarize",
+            options: nil
+        )
+        let request = try #require(client.lastRequest)
+        let betas = (request.headers["anthropic-beta"] ?? "")
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        #expect(betas.filter { $0 == "compact-2026-01-12" }.count == 1)
+        let bodyString = String(decoding: try #require(request.body), as: UTF8.self)
+        #expect(!bodyString.contains("cache_control"))
+    }
 }
 
 private extension JSONValue {

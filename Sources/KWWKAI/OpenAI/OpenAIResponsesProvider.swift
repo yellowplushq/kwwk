@@ -229,74 +229,23 @@ public final class OpenAIResponsesProvider:
         options: StreamOptions?
     ) async {
         let session = sessions.session(for: options?.sessionId)
-        var holdSealRefusal = true
-        var holdEmptyCodexStop = Self.isChatGPTCodex(model)
-        while true {
-            let outcome = await attempt(
+        // A refusal of replayed sealed items is answered once by asking again
+        // without them (see `isForeignSeal`).
+        if await attempt(out: out, model: model, context: context, options: options,
+                         session: session, holdSealRefusal: true) == .sealsRefused {
+            await options?.emitVerbose(
+                source: "openai.responses",
+                message: "replayed encrypted content was refused; asking again without it"
+            )
+            _ = await attempt(
                 out: out,
                 model: model,
                 context: context,
                 options: options,
                 session: session,
-                holdSealRefusal: holdSealRefusal,
-                holdEmptyCodexStop: holdEmptyCodexStop
+                holdSealRefusal: false
             )
-            switch outcome {
-            case .finished:
-                return
-            case .sealsRefused:
-                // A refusal of replayed sealed items is answered once by asking
-                // again without them (see `isForeignSeal`).
-                holdSealRefusal = false
-                await options?.emitVerbose(
-                    source: "openai.responses",
-                    message: "replayed encrypted content was refused; asking again without it"
-                )
-            case .emptyCodexStop:
-                // `chatgpt-codex` intermittently ends with `stopReason == .stop`
-                // and completely empty output (0 text, 0 reasoning, 0 tool calls).
-                // Silently retry at most once before returning an empty turn.
-                holdEmptyCodexStop = false
-                if options?.cancellation?.isCancelled == true {
-                    let aborted = AssistantMessage.makeAborted(api: api, model: model)
-                    out.push(.error(reason: .aborted, error: aborted))
-                    out.end(aborted)
-                    return
-                }
-                await options?.emitVerbose(
-                    source: "openai.responses",
-                    message: "chatgpt-codex returned an empty stop response; retrying once silently"
-                )
-            }
         }
-    }
-
-    static func isChatGPTCodex(_ model: Model) -> Bool {
-        model.api == "chatgpt-codex" || model.provider == "chatgpt-codex"
-    }
-
-    static func isEmptyCodexStop(_ message: AssistantMessage, model: Model) -> Bool {
-        guard isChatGPTCodex(model),
-              message.stopReason == .stop,
-              message.usage.reasoning == 0 else {
-            return false
-        }
-        for block in message.content {
-            switch block {
-            case .text(let text):
-                if !text.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return false
-                }
-            case .thinking(let thinking):
-                if !thinking.thinking.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    || !(thinking.thinkingSignature ?? "").isEmpty {
-                    return false
-                }
-            case .toolCall, .image, .fallback:
-                return false
-            }
-        }
-        return true
     }
 
     private enum AttemptResult {
@@ -304,9 +253,6 @@ public final class OpenAIResponsesProvider:
         /// Nothing reached `out`; the seals of the request are now recorded
         /// on the session and the next request leaves them out.
         case sealsRefused
-        /// `chatgpt-codex` completed with `.stop` and zero output content;
-        /// `.done` was held back so `run` can silently retry once.
-        case emptyCodexStop
     }
 
     private func attempt(
@@ -315,8 +261,7 @@ public final class OpenAIResponsesProvider:
         context: Context,
         options: StreamOptions?,
         session: OpenAIResponsesSessionState,
-        holdSealRefusal: Bool,
-        holdEmptyCodexStop: Bool
+        holdSealRefusal: Bool
     ) async -> AttemptResult {
         let url = urlBuilder(model, options, defaultBaseURL)
 
@@ -377,8 +322,7 @@ public final class OpenAIResponsesProvider:
                     model: model,
                     options: options,
                     session: session,
-                    holdSealRefusal: holdSealRefusal,
-                    holdEmptyCodexStop: holdEmptyCodexStop
+                    holdSealRefusal: holdSealRefusal
                 )
                 if wsResult != .retryWebSocket { break }
             }
@@ -388,8 +332,6 @@ public final class OpenAIResponsesProvider:
             case .sealsRefused:
                 session.refuse(seals: seals)
                 return .sealsRefused
-            case .emptyCodexStop:
-                return .emptyCodexStop
             case .fallbackToHTTP, .retryWebSocket:
                 await options?.emitVerbose(
                     source: "openai.responses.http",
@@ -412,34 +354,30 @@ public final class OpenAIResponsesProvider:
             )
         }
 
-        let httpResult = await runHTTP(
+        if await runHTTP(
             url: url,
             request: request,
             out: out,
             model: model,
             options: options,
-            holdSealRefusal: holdSealRefusal,
-            holdEmptyCodexStop: holdEmptyCodexStop
-        )
-        if httpResult == .sealsRefused {
+            holdSealRefusal: holdSealRefusal
+        ) {
             session.refuse(seals: seals)
+            return .sealsRefused
         }
-        return httpResult
+        return .finished
     }
 
-    /// Returns `.sealsRefused` when the request was refused over its sealed
-    /// items and `holdSealRefusal` kept that refusal off `out`, or
-    /// `.emptyCodexStop` when an empty `chatgpt-codex` `.stop` was held back
-    /// for a single silent retry.
+    /// Returns true when the request was refused over its sealed items and
+    /// `holdSealRefusal` kept that refusal off `out`.
     private func runHTTP(
         url: URL,
         request: OpenAIResponsesRequest,
         out: AssistantMessageStream,
         model: Model,
         options: StreamOptions?,
-        holdSealRefusal: Bool,
-        holdEmptyCodexStop: Bool
-    ) async -> AttemptResult {
+        holdSealRefusal: Bool
+    ) async -> Bool {
         var headers = makeHeaders(model: model, options: options, accept: "text/event-stream")
         Self.nameXaiConversation(&headers, model: model, options: options)
         if OpenCodeRequestProvider.isOpenCode(provider: model.behaviorProvider, url: url) {
@@ -465,17 +403,17 @@ public final class OpenAIResponsesProvider:
             )
             if response.statusCode >= 400 {
                 let failure = Self.readingDetail(await ProviderFailure.http(response, body: stream))
-                if holdSealRefusal, Self.isForeignSeal(failure) { return .sealsRefused }
+                if holdSealRefusal, Self.isForeignSeal(failure) { return true }
                 let msg = AssistantMessage.makeError(api: api, model: model, text: failure.message, failure: failure)
                 out.push(.error(reason: .error, error: msg))
                 out.end(msg)
-                return .finished
+                return false
             }
             if let failure = try await Self.notAnEventStream(response, body: &stream) {
                 let msg = AssistantMessage.makeError(api: api, model: model, text: failure.message, failure: failure)
                 out.push(.error(reason: .error, error: msg))
                 out.end(msg)
-                return .finished
+                return false
             }
             let state = OpenAIResponsesState(api: api, provider: model.provider, modelId: model.id)
             state.signal = options?.cancellation
@@ -486,17 +424,12 @@ public final class OpenAIResponsesProvider:
                     events: parseSSE(bytes: stream),
                     out: out,
                     state: state,
-                    model: model,
-                    holdSealRefusal: holdSealRefusal,
-                    holdEmptyCodexStop: holdEmptyCodexStop
-                )
+                    holdSealRefusal: holdSealRefusal
+                ).sealsRefused
             }
             let cancelReg = options?.cancellation?.onCancel { _ in driveTask.cancel() }
             defer { cancelReg?.cancel() }
-            let driveResult = try await driveTask.value
-            if driveResult.sealsRefused { return .sealsRefused }
-            if driveResult.emptyCodexStop { return .emptyCodexStop }
-            return .finished
+            return try await driveTask.value
         } catch {
             if options?.cancellation?.isCancelled == true {
                 let aborted = AssistantMessage.makeAborted(api: api, model: model)
@@ -508,7 +441,7 @@ public final class OpenAIResponsesProvider:
                 out.push(.error(reason: .error, error: msg))
                 out.end(msg)
             }
-            return .finished
+            return false
         }
     }
 
@@ -519,7 +452,6 @@ public final class OpenAIResponsesProvider:
         case retryWebSocket
         case failedWithoutFallback
         case sealsRefused
-        case emptyCodexStop
     }
 
     private func runWebSocket(
@@ -530,8 +462,7 @@ public final class OpenAIResponsesProvider:
         model: Model,
         options: StreamOptions?,
         session: OpenAIResponsesSessionState,
-        holdSealRefusal: Bool = false,
-        holdEmptyCodexStop: Bool = false
+        holdSealRefusal: Bool = false
     ) async -> WebSocketRunResult {
         var headers = makeHeaders(model: model, options: options, accept: nil)
         Self.nameXaiConversation(&headers, model: model, options: options)
@@ -668,22 +599,15 @@ public final class OpenAIResponsesProvider:
                 events: webSocketEvents(from: connection),
                 out: out,
                 state: state,
-                model: model,
                 progress: progress,
                 finishOnStreamEnd: false,
-                holdSealRefusal: holdSealRefusal,
-                holdEmptyCodexStop: holdEmptyCodexStop
+                holdSealRefusal: holdSealRefusal
             )
             if result.sealsRefused {
                 // The refused request must not stay the baseline the next
                 // one is sent as an increment of.
                 session.resetWebSocketState()
                 return .sealsRefused
-            }
-            if result.emptyCodexStop {
-                // Do not chain the retry onto the empty response's id.
-                session.resetWebSocketState()
-                return .emptyCodexStop
             }
             if result.completed {
                 webSocketEndpoints.recordSuccess(url)
@@ -939,11 +863,9 @@ public final class OpenAIResponsesProvider:
         events: S,
         out: AssistantMessageStream,
         state: OpenAIResponsesState,
-        model: Model,
         progress: WebSocketStreamProgress? = nil,
         finishOnStreamEnd: Bool = true,
-        holdSealRefusal: Bool = false,
-        holdEmptyCodexStop: Bool = false
+        holdSealRefusal: Bool = false
     ) async throws -> OpenAIResponsesDriveResult where S.Element == SSEMessage {
         var emittedStart = false
         for try await sse in events {
@@ -1148,13 +1070,6 @@ public final class OpenAIResponsesProvider:
                     }
                 }
                 let final = state.finalize()
-                if holdEmptyCodexStop, Self.isEmptyCodexStop(final, model: model) {
-                    return OpenAIResponsesDriveResult(
-                        message: final,
-                        completed: false,
-                        emptyCodexStop: true
-                    )
-                }
                 out.push(.done(reason: final.stopReason, message: final))
                 out.end(final)
                 return OpenAIResponsesDriveResult(message: final, completed: true)
@@ -2409,8 +2324,6 @@ private struct OpenAIResponsesDriveResult: Sendable {
     var endedWithoutTerminalEvent = false
     /// The request was refused over its sealed items and nothing was pushed.
     var sealsRefused = false
-    /// `chatgpt-codex` completed with `.stop` and empty content; held back for 1 silent retry.
-    var emptyCodexStop = false
 }
 
 private struct WebSocketSSESequence: AsyncSequence, Sendable {

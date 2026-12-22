@@ -339,6 +339,13 @@ public struct StreamOptions: Sendable {
     /// Optional sink used by providers to surface verbose diagnostics.
     public var onVerbose: (@Sendable (VerboseEvent) async -> Void)?
 
+    /// When true, Anthropic message-level `cache_control` is anchored on the
+    /// preceding user turn instead of the final appended message. Used by
+    /// forked cache-safe turns (e.g. warm-cache compaction) to read the live
+    /// conversation cache without paying `cache_creation_input_tokens` on an
+    /// ephemeral prompt.
+    package var cacheControlOnPriorUserTurn: Bool = false
+
     public init(
         temperature: Double? = nil,
         maxTokens: Int? = nil,
