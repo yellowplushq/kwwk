@@ -60,8 +60,24 @@ public enum RuntimeToolBridge {
             pinDirect: policy.pinDirect,
             lane: policy.lane
         ) { arguments in
+            try Task.checkCancellation()
             let callId = "mcp-\(UUID().uuidString.lowercased())"
-            let result = try await tool.execute(callId, arguments, nil, nil)
+            let normalizedArgs = tool.normalizingBlankOptionalArguments(arguments)
+            let validatedArgs: JSONValue
+            do {
+                validatedArgs = try validateToolArguments(
+                    tool: Tool(name: tool.name, description: tool.description, parameters: tool.parameters),
+                    toolCall: ToolCall(id: callId, name: tool.name, arguments: normalizedArgs)
+                )
+            } catch {
+                throw CodingToolError.invalidArgument("\(tool.name): \(error.displayDescription)")
+            }
+            let cancellation = CancellationHandle()
+            let result = try await withTaskCancellationHandler {
+                try await tool.execute(callId, validatedArgs, cancellation, nil)
+            } onCancel: {
+                cancellation.cancel()
+            }
             return convertResult(result)
         }
     }

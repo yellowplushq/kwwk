@@ -13,7 +13,7 @@ public protocol RuntimeSession: Sendable {
 
     /// Interject a mid-turn steering message into an active turn (or start a
     /// turn if the runtime is idle).
-    func steer(_ text: String) async throws
+    func steer(_ text: String, options: RuntimePromptOptions) async throws
 
     /// Switch models in-place within the same runtime when supported.
     func setModel(_ model: String) async throws
@@ -42,6 +42,10 @@ public protocol RuntimeSession: Sendable {
 public extension RuntimeSession {
     func sendPrompt(_ text: String) async throws {
         try await sendPrompt(text, options: RuntimePromptOptions())
+    }
+
+    func steer(_ text: String) async throws {
+        try await steer(text, options: RuntimePromptOptions())
     }
 
     @discardableResult

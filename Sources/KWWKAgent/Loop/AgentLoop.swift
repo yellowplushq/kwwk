@@ -1571,8 +1571,10 @@ public enum AgentLoop {
         }
 
         // Partition into normal vs deferred (`.afterOthers`) phases while
-        // keeping each call's original index so tool results are always
-        // published to the transcript in model emission order.
+        // keeping each call's original index so results publish in original
+        // emission order within each phase, and completed normal tool results
+        // emit/persist immediately before deferred calls (e.g. `task_poll`)
+        // begin waiting.
         var normalCalls: [ScheduledToolCall] = []
         var afterOthersCalls: [ScheduledToolCall] = []
         for (index, call) in toolCalls.enumerated() {
@@ -1612,8 +1614,9 @@ public enum AgentLoop {
             }
         }
 
-        let inlineMessageEvents = (mode == .sequential && afterOthersCalls.isEmpty)
-        var orderedOutcomes = Array<FinalizedToolOutcome?>(repeating: nil, count: toolCalls.count)
+        let emitInlinePerCall = (mode == .sequential)
+        var publishedResults: [ToolResultMessage] = []
+        publishedResults.reserveCapacity(toolCalls.count)
 
         let normalResults = await executePhase(
             entries: normalCalls,
@@ -1624,16 +1627,21 @@ public enum AgentLoop {
             cancellation: cancellation,
             preparedSingleInTurnCalls: preparedSingleInTurnCalls,
             skipBecauseEarlierInterrupted: false,
-            emitMessageEvents: inlineMessageEvents,
+            emitMessageEvents: emitInlinePerCall,
             turnToolState: turnToolState,
             emit: emit
         )
+        let sortedNormal = normalResults.sorted { $0.0 < $1.0 }
         var normalInterrupted = false
-        for (index, outcome) in normalResults {
-            orderedOutcomes[index] = outcome
+        for (_, outcome) in sortedNormal {
             if outcome.interruptsDeferred {
                 normalInterrupted = true
             }
+            if !emitInlinePerCall {
+                await emit(.messageStart(message: .toolResult(outcome.message)))
+                await emit(.messageEnd(message: .toolResult(outcome.message)))
+            }
+            publishedResults.append(outcome.message)
         }
 
         if !afterOthersCalls.isEmpty {
@@ -1646,23 +1654,21 @@ public enum AgentLoop {
                 cancellation: cancellation,
                 preparedSingleInTurnCalls: preparedSingleInTurnCalls,
                 skipBecauseEarlierInterrupted: normalInterrupted,
-                emitMessageEvents: false,
+                emitMessageEvents: emitInlinePerCall,
                 turnToolState: turnToolState,
                 emit: emit
             )
-            for (index, outcome) in deferredResults {
-                orderedOutcomes[index] = outcome
+            let sortedDeferred = deferredResults.sorted { $0.0 < $1.0 }
+            for (_, outcome) in sortedDeferred {
+                if !emitInlinePerCall {
+                    await emit(.messageStart(message: .toolResult(outcome.message)))
+                    await emit(.messageEnd(message: .toolResult(outcome.message)))
+                }
+                publishedResults.append(outcome.message)
             }
         }
 
-        let results = orderedOutcomes.compactMap { $0?.message }
-        if !inlineMessageEvents {
-            for result in results {
-                await emit(.messageStart(message: .toolResult(result)))
-                await emit(.messageEnd(message: .toolResult(result)))
-            }
-        }
-        return results
+        return publishedResults
     }
 
     private static func isSingleInTurnTool(_ tool: AgentTool) -> Bool {

@@ -382,9 +382,9 @@ struct AgentLoopPolicyTests {
             guard case .toolResult(let result) = message else { return nil }
             return result
         }
-        #expect(results.map(\.toolCallId) == ["mixed-poll", "mixed-notify"])
+        #expect(results.map(\.toolCallId) == ["mixed-notify", "mixed-poll"])
         #expect(results.allSatisfy { !$0.isError })
-        #expect(toolResultText(results[1]) == "notified")
+        #expect(toolResultText(results[0]) == "notified")
     }
 
     @Test("abort interrupts thrown-error retry backoff")

@@ -1,4 +1,9 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#elseif canImport(Darwin)
+import Darwin
+#endif
 import KWWKAgent
 import KWWKAI
 import KWWKMCP
@@ -39,6 +44,11 @@ public struct AgyDriverConfig: Sendable {
     /// `Stop` hook callback when no `Stop` hook was received during the turn.
     /// Prevents permanent deadlocks if `agy` fails to invoke the hook.
     public var stopHookGraceSeconds: TimeInterval
+    /// Maximum time (in seconds) after a turn finishes to stay busy when a
+    /// `Stop` hook explicitly reported `fullyIdle: false` (`stopHookSignal == .busy`)
+    /// without a subsequent `fullyIdle: true` callback. Prevents a missed or
+    /// dropped follow-up Stop hook from permanently wedging idle eviction.
+    public var stopHookBusyTimeoutSeconds: TimeInterval
     /// Pass `--dangerously-skip-permissions` to `agy acp` so headless ACP turns
     /// auto-approve tool permissions without secondary review-guardian calls.
     /// Defaults to `false` as a conservative library default for non-sandbox
@@ -82,6 +92,7 @@ public struct AgyDriverConfig: Sendable {
         skillsBudgetBytes: Int = AgySkillsMaterializer.defaultBudgetBytes,
         permissionHandler: (@Sendable (ACPRequestPermissionParams) async -> ACPPermissionOutcome)? = nil,
         stopHookGraceSeconds: TimeInterval = 2.0,
+        stopHookBusyTimeoutSeconds: TimeInterval = 180.0,
         dangerouslySkipPermissions: Bool? = nil,
         logFilePath: String? = nil,
         connectTimeoutMs: Int = 30_000,
@@ -100,6 +111,7 @@ public struct AgyDriverConfig: Sendable {
         self.skillsBudgetBytes = skillsBudgetBytes
         self.permissionHandler = permissionHandler
         self.stopHookGraceSeconds = max(0, stopHookGraceSeconds)
+        self.stopHookBusyTimeoutSeconds = max(0, stopHookBusyTimeoutSeconds)
         self.dangerouslySkipPermissions = dangerouslySkipPermissions ?? false
         self.logFilePath = logFilePath
         self.connectTimeoutMs = max(100, connectTimeoutMs)
@@ -230,49 +242,83 @@ public final class AgyDriver: RuntimeDriver {
         return fullyIdle
     }
 
+    /// Process-local reference count for explicit `hooksConfigPath` targets
+    /// used with ephemeral sessions so concurrent sessions sharing an explicit
+    /// path never delete the managed hook while a sibling session is still live.
+    private static let activeExplicitHookPathRefCounts = NIOLockedValueBox<[String: Int]>([:])
+
+    private static func withHooksFileLock<T>(
+        for targetPath: URL,
+        _ body: () throws -> T
+    ) throws -> T {
+        let dir = targetPath.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        #if os(macOS) || os(Linux)
+        let lockPath = dir.appendingPathComponent(".hooks.lock").path
+        let fd = open(lockPath, O_CREAT | O_RDWR, 0o600)
+        guard fd >= 0 else {
+            return try body()
+        }
+        defer { close(fd) }
+        while flock(fd, LOCK_EX) != 0 {
+            if errno == EINTR { continue }
+            break
+        }
+        defer { _ = flock(fd, LOCK_UN) }
+        #endif
+        return try body()
+    }
+
     private static func installManagedStopHook(
         entry: JSONValue,
         at targetPath: URL
     ) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(
-            at: targetPath.deletingLastPathComponent(),
-            withIntermediateDirectories: true
-        )
-        var root: [String: JSONValue] = [:]
-        if let existingData = try? Data(contentsOf: targetPath),
-           let decoded = try? JSONDecoder().decode(JSONValue.self, from: existingData),
-           case .object(let existingObject) = decoded {
-            root = existingObject
+        try withHooksFileLock(for: targetPath) {
+            let fm = FileManager.default
+            try fm.createDirectory(
+                at: targetPath.deletingLastPathComponent(),
+                withIntermediateDirectories: true
+            )
+            var root: [String: JSONValue] = [:]
+            if let existingData = try? Data(contentsOf: targetPath),
+               let decoded = try? JSONDecoder().decode(JSONValue.self, from: existingData),
+               case .object(let existingObject) = decoded {
+                root = existingObject
+            }
+            if root[Self.stopHookEntryKey] == entry, fm.fileExists(atPath: targetPath.path) {
+                return
+            }
+            root[Self.stopHookEntryKey] = entry
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+            let data = try encoder.encode(JSONValue.object(root))
+            try data.write(to: targetPath, options: .atomic)
+            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetPath.path)
         }
-        root[Self.stopHookEntryKey] = entry
-        let encoder = JSONEncoder()
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-        let data = try encoder.encode(JSONValue.object(root))
-        try data.write(to: targetPath, options: .atomic)
-        try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetPath.path)
     }
 
     private static func removeManagedStopHook(
         expectedEntry: JSONValue,
         from targetPath: URL
     ) {
-        let fm = FileManager.default
-        guard let existingData = try? Data(contentsOf: targetPath),
-              let decoded = try? JSONDecoder().decode(JSONValue.self, from: existingData),
-              case .object(var root) = decoded else {
-            return
-        }
-        // Only remove if no newer session has replaced our managed entry.
-        guard root[Self.stopHookEntryKey] == expectedEntry else { return }
-        root.removeValue(forKey: Self.stopHookEntryKey)
-        if root.isEmpty {
-            try? fm.removeItem(at: targetPath)
-        } else {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
-            if let data = try? encoder.encode(JSONValue.object(root)) {
-                try? data.write(to: targetPath, options: .atomic)
+        try? withHooksFileLock(for: targetPath) {
+            let fm = FileManager.default
+            guard let existingData = try? Data(contentsOf: targetPath),
+                  let decoded = try? JSONDecoder().decode(JSONValue.self, from: existingData),
+                  case .object(var root) = decoded else {
+                return
+            }
+            // Only remove if no newer session has replaced our managed entry.
+            guard root[Self.stopHookEntryKey] == expectedEntry else { return }
+            root.removeValue(forKey: Self.stopHookEntryKey)
+            if root.isEmpty {
+                try? fm.removeItem(at: targetPath)
+            } else {
+                let encoder = JSONEncoder()
+                encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+                if let data = try? encoder.encode(JSONValue.object(root)) {
+                    try? data.write(to: targetPath, options: .atomic)
+                }
             }
         }
     }
@@ -415,6 +461,13 @@ public final class AgyDriver: RuntimeDriver {
             : nil
         let wireStopHook = driverConfig.wireStopHook
         let stopHookGraceSeconds = driverConfig.stopHookGraceSeconds
+        let stopHookBusyTimeoutSeconds = driverConfig.stopHookBusyTimeoutSeconds
+        // When `ephemeralTempRoot == nil`, `geminiDir` is a persistent/shared
+        // directory potentially used by multiple concurrent `agy` workers across
+        // processes. Keep the self-guarded `"kwwk-stop"` entry idempotent on
+        // disk so one worker's idle eviction or shutdown never deletes
+        // `hooks.json` out from under running teammates.
+        let shouldRemoveHookOnCleanup = (ephemeralTempRoot != nil)
 
         // Build the session first so the Stop route can reference it weakly.
         let sessionBox = AgySessionWeakBox()
@@ -427,6 +480,7 @@ public final class AgyDriver: RuntimeDriver {
             resumeSessionId: resumeSessionId,
             stopHookEnabled: wireStopHook,
             stopHookGraceSeconds: stopHookGraceSeconds,
+            stopHookBusyTimeoutSeconds: stopHookBusyTimeoutSeconds,
             onBeforeConnect: { server in
                 var env = capturedIsolatedEnv
                 guard wireStopHook, let baseURL = server.baseURL, let targetPath = targetHooksPath else {
@@ -443,6 +497,10 @@ public final class AgyDriver: RuntimeDriver {
                 let hooksJSON = Self.buildStopHooksJSON()
                 if case .object(let obj) = hooksJSON, let entry = obj[Self.stopHookEntryKey] {
                     try Self.installManagedStopHook(entry: entry, at: targetPath)
+                    if shouldRemoveHookOnCleanup {
+                        let key = targetPath.standardizedFileURL.path
+                        Self.activeExplicitHookPathRefCounts.withLockedValue { $0[key, default: 0] += 1 }
+                    }
                     installedHookEntry.withLockedValue { $0 = entry }
                 }
 
@@ -452,9 +510,27 @@ public final class AgyDriver: RuntimeDriver {
                 return env
             },
             onCleanup: {
-                if let targetPath = targetHooksPath,
-                   let entry = installedHookEntry.withLockedValue({ $0 }) {
-                    Self.removeManagedStopHook(expectedEntry: entry, from: targetPath)
+                let entry = installedHookEntry.withLockedValue { current -> JSONValue? in
+                    let value = current
+                    current = nil
+                    return value
+                }
+                if shouldRemoveHookOnCleanup,
+                   let targetPath = targetHooksPath,
+                   let entry {
+                    let key = targetPath.standardizedFileURL.path
+                    let remaining = Self.activeExplicitHookPathRefCounts.withLockedValue { counts -> Int in
+                        let next = max(0, (counts[key] ?? 1) - 1)
+                        if next == 0 {
+                            counts.removeValue(forKey: key)
+                        } else {
+                            counts[key] = next
+                        }
+                        return next
+                    }
+                    if remaining == 0 {
+                        Self.removeManagedStopHook(expectedEntry: entry, from: targetPath)
+                    }
                 }
                 if let ephemeralTempRoot {
                     try? AgySkillsMaterializer.removeEntryRecursively(at: ephemeralTempRoot)

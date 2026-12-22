@@ -596,7 +596,12 @@ public final class MCPLoopbackServer: Sendable {
                     nil
                 )
             }
-            let arguments = callParams["arguments"] ?? .object([:])
+            let arguments: JSONValue
+            if let raw = callParams["arguments"], raw != .null {
+                arguments = raw
+            } else {
+                arguments = .object([:])
+            }
             let response = await executeToolCall(id: id, name: toolName, arguments: arguments)
             return (response, nil)
 
@@ -694,7 +699,38 @@ public final class MCPLoopbackServer: Sendable {
                 )
             )
         }
-        let forwardedArgs = arguments["arguments"] ?? .object([:])
+        let forwardedArgs: JSONValue
+        switch arguments["arguments"] {
+        case nil, .null:
+            forwardedArgs = .object([:])
+        case .object(let dict):
+            forwardedArgs = .object(dict)
+        case .string(let jsonString):
+            let trimmed = jsonString.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                forwardedArgs = .object([:])
+            } else if let data = trimmed.data(using: .utf8),
+                      let decoded = try? JSONDecoder().decode(JSONValue.self, from: data),
+                      case .object = decoded {
+                forwardedArgs = decoded
+            } else {
+                return .error(
+                    id: id,
+                    error: JSONRPCErrorObject(
+                        code: JSONRPCErrorObject.invalidParams,
+                        message: "host_tool: 'arguments' must be a JSON object"
+                    )
+                )
+            }
+        default:
+            return .error(
+                id: id,
+                error: JSONRPCErrorObject(
+                    code: JSONRPCErrorObject.invalidParams,
+                    message: "host_tool: 'arguments' must be a JSON object"
+                )
+            )
+        }
         return await invokeRegisteredTool(id: id, tool: target, arguments: forwardedArgs)
     }
 
@@ -725,7 +761,7 @@ public final class MCPLoopbackServer: Sendable {
             return .response(id: id, result: result.json)
         } catch {
             let errResult = MCPCallToolResult(
-                content: [.text(error.localizedDescription)],
+                content: [.text(error.displayDescription)],
                 isError: true
             )
             return .response(id: id, result: errResult.json)
@@ -763,6 +799,7 @@ private final class LoopbackHTTPHandler: ChannelInboundHandler, @unchecked Senda
     private var head: HTTPRequestHead?
     private var body = Data()
     private var bodyTooLarge = false
+    private var activeRequestTask: Task<Void, Never>?
 
     init(server: MCPLoopbackServer?) {
         self.server = server
@@ -841,11 +878,18 @@ private final class LoopbackHTTPHandler: ChannelInboundHandler, @unchecked Senda
                 body: payload
             )
             let channel = context.channel
-            Task {
+            activeRequestTask?.cancel()
+            activeRequestTask = Task {
                 let response = await server.handleHTTPRequest(httpRequest)
                 Self.writeResponse(channel: channel, response: response)
             }
         }
+    }
+
+    func channelInactive(context: ChannelHandlerContext) {
+        activeRequestTask?.cancel()
+        activeRequestTask = nil
+        context.fireChannelInactive()
     }
 
     func errorCaught(context: ChannelHandlerContext, error: Error) {

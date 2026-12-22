@@ -444,7 +444,7 @@ struct ToolExecutionPolicyTests {
         #expect(resultText(results[2]).contains("Multiple task_poll calls"))
     }
 
-    @Test("sequential mode still defers afterOthers tools and preserves result order")
+    @Test("sequential mode still defers afterOthers tools and publishes normal results before deferred")
     func sequentialModeHonorsAfterOthersPhase() async throws {
         let faux = await registerFauxProvider()
         defer { faux.unregister() }
@@ -492,7 +492,7 @@ struct ToolExecutionPolicyTests {
         try await agent.prompt("sequential deferred")
 
         #expect(await tracker.events() == ["start:n1", "end:n1", "start:n2", "end:n2", "start:d1", "end:d1"])
-        #expect(toolResultMessages(in: agent.state.messages).map(\.toolCallId) == ["d1", "n1", "n2"])
+        #expect(toolResultMessages(in: agent.state.messages).map(\.toolCallId) == ["n1", "n2", "d1"])
     }
 
     @Test("task_poll batched with multiple non-blocking siblings executes siblings first then polls cleanly")
@@ -574,12 +574,12 @@ struct ToolExecutionPolicyTests {
         }
 
         let results = toolResultMessages(in: agent.state.messages)
-        #expect(results.map(\.toolCallId) == ["status-1", "poll-2", "react-3", "read-4"])
+        #expect(results.map(\.toolCallId) == ["status-1", "react-3", "read-4", "poll-2"])
         #expect(results.allSatisfy { !$0.isError })
         #expect(resultText(results[0]) == "bot_set_agent_status-ok")
-        #expect(resultText(results[1]).contains(taskId))
-        #expect(resultText(results[2]) == "bot_react_message-ok")
-        #expect(resultText(results[3]) == "read-ok")
+        #expect(resultText(results[1]) == "bot_react_message-ok")
+        #expect(resultText(results[2]) == "read-ok")
+        #expect(resultText(results[3]).contains(taskId))
     }
 
     @Test("Cursor inline exec serializes calls sharing a static lane")
@@ -641,6 +641,94 @@ struct ToolExecutionPolicyTests {
         let results = toolResultMessages(in: agent.state.messages)
         #expect(results.count == 2)
         #expect(results.allSatisfy { !$0.isError })
+    }
+
+    @Test("completed normal sibling toolResult is emitted and persisted to JSONL before deferred task_poll finishes")
+    func normalSiblingToolResultPersistsBeforeDeferredPollCompletes() async throws {
+        for mode in [ToolExecutionMode.parallel, .sequential] {
+            let faux = await registerFauxProvider()
+            defer { faux.unregister() }
+
+            let dir = FileManager.default.temporaryDirectory
+                .appendingPathComponent("kwwk-early-persist-\(UUID().uuidString)", isDirectory: true)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            let store = SessionStore(directory: dir)
+            let sessionId = "early-persist-\(mode.rawValue)"
+            let recorder = SessionRecorder(store: store, sessionId: sessionId, cwd: dir.path)
+
+            faux.setResponses([
+                .message(fauxAssistantMessage(
+                    blocks: [
+                        fauxToolCall(name: "send_message", arguments: [:], id: "normal-send"),
+                        fauxToolCall(name: "slow_poll", arguments: [:], id: "deferred-poll"),
+                    ],
+                    stopReason: .toolUse
+                )),
+                .message(fauxAssistantMessage("done")),
+            ])
+
+            let (pollStartedStream, pollStartedCont) = AsyncStream.makeStream(of: Void.self)
+            let (releasePollStream, releasePollCont) = AsyncStream.makeStream(of: Void.self)
+
+            let sendTool = AgentTool(
+                name: "send_message",
+                label: "send_message",
+                description: "fast normal tool",
+                parameters: ["type": "object"],
+                execute: { _, _, _, _ in
+                    AgentToolResult(content: [.text(TextContent(text: "delivered-before-poll"))])
+                }
+            )
+            let slowPoll = AgentTool(
+                name: "slow_poll",
+                label: "slow_poll",
+                description: "blocking deferred tool",
+                parameters: ["type": "object"],
+                executionPolicy: .afterOthers(),
+                execute: { _, _, _, _ in
+                    pollStartedCont.yield(())
+                    pollStartedCont.finish()
+                    for await _ in releasePollStream { break }
+                    return AgentToolResult(content: [.text(TextContent(text: "poll-finished"))])
+                }
+            )
+
+            let agent = Agent(options: AgentOptions(
+                initialState: AgentInitialState(
+                    model: faux.getModel(),
+                    tools: [sendTool, slowPoll]
+                ),
+                toolExecution: mode
+            ))
+            let unsubscribe = recorder.attach(to: agent)
+            defer { unsubscribe() }
+
+            let promptTask = Task {
+                try await agent.prompt("send then block in poll")
+            }
+
+            // Wait until the deferred `slow_poll` has started blocking.
+            // Because `SessionRecorder.attach` awaits `flush` inside the `.messageEnd`
+            // listener before `afterOthers` begins, `normal-send` is ALREADY in
+            // `agent.state.messages` AND persisted on disk in `.jsonl`!
+            for await _ in pollStartedStream { break }
+
+            let inMemoryIds = toolResultMessages(in: agent.state.messages).map(\.toolCallId)
+            #expect(inMemoryIds == ["normal-send"])
+
+            let loadedMidTurn = try await store.load(id: sessionId)
+            let persistedMidTurnIds = toolResultMessages(in: loadedMidTurn.messages).map(\.toolCallId)
+            #expect(persistedMidTurnIds == ["normal-send"])
+
+            // Release the blocking deferred tool and finish the turn cleanly.
+            releasePollCont.yield(())
+            releasePollCont.finish()
+            try await promptTask.value
+
+            let loadedFinal = try await store.load(id: sessionId)
+            let persistedFinalIds = toolResultMessages(in: loadedFinal.messages).map(\.toolCallId)
+            #expect(persistedFinalIds == ["normal-send", "deferred-poll"])
+        }
     }
 }
 

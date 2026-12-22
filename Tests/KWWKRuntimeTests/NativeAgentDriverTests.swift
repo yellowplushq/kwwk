@@ -608,4 +608,124 @@ struct NativeAgentDriverTests {
         #expect(breakCount.withLockedValue { $0 } == 2)
         await singleSession.close()
     }
+
+    @Test("NativeAgentSession.steer forwards images and audios both when idle and while streaming")
+    func nativeSteerForwardsMedia() async throws {
+        let seenUserMessages = NIOLockedValueBox<[UserMessage]>([])
+        let (streamStarted, streamStartedCont) = AsyncStream.makeStream(of: Void.self)
+        let (releaseFirstTurn, releaseFirstTurnCont) = AsyncStream.makeStream(of: Void.self)
+        let turnCounter = NIOLockedValueBox(0)
+
+        let slowTool = AgentTool(
+            name: "pause_tool",
+            label: "Pause",
+            description: "Blocks until released",
+            parameters: .object(["type": .string("object")]),
+            execute: { _, _, _, _ in
+                streamStartedCont.yield(())
+                streamStartedCont.finish()
+                for await _ in releaseFirstTurn { break }
+                return AgentToolResult(content: [.text(TextContent(text: "resumed"))])
+            }
+        )
+
+        let mockStreamFn: StreamFn = { model, context, _ in
+            for msg in context.messages {
+                if case .user(let u) = msg {
+                    seenUserMessages.withLockedValue { list in
+                        if !list.contains(u) { list.append(u) }
+                    }
+                }
+            }
+            let step = turnCounter.withLockedValue { c -> Int in
+                c += 1
+                return c
+            }
+            let stream = AssistantMessageStream()
+            Task {
+                if step == 1 {
+                    let call = ToolCall(id: "p1", name: "pause_tool", arguments: .object([:]))
+                    let msg = AssistantMessage(
+                        content: [.toolCall(call)],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id,
+                        stopReason: .toolUse
+                    )
+                    stream.push(.start(partial: msg))
+                    stream.push(.done(reason: .toolUse, message: msg))
+                    stream.end(msg)
+                } else {
+                    let msg = AssistantMessage(
+                        content: [.text(TextContent(text: "ok-\(step)"))],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id,
+                        stopReason: .stop
+                    )
+                    stream.push(.start(partial: msg))
+                    stream.push(.done(reason: .stop, message: msg))
+                    stream.end(msg)
+                }
+            }
+            return stream
+        }
+
+        let driver = NativeAgentDriver(
+            modelResolver: { id in makeTestModel(id: id) },
+            agentFactory: { config, model in
+                Agent(options: AgentOptions(
+                    initialState: AgentInitialState(
+                        systemPrompt: config.systemPrompt ?? "",
+                        model: model,
+                        tools: config.tools
+                    ),
+                    streamFn: mockStreamFn,
+                    sessionId: config.sessionId,
+                    cwd: config.cwd
+                ))
+            }
+        )
+
+        let session = try await driver.openSession(RuntimeSessionConfig(
+            sessionId: "native-media-steer",
+            cwd: FileManager.default.temporaryDirectory.path,
+            model: "mock-v1",
+            tools: [slowTool]
+        ))
+
+        let img = ImageContent(data: "iVBORw0KGgo=", mimeType: "image/png")
+        let audio = AudioContent(data: "UklGRg==", mimeType: "audio/wav")
+
+        // 1. Mid-turn steer while streaming forwards images & audios.
+        let running = Task { try await session.sendPrompt("start") }
+        for await _ in streamStarted { break }
+        try await session.steer("mid-turn media", options: RuntimePromptOptions(images: [img], audios: [audio]))
+        releaseFirstTurnCont.yield(())
+        releaseFirstTurnCont.finish()
+        try await running.value
+
+        // 2. Idle steer also forwards images & audios.
+        try await session.steer("idle media", options: RuntimePromptOptions(images: [img], audios: [audio]))
+        await session.close()
+
+        let users = seenUserMessages.withLockedValue { $0 }
+        let midTurn = try #require(users.first { user in
+            user.content.contains { block in
+                if case .text(let t) = block { return t.text == "mid-turn media" }
+                return false
+            }
+        })
+        #expect(midTurn.content.contains(.image(img)))
+        #expect(midTurn.content.contains(.audio(audio)))
+
+        let idleTurn = try #require(users.first { user in
+            user.content.contains { block in
+                if case .text(let t) = block { return t.text == "idle media" }
+                return false
+            }
+        })
+        #expect(idleTurn.content.contains(.image(img)))
+        #expect(idleTurn.content.contains(.audio(audio)))
+    }
 }

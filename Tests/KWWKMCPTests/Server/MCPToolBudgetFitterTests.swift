@@ -242,4 +242,101 @@ struct MCPToolBudgetFitterTests {
         let matches = fitter.searchOverflow(query: "list schedules", in: mixed)
         #expect(Set(matches.map(\.name)) == ["list_schedules", "create_schedule"])
     }
+
+    @Test("pinDirect tools preserve full property descriptions when non-pinned tools overflow")
+    func pinnedToolsPreserveFullPropertyDescriptionsUnderOverflow() {
+        let longShortReply = String(repeating: "Detailed formatting guidance for short_reply. ", count: 25)
+            + "Every message needs one; for a short message, repeat it."
+        #expect(longShortReply.utf8.count > 1_100)
+
+        let sendMessage = MCPTool(
+            name: "bot_send_message",
+            title: "Send Message",
+            description: "Send a message to a chat channel with an optional card and mandatory short_reply summary.",
+            inputSchema: .object([
+                "type": "object",
+                "properties": .object([
+                    "channel_id": .object(["type": "string", "description": "Target channel identifier"]),
+                    "text": .object(["type": "string", "description": "Markdown message body to post"]),
+                    "short_reply": .object(["type": "string", "description": .string(longShortReply)]),
+                ]),
+                "required": .array([.string("channel_id"), .string("text"), .string("short_reply")]),
+            ])
+        )
+
+        var candidates: [MCPToolBudgetCandidate] = [
+            MCPToolBudgetCandidate(tool: sendMessage, priority: 100, pinDirect: true),
+        ]
+        for idx in 0..<13 {
+            candidates.append(MCPToolBudgetCandidate(
+                tool: makeLargeTool(name: "pinned_core_\(idx)", descriptionSize: 180, propertyCount: 3),
+                priority: 80 - idx,
+                pinDirect: true
+            ))
+        }
+        for idx in 0..<28 {
+            candidates.append(MCPToolBudgetCandidate(
+                tool: makeLargeTool(name: "unpinned_ext_\(idx)", descriptionSize: 600, propertyCount: 8),
+                priority: 0,
+                pinDirect: false
+            ))
+        }
+
+        let config = MCPToolBudgetConfig()
+        let fitter = MCPToolBudgetFitter(config: config)
+        let fit = fitter.fit(candidates)
+
+        #expect(fit.usedOverflowMetaTools)
+        #expect(!fit.overflowTools.isEmpty)
+        #expect(fit.totalRawBytes <= config.rawLimit)
+        #expect(fit.totalWrappedBytes <= config.wrappedLimit)
+
+        let exposedSend = fit.exposedTools.first { $0.name == "bot_send_message" }
+        #expect(exposedSend != nil)
+        let exposedShortReply = exposedSend?.inputSchema["properties"]?["short_reply"]?["description"]
+        #expect(exposedShortReply == .string(longShortReply))
+    }
+
+    @Test("compacting non-pinned tools first preserves full pinDirect descriptions without overflow")
+    func compactingNonPinnedFirstPreservesPinnedWithoutOverflow() {
+        let criticalDesc = String(repeating: "Critical instruction for pinned parameter. ", count: 12)
+            + "MUST NOT BE TRUNCATED."
+        let pinned = MCPTool(
+            name: "pinned_critical",
+            description: "Critical pinned tool with full guidance that must remain intact.",
+            inputSchema: .object([
+                "type": "object",
+                "properties": .object([
+                    "critical_param": .object(["type": "string", "description": .string(criticalDesc)]),
+                ]),
+                "required": .array([.string("critical_param")]),
+            ])
+        )
+        let unpinned = (0..<4).map { idx in
+            makeLargeTool(name: "verbose_unpinned_\(idx)", descriptionSize: 700, propertyCount: 6)
+        }
+
+        let probe = MCPToolBudgetFitter()
+        let verbatimRaw = probe.encodedByteCount(of: pinned)
+            + unpinned.reduce(0) { $0 + probe.encodedByteCount(of: $1) }
+        let mixedRaw = probe.encodedByteCount(of: pinned)
+            + unpinned.reduce(0) { $0 + probe.encodedByteCount(of: probe.compactTool($1, aggressive: false)) }
+        #expect(mixedRaw < verbatimRaw)
+
+        let config = MCPToolBudgetConfig(
+            rawLimit: mixedRaw + 50,
+            wrappedLimit: 10_000,
+            perToolWrapperOverhead: 350
+        )
+        let fitter = MCPToolBudgetFitter(config: config)
+        let fit = fitter.fit(
+            [MCPToolBudgetCandidate(tool: pinned, priority: 100, pinDirect: true)]
+            + unpinned.map { MCPToolBudgetCandidate(tool: $0, priority: 0, pinDirect: false) }
+        )
+
+        #expect(!fit.usedOverflowMetaTools)
+        #expect(fit.overflowTools.isEmpty)
+        let exposedPinned = fit.exposedTools.first { $0.name == "pinned_critical" }
+        #expect(exposedPinned?.inputSchema["properties"]?["critical_param"]?["description"] == .string(criticalDesc))
+    }
 }

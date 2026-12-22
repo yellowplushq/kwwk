@@ -362,8 +362,8 @@ public final class CodexRuntimeSession: RuntimeSession {
         await eventHub.drainEvents()
     }
 
-    public func steer(_ text: String) async throws {
-        try await sendPrompt(text)
+    public func steer(_ text: String, options: RuntimePromptOptions = RuntimePromptOptions()) async throws {
+        try await sendPrompt(text, options: options)
     }
 
     public func setModel(_ model: String) async throws {

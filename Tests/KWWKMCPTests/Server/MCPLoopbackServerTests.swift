@@ -509,4 +509,135 @@ struct MCPLoopbackServerTests {
         #expect(resp2.status == 200)
         #expect(replacedTicks.withLockedValue({ $0 }) >= 2)
     }
+
+    @Test("tool errors surface CustomStringConvertible displayDescription instead of generic Foundation error")
+    func customStringConvertibleErrorSurfacesDisplayDescription() async throws {
+        struct NonLocalizedRuntimeFailure: Error, CustomStringConvertible {
+            let message: String
+            var description: String { message }
+        }
+
+        let failingTool = MCPRegisteredTool(
+            descriptor: MCPTool(name: "start_service", description: "Starts a background service")
+        ) { _ in
+            throw NonLocalizedRuntimeFailure(message: "Port 8080 is already bound by another process")
+        }
+
+        let server = MCPLoopbackServer(tools: [failingTool])
+        _ = try await server.start()
+        defer { Task { await server.stop() } }
+
+        let url = try #require(server.url)
+        let req = try JSONRPCMessage.request(
+            id: .int(21),
+            method: "tools/call",
+            params: .object([
+                "name": "start_service",
+                "arguments": .object([:]),
+            ])
+        ).encoded()
+        let resp = try await postJSON(url: url, body: req, authHeader: "Bearer \(server.bearerToken)")
+        #expect(resp.status == 200)
+        let decoded = try JSONRPCMessage.decodeAll(resp.body)
+        guard case .response(.int(21), let result)? = decoded.first else {
+            Issue.record("expected JSON-RPC response")
+            return
+        }
+        let parsed = MCPCallToolResult(json: result)
+        #expect(parsed.isError)
+        #expect(parsed.content == [.text("Port 8080 is already bound by another process")])
+    }
+
+    @Test("host_tool parses stringified JSON object arguments and rejects non-object arguments")
+    func hostToolParsesStringifiedArguments() async throws {
+        let bigSchema = JSONValue.object([
+            "type": "object",
+            "properties": .object([
+                "title": .object([
+                    "type": "string",
+                    "description": .string(String(repeating: "d", count: 500)),
+                ]),
+            ]),
+        ])
+        var tools: [MCPRegisteredTool] = []
+        for idx in 0..<6 {
+            let name = "proxy_target_\(idx)"
+            tools.append(MCPRegisteredTool(
+                descriptor: MCPTool(name: name, description: "Tool \(idx)", inputSchema: bigSchema),
+                priority: idx == 0 ? 10 : 0
+            ) { args in
+                let title: String = if case .string(let s)? = args["title"] { s } else { "empty" }
+                return MCPCallToolResult(content: [.text("title=\(title)")])
+            })
+        }
+
+        let budget = MCPToolBudgetConfig(rawLimit: 1_200, wrappedLimit: 2_000)
+        let server = MCPLoopbackServer(budgetConfig: budget, tools: tools)
+        _ = try await server.start()
+        defer { Task { await server.stop() } }
+
+        let overflowName = try #require(server.currentFitResult.overflowTools.first?.name)
+        let url = try #require(server.url)
+        let auth = "Bearer \(server.bearerToken)"
+
+        // 1. JSON-stringified object arguments are parsed and forwarded.
+        let stringifiedReq = try JSONRPCMessage.request(
+            id: .int(31),
+            method: "tools/call",
+            params: .object([
+                "name": "host_tool",
+                "arguments": .object([
+                    "name": .string(overflowName),
+                    "arguments": .string(#"{"title":"Stringified Sync"}"#),
+                ]),
+            ])
+        ).encoded()
+        let resp1 = try await postJSON(url: url, body: stringifiedReq, authHeader: auth)
+        #expect(resp1.status == 200)
+        guard case .response(.int(31), let res1)? = try JSONRPCMessage.decodeAll(resp1.body).first else {
+            Issue.record("expected JSON-RPC response for stringified arguments")
+            return
+        }
+        let parsed1 = MCPCallToolResult(json: res1)
+        #expect(!parsed1.isError)
+        #expect(parsed1.content == [.text("title=Stringified Sync")])
+
+        // 2. Whitespace-only string arguments normalize to `{}`.
+        let blankReq = try JSONRPCMessage.request(
+            id: .int(32),
+            method: "tools/call",
+            params: .object([
+                "name": "host_tool",
+                "arguments": .object([
+                    "name": .string(overflowName),
+                    "arguments": .string("   "),
+                ]),
+            ])
+        ).encoded()
+        let resp2 = try await postJSON(url: url, body: blankReq, authHeader: auth)
+        guard case .response(.int(32), let res2)? = try JSONRPCMessage.decodeAll(resp2.body).first else {
+            Issue.record("expected JSON-RPC response for blank string arguments")
+            return
+        }
+        #expect(MCPCallToolResult(json: res2).content == [.text("title=empty")])
+
+        // 3. Malformed / non-object JSON string returns invalidParams error.
+        let badReq = try JSONRPCMessage.request(
+            id: .int(33),
+            method: "tools/call",
+            params: .object([
+                "name": "host_tool",
+                "arguments": .object([
+                    "name": .string(overflowName),
+                    "arguments": .string("[1, 2, 3]"),
+                ]),
+            ])
+        ).encoded()
+        let resp3 = try await postJSON(url: url, body: badReq, authHeader: auth)
+        guard case .error(.int(33), let err3)? = try JSONRPCMessage.decodeAll(resp3.body).first else {
+            Issue.record("expected JSON-RPC invalidParams error")
+            return
+        }
+        #expect(err3.code == JSONRPCErrorObject.invalidParams)
+    }
 }

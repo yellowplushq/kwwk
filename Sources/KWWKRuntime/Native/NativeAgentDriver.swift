@@ -203,7 +203,7 @@ public final class NativeAgentSession: RuntimeSession {
         await eventHub.drainEvents()
     }
 
-    public func steer(_ text: String) async throws {
+    public func steer(_ text: String, options: RuntimePromptOptions = RuntimePromptOptions()) async throws {
         guard !state.withLockedValue({ $0.closed }) else {
             throw RuntimeError.sessionClosed
         }
@@ -217,9 +217,16 @@ public final class NativeAgentSession: RuntimeSession {
             )
         }
         if agent.state.isStreaming {
-            agent.steer(text)
+            if options.images.isEmpty && options.audios.isEmpty {
+                agent.steer(text)
+            } else {
+                var blocks: [UserBlock] = [.text(TextContent(text: text))]
+                for image in options.images { blocks.append(.image(image)) }
+                for audio in options.audios { blocks.append(.audio(audio)) }
+                agent.steer(UserMessage(content: blocks))
+            }
         } else {
-            try await agent.prompt(text)
+            try await agent.prompt(text, images: options.images, audios: options.audios)
             await eventHub.drainEvents()
         }
     }

@@ -454,12 +454,31 @@ public actor SessionStore {
         return loaded
     }
 
+    static func isFileNotFoundError(_ error: Error) -> Bool {
+        let nsError = error as NSError
+        if nsError.domain == NSPOSIXErrorDomain, nsError.code == Int(ENOENT) {
+            return true
+        }
+        if nsError.domain == NSCocoaErrorDomain,
+           nsError.code == CocoaError.fileReadNoSuchFile.rawValue
+            || nsError.code == CocoaError.fileNoSuchFile.rawValue {
+            return true
+        }
+        if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+            return isFileNotFoundError(underlying)
+        }
+        return false
+    }
+
     private func loadFull(at url: URL) throws -> LoadedSession {
         let raw: Data
         do {
             raw = try Data(contentsOf: url, options: .mappedIfSafe)
         } catch {
-            throw SessionStoreError.notFound(url.lastPathComponent)
+            if Self.isFileNotFoundError(error) {
+                throw SessionStoreError.notFound(url.lastPathComponent)
+            }
+            throw error
         }
         let lineRanges = Self.nonEmptyLineRanges(in: raw)
         guard let firstRange = lineRanges.first else {
@@ -519,16 +538,14 @@ public actor SessionStore {
         do {
             handle = try FileHandle(forReadingFrom: url)
         } catch {
-            throw SessionStoreError.notFound(url.lastPathComponent)
+            if Self.isFileNotFoundError(error) {
+                throw SessionStoreError.notFound(url.lastPathComponent)
+            }
+            throw error
         }
         defer { try? handle.close() }
 
-        let fileSize: UInt64
-        do {
-            fileSize = try handle.seekToEnd()
-        } catch {
-            throw SessionStoreError.notFound(url.lastPathComponent)
-        }
+        let fileSize = try handle.seekToEnd()
         guard fileSize > 0 else {
             throw SessionStoreError.missingHeader(url.path)
         }
@@ -677,7 +694,10 @@ public actor SessionStore {
         do {
             handle = try FileHandle(forReadingFrom: url)
         } catch {
-            throw SessionStoreError.notFound(url.lastPathComponent)
+            if Self.isFileNotFoundError(error) {
+                throw SessionStoreError.notFound(url.lastPathComponent)
+            }
+            throw error
         }
 
         let fileSize: UInt64
@@ -685,7 +705,7 @@ public actor SessionStore {
             fileSize = try handle.seekToEnd()
         } catch {
             try? handle.close()
-            throw SessionStoreError.notFound(url.lastPathComponent)
+            throw error
         }
         guard fileSize > 0 else {
             try? handle.close()

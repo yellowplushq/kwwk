@@ -127,35 +127,35 @@ public struct MCPToolBudgetFitter: Sendable {
             )
         }
 
-        // Fast path 2: standard compaction lets every tool fit directly without overflow.
-        let compactedAll = candidates.map { compactTool($0.tool, aggressive: false) }
-        let rawCompacted = compactedAll.reduce(0) { $0 + encodedByteCount(of: $1) }
-        let wrappedCompacted = rawCompacted + compactedAll.count * config.perToolWrapperOverhead
-        if rawCompacted <= config.rawLimit && wrappedCompacted <= config.wrappedLimit {
-            return MCPToolBudgetFitResult(
-                exposedTools: compactedAll,
-                overflowTools: [],
-                totalRawBytes: rawCompacted,
-                totalWrappedBytes: wrappedCompacted,
-                usedOverflowMetaTools: false
-            )
+        let hasPinned = candidates.contains { $0.pinDirect }
+        let hasUnpinned = candidates.contains { !$0.pinDirect }
+
+        // Fast path 2a/2b: when both pinned and unpinned tools are present,
+        // compact ONLY non-pinned tools first so `pinDirect` tools keep their
+        // full tool and property descriptions intact.
+        if hasPinned && hasUnpinned {
+            for aggressiveUnpinned in [false, true] {
+                let mixed = candidates.map { candidate in
+                    candidate.pinDirect
+                        ? stripAuxiliaryMetadata(candidate.tool)
+                        : compactTool(candidate.tool, aggressive: aggressiveUnpinned)
+                }
+                let rawMixed = mixed.reduce(0) { $0 + encodedByteCount(of: $1) }
+                let wrappedMixed = rawMixed + mixed.count * config.perToolWrapperOverhead
+                if rawMixed <= config.rawLimit && wrappedMixed <= config.wrappedLimit {
+                    return MCPToolBudgetFitResult(
+                        exposedTools: mixed,
+                        overflowTools: [],
+                        totalRawBytes: rawMixed,
+                        totalWrappedBytes: wrappedMixed,
+                        usedOverflowMetaTools: false
+                    )
+                }
+            }
         }
 
-        // Fast path 3: aggressive compaction fits all tools directly without overflow.
-        let aggressiveAll = candidates.map { compactTool($0.tool, aggressive: true) }
-        let rawAggressive = aggressiveAll.reduce(0) { $0 + encodedByteCount(of: $1) }
-        let wrappedAggressive = rawAggressive + aggressiveAll.count * config.perToolWrapperOverhead
-        if rawAggressive <= config.rawLimit && wrappedAggressive <= config.wrappedLimit {
-            return MCPToolBudgetFitResult(
-                exposedTools: aggressiveAll,
-                overflowTools: [],
-                totalRawBytes: rawAggressive,
-                totalWrappedBytes: wrappedAggressive,
-                usedOverflowMetaTools: false
-            )
-        }
-
-        // Overflow path: reserve budget for `host_tool` + `tool_search` first.
+        // Precompute overflow meta-tool cost so we know whether `pinDirect`
+        // tools fit with full descriptions by overflowing non-pinned tools.
         let existingNames = Set(candidates.map(\.tool.name))
         let standardMeta = makeMetaTools(ultraCompact: false, excluding: existingNames)
         let standardMetaRaw = standardMeta.reduce(0) { $0 + encodedByteCount(of: $1) }
@@ -194,36 +194,87 @@ public struct MCPToolBudgetFitter: Sendable {
                 return lhs.offset < rhs.offset
             }
 
+        let pinnedFull = pinned.map { (offset: $0.offset, tool: stripAuxiliaryMetadata($0.element.tool)) }
+        let pinnedFullRaw = pinnedFull.reduce(0) { $0 + encodedByteCount(of: $1.tool) }
+        let pinnedFullWrapped = pinnedFullRaw + pinnedFull.count * config.perToolWrapperOverhead
+        let canPreserveAllPinnedDescriptions = !pinned.isEmpty
+            && !unpinned.isEmpty
+            && (metaRaw + pinnedFullRaw <= config.rawLimit)
+            && (metaWrapped + pinnedFullWrapped <= config.wrappedLimit)
+
+        // When there are no pinned tools (or pinned tools alone cannot fit
+        // untruncated even if unpinned tools overflow), try compacting all
+        // tools directly to avoid overflow meta-tools.
+        if !canPreserveAllPinnedDescriptions {
+            // Fast path 2: standard compaction lets every tool fit directly without overflow.
+            let compactedAll = candidates.map { compactTool($0.tool, aggressive: false) }
+            let rawCompacted = compactedAll.reduce(0) { $0 + encodedByteCount(of: $1) }
+            let wrappedCompacted = rawCompacted + compactedAll.count * config.perToolWrapperOverhead
+            if rawCompacted <= config.rawLimit && wrappedCompacted <= config.wrappedLimit {
+                return MCPToolBudgetFitResult(
+                    exposedTools: compactedAll,
+                    overflowTools: [],
+                    totalRawBytes: rawCompacted,
+                    totalWrappedBytes: wrappedCompacted,
+                    usedOverflowMetaTools: false
+                )
+            }
+
+            // Fast path 3: aggressive compaction fits all tools directly without overflow.
+            let aggressiveAll = candidates.map { compactTool($0.tool, aggressive: true) }
+            let rawAggressive = aggressiveAll.reduce(0) { $0 + encodedByteCount(of: $1) }
+            let wrappedAggressive = rawAggressive + aggressiveAll.count * config.perToolWrapperOverhead
+            if rawAggressive <= config.rawLimit && wrappedAggressive <= config.wrappedLimit {
+                return MCPToolBudgetFitResult(
+                    exposedTools: aggressiveAll,
+                    overflowTools: [],
+                    totalRawBytes: rawAggressive,
+                    totalWrappedBytes: wrappedAggressive,
+                    usedOverflowMetaTools: false
+                )
+            }
+        }
+
         var selectedWithOrder: [(index: Int, tool: MCPTool)] = []
         var overflowWithOrder: [(index: Int, tool: MCPTool)] = []
         var usedRaw = metaRaw
         var usedWrapped = metaWrapped
 
-        // Fit `pinDirect` tools first: if normal compaction cannot fit EVERY
-        // pinned tool, aggressively compact pinned tools before overflowing any
-        // `pinDirect` tool so earlier verbose pinned tools never crowd out later ones.
+        // Fit `pinDirect` tools first:
+        // 1. Preserve full tool & property descriptions when all pinned tools fit.
+        // 2. Fall back to normal compaction only when full pinned descriptions exceed budget.
+        // 3. Fall back to aggressive compaction before overflowing any `pinDirect` tool
+        //    so earlier verbose pinned tools never crowd out later ones.
         if !pinned.isEmpty {
-            let pinnedNormals = pinned.map { (offset: $0.offset, tool: compactTool($0.element.tool, aggressive: false)) }
-            let pinnedNormalRaw = pinnedNormals.reduce(0) { $0 + encodedByteCount(of: $1.tool) }
-            let pinnedNormalWrapped = pinnedNormalRaw + pinnedNormals.count * config.perToolWrapperOverhead
-
-            if usedRaw + pinnedNormalRaw <= config.rawLimit && usedWrapped + pinnedNormalWrapped <= config.wrappedLimit {
-                for item in pinnedNormals {
+            if usedRaw + pinnedFullRaw <= config.rawLimit && usedWrapped + pinnedFullWrapped <= config.wrappedLimit {
+                for item in pinnedFull {
                     selectedWithOrder.append((item.offset, item.tool))
                 }
-                usedRaw += pinnedNormalRaw
-                usedWrapped += pinnedNormalWrapped
+                usedRaw += pinnedFullRaw
+                usedWrapped += pinnedFullWrapped
             } else {
-                for entry in pinned {
-                    let aggressive = compactTool(entry.element.tool, aggressive: true)
-                    let aggRaw = encodedByteCount(of: aggressive)
-                    let aggWrapped = aggRaw + config.perToolWrapperOverhead
-                    if usedRaw + aggRaw <= config.rawLimit && usedWrapped + aggWrapped <= config.wrappedLimit {
-                        selectedWithOrder.append((entry.offset, aggressive))
-                        usedRaw += aggRaw
-                        usedWrapped += aggWrapped
-                    } else {
-                        overflowWithOrder.append((entry.offset, compactTool(entry.element.tool, aggressive: false)))
+                let pinnedNormals = pinned.map { (offset: $0.offset, tool: compactTool($0.element.tool, aggressive: false)) }
+                let pinnedNormalRaw = pinnedNormals.reduce(0) { $0 + encodedByteCount(of: $1.tool) }
+                let pinnedNormalWrapped = pinnedNormalRaw + pinnedNormals.count * config.perToolWrapperOverhead
+
+                if usedRaw + pinnedNormalRaw <= config.rawLimit && usedWrapped + pinnedNormalWrapped <= config.wrappedLimit {
+                    for item in pinnedNormals {
+                        selectedWithOrder.append((item.offset, item.tool))
+                    }
+                    usedRaw += pinnedNormalRaw
+                    usedWrapped += pinnedNormalWrapped
+                } else {
+                    for entry in pinned {
+                        let aggressive = compactTool(entry.element.tool, aggressive: true)
+                        let aggRaw = encodedByteCount(of: aggressive)
+                        let aggWrapped = aggRaw + config.perToolWrapperOverhead
+                        if usedRaw + aggRaw <= config.rawLimit && usedWrapped + aggWrapped <= config.wrappedLimit {
+                            selectedWithOrder.append((entry.offset, aggressive))
+                            usedRaw += aggRaw
+                            usedWrapped += aggWrapped
+                        } else {
+                            overflowWithOrder.append((entry.offset, compactTool(entry.element.tool, aggressive: false)))
+                        }
                     }
                 }
             }
@@ -272,6 +323,17 @@ public struct MCPToolBudgetFitter: Sendable {
             totalWrappedBytes: finalWrapped,
             usedOverflowMetaTools: !overflow.isEmpty
         )
+    }
+
+    /// Drop non-essential display metadata (`title`, `outputSchema`, `annotations`)
+    /// while preserving the tool's full description and full input schema
+    /// (including every property description) untruncated.
+    private func stripAuxiliaryMetadata(_ tool: MCPTool) -> MCPTool {
+        var copy = tool
+        copy.title = nil
+        copy.outputSchema = nil
+        copy.annotations = nil
+        return copy
     }
 
     /// Compact a tool descriptor while preserving valid JSON Schema structure.

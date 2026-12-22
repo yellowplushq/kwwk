@@ -32,7 +32,7 @@ private final class MockRuntimeSession: RuntimeSession {
     var setModelCalls: [String] { state.withLockedValue { $0.setModelCalls } }
 
     func sendPrompt(_ text: String, options: RuntimePromptOptions) async throws {}
-    func steer(_ text: String) async throws {}
+    func steer(_ text: String, options: RuntimePromptOptions) async throws {}
     func setModel(_ model: String) async throws {
         state.withLockedValue {
             $0.model = model

@@ -3042,6 +3042,297 @@ struct ExternalRuntimeTests {
         #expect(cancelsAfterAbort == 1)
         #expect(endReason.withLockedValue({ $0 }) == .aborted)
     }
+
+    @Test("shared geminiDir keeps hooks.json across sibling worker close and busy stop hook fails open after timeout")
+    func sharedGeminiDirPreservesHooksAndBusyStopHookTimesOut() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-shared-hooks-busy-\(UUID().uuidString.lowercased())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let sharedGemini = tmp.appendingPathComponent("shared-gemini", isDirectory: true)
+        let workspace = tmp.appendingPathComponent("workspace", isDirectory: true)
+        let fm = FileManager.default
+        try fm.createDirectory(at: sharedGemini, withIntermediateDirectories: true)
+        try fm.createDirectory(at: workspace, withIntermediateDirectories: true)
+
+        let fakeAgyScript = """
+        #!/usr/bin/env python3
+        import json, os, sys, urllib.request
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        def post_stop(payload):
+            url = os.environ.get("KWWK_AGY_STOP_CALLBACK_URL")
+            tok = os.environ.get("KWWK_AGY_STOP_CALLBACK_TOKEN")
+            if not url:
+                return
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                resp.read()
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            params = msg.get("params") or {}
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "s-shared", "modelId": "gemini-4-neon-high"}})
+            elif method == "session/prompt":
+                text = " ".join(p.get("text", "") for p in params.get("prompt", []) if p.get("type") == "text")
+                if "STUCK_BUSY" in text:
+                    post_stop({"fullyIdle": False, "terminationReason": "BACKGROUND_RUNNING"})
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+        """
+        let fakeAgy = try writeExecutableScript(fakeAgyScript, name: "fake-agy-shared", in: tmp)
+
+        let driver = AgyDriver(config: AgyDriverConfig(
+            binary: fakeAgy.path,
+            geminiDir: sharedGemini.path,
+            wireStopHook: true,
+            materializeSkills: false,
+            stopHookGraceSeconds: 0.10,
+            stopHookBusyTimeoutSeconds: 0.35
+        ))
+
+        let sessionA = try await driver.openSession(RuntimeSessionConfig(cwd: workspace.path, model: "gemini-4-neon-high"))
+        let sessionB = try await driver.openSession(RuntimeSessionConfig(cwd: workspace.path, model: "gemini-4-neon-high"))
+
+        let hooksPath = sharedGemini.appendingPathComponent("config/hooks.json")
+        #expect(fm.fileExists(atPath: hooksPath.path))
+
+        // Closing sibling worker A MUST NOT delete shared `hooks.json` out from under live worker B.
+        await sessionA.close()
+        #expect(fm.fileExists(atPath: hooksPath.path))
+        let hooksAfterAClose = try JSONSerialization.jsonObject(with: try Data(contentsOf: hooksPath)) as? [String: Any]
+        #expect(hooksAfterAClose?[AgyDriver.stopHookEntryKey] != nil)
+
+        // Worker B receives `fullyIdle: false` (`stopHookSignal == .busy`) and never gets a follow-up `fullyIdle: true`.
+        try await sessionB.sendPrompt("STUCK_BUSY")
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        let busyBeforeTimeout = await sessionB.idleCheck()
+        #expect(!busyBeforeTimeout.isIdle)
+        #expect(busyBeforeTimeout.stopHookIdle == false)
+
+        // Past `stopHookBusyTimeoutSeconds`, `idleCheck()` MUST fail open so idle eviction is never permanently wedged.
+        try? await Task.sleep(nanoseconds: 350_000_000)
+        let idleAfterBusyTimeout = await sessionB.idleCheck()
+        #expect(idleAfterBusyTimeout.isIdle)
+        #expect(idleAfterBusyTimeout.stopHookIdle == true)
+
+        await sessionB.close()
+        // Shared `hooks.json` remains idempotently installed for persistent `geminiDir`.
+        #expect(fm.fileExists(atPath: hooksPath.path))
+    }
+
+    @Test("RuntimeToolBridge normalizes blank optional args, validates schema, and propagates task cancellation")
+    func runtimeToolBridgeValidationAndCancellation() async throws {
+        let receivedArgs = NIOLockedValueBox<JSONValue?>(nil)
+        let sawCancellation = NIOLockedValueBox(false)
+        let (startedStream, startedCont) = AsyncStream.makeStream(of: Void.self)
+
+        var tool = AgentTool(
+            name: "validated_tool",
+            label: "Validated",
+            description: "Requires name, optional tag minLength 2",
+            parameters: .object([
+                "type": .string("object"),
+                "properties": .object([
+                    "name": .object(["type": .string("string"), "minLength": .int(1)]),
+                    "tag": .object(["type": .string("string"), "minLength": .int(2)]),
+                    "wait_for_cancel": .object(["type": .string("boolean")]),
+                ]),
+                "required": .array([.string("name")]),
+                "additionalProperties": .bool(false),
+            ]),
+            execute: { _, args, cancellation, _ in
+                receivedArgs.withLockedValue { $0 = args }
+                if args["wait_for_cancel"] == .bool(true) {
+                    startedCont.yield(())
+                    startedCont.finish()
+                    let deadline = DispatchTime.now().uptimeNanoseconds + 2_000_000_000
+                    while !(cancellation?.isCancelled ?? false) && DispatchTime.now().uptimeNanoseconds < deadline {
+                        try? await Task.sleep(nanoseconds: 10_000_000)
+                    }
+                    sawCancellation.withLockedValue { $0 = cancellation?.isCancelled ?? false }
+                    try cancellation?.throwIfCancelled()
+                }
+                return AgentToolResult(content: [.text(TextContent(text: "ok"))])
+            }
+        )
+        tool.omitsBlankOptionalArguments = true
+
+        let registered = RuntimeToolBridge.makeRegisteredTool(from: tool)
+
+        // 1. Blank optional argument is stripped before schema validation.
+        let okResult = try await registered.handler(.object([
+            "name": .string("alice"),
+            "tag": .string("   "),
+        ]))
+        #expect(!okResult.isError)
+        #expect(receivedArgs.withLockedValue { $0?["tag"] } == nil)
+
+        // 2. Missing required argument fails validation before execute runs.
+        receivedArgs.withLockedValue { $0 = nil }
+        do {
+            _ = try await registered.handler(.object([:]))
+            Issue.record("Expected missing required 'name' to throw validation error")
+        } catch {
+            #expect(error.displayDescription.contains("validated_tool"))
+            #expect(error.displayDescription.contains("name"))
+        }
+        #expect(receivedArgs.withLockedValue { $0 } == nil)
+
+        // 3. Cancelling the Swift Task cancels the `CancellationHandle` passed into `tool.execute`.
+        let task = Task {
+            try await registered.handler(.object([
+                "name": .string("alice"),
+                "wait_for_cancel": .bool(true),
+            ]))
+        }
+        for await _ in startedStream { break }
+        task.cancel()
+        do {
+            _ = try await task.value
+            Issue.record("Expected cancelled tool execution to throw CancellationError")
+        } catch is CancellationError {
+            // expected
+        }
+        #expect(sawCancellation.withLockedValue { $0 })
+    }
+
+    @Test("RuntimeSession.steer forwards images and audios in ACP concurrentPrompt and cancelThenPrompt")
+    func steerForwardsMediaAcrossRuntimes() async throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-steer-media-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let promptLog = tmp.appendingPathComponent("prompts.jsonl")
+
+        let fakeScript = """
+        #!/usr/bin/env python3
+        import json, sys, threading, time
+
+        LOG_FILE = "\(promptLog.path)"
+        cancelled = threading.Event()
+        steered = threading.Event()
+
+        def send(obj):
+            sys.stdout.write(json.dumps(obj) + "\\n")
+            sys.stdout.flush()
+
+        def handle_prompt(mid, blocks):
+            with open(LOG_FILE, "a") as f:
+                f.write(json.dumps(blocks) + "\\n")
+            text = " ".join(b.get("text", "") for b in blocks if b.get("type") == "text")
+            if "WAIT_CONCURRENT" in text:
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "WORKING"}}
+                }})
+                steered.wait(timeout=5.0)
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "cancelled"}})
+                return
+            if "WAIT_CANCEL" in text:
+                send({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "update": {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "WORKING"}}
+                }})
+                cancelled.wait(timeout=5.0)
+                send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "cancelled"}})
+                return
+            steered.set()
+            send({"jsonrpc": "2.0", "id": mid, "result": {"stopReason": "end_turn"}})
+
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            msg = json.loads(line)
+            method = msg.get("method")
+            mid = msg.get("id")
+            params = msg.get("params") or {}
+            if method == "initialize":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"protocolVersion": 1}})
+            elif method == "session/new":
+                send({"jsonrpc": "2.0", "id": mid, "result": {"sessionId": "s-media", "modelId": "m-1"}})
+            elif method == "session/cancel":
+                cancelled.set()
+            elif method == "session/prompt":
+                blocks = params.get("prompt") or []
+                threading.Thread(target=handle_prompt, args=(mid, blocks), daemon=True).start()
+        """
+        let fakeBin = try writeExecutableScript(fakeScript, name: "fake-acp-steer-media", in: tmp)
+        let img = ImageContent(data: "iVBORw0KGgo=", mimeType: "image/png")
+        let audio = AudioContent(data: "UklGRg==", mimeType: "audio/wav")
+
+        // 1. ACP `.concurrentPrompt` steer preserves images & audios.
+        let concurrentDriver = ACPDriver(config: ACPDriverConfig(
+            runtimeId: .agy,
+            command: fakeBin.path,
+            steerStrategy: .concurrentPrompt
+        ))
+        let concurrentSession = try await concurrentDriver.openSession(RuntimeSessionConfig(cwd: tmp.path, model: "m-1"))
+        let sawWorking1 = NIOLockedValueBox(false)
+        let unsub1 = concurrentSession.subscribe { ev in
+            if case .textDelta("WORKING") = ev { sawWorking1.withLockedValue { $0 = true } }
+        }
+        let t1 = Task { try await concurrentSession.sendPrompt("WAIT_CONCURRENT") }
+        let d1 = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while !sawWorking1.withLockedValue({ $0 }) && DispatchTime.now().uptimeNanoseconds < d1 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try await concurrentSession.steer("STEER_MEDIA", options: RuntimePromptOptions(images: [img], audios: [audio]))
+        try await t1.value
+        unsub1()
+        await concurrentSession.close()
+
+        let log1Lines = try String(contentsOf: promptLog, encoding: .utf8)
+            .split(separator: "\n")
+            .map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [[String: Any]] }
+        #expect(log1Lines.count == 2)
+        let steerBlocks1 = log1Lines[1]
+        #expect(steerBlocks1.contains { ($0["type"] as? String) == "image" && ($0["data"] as? String) == "iVBORw0KGgo=" })
+        #expect(steerBlocks1.contains { ($0["type"] as? String) == "audio" && ($0["data"] as? String) == "UklGRg==" })
+
+        // 2. ACP `.cancelThenPrompt` steer also preserves images & audios across takeoverQueue.
+        try? FileManager.default.removeItem(at: promptLog)
+        let cancelDriver = ACPDriver(config: ACPDriverConfig(
+            runtimeId: .agy,
+            command: fakeBin.path,
+            steerStrategy: .cancelThenPrompt
+        ))
+        let cancelSession = try await cancelDriver.openSession(RuntimeSessionConfig(cwd: tmp.path, model: "m-1"))
+        let sawWorking2 = NIOLockedValueBox(false)
+        let unsub2 = cancelSession.subscribe { ev in
+            if case .textDelta("WORKING") = ev { sawWorking2.withLockedValue { $0 = true } }
+        }
+        let t2 = Task { try await cancelSession.sendPrompt("WAIT_CANCEL") }
+        let d2 = DispatchTime.now().uptimeNanoseconds + 3_000_000_000
+        while !sawWorking2.withLockedValue({ $0 }) && DispatchTime.now().uptimeNanoseconds < d2 {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        try await cancelSession.steer("STEER_QUEUED", options: RuntimePromptOptions(images: [img], audios: [audio]))
+        try await t2.value
+        unsub2()
+        await cancelSession.close()
+
+        let log2Lines = try String(contentsOf: promptLog, encoding: .utf8)
+            .split(separator: "\n")
+            .map { try JSONSerialization.jsonObject(with: Data($0.utf8)) as! [[String: Any]] }
+        #expect(log2Lines.count == 2)
+        let steerBlocks2 = log2Lines[1]
+        #expect(steerBlocks2.contains { ($0["type"] as? String) == "image" && ($0["data"] as? String) == "iVBORw0KGgo=" })
+        #expect(steerBlocks2.contains { ($0["type"] as? String) == "audio" && ($0["data"] as? String) == "UklGRg==" })
+    }
 }
 
 #endif

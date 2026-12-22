@@ -455,6 +455,7 @@ public final class ACPClient: Sendable {
         sessionId: String,
         text: String,
         images: [ImageContent] = [],
+        audios: [AudioContent] = [],
         meta: JSONValue? = nil,
         timeoutMs: Int? = nil,
         onDispatched: (@Sendable (Result<Void, Error>) -> Void)? = nil
@@ -467,6 +468,13 @@ public final class ACPClient: Sendable {
                 "type": .string("image"),
                 "data": .string(image.data),
                 "mimeType": .string(image.mimeType),
+            ]))
+        }
+        for audio in audios {
+            blocks.append(.object([
+                "type": .string("audio"),
+                "data": .string(audio.data),
+                "mimeType": .string(audio.mimeType),
             ]))
         }
         var params: [String: JSONValue] = [
@@ -841,6 +849,7 @@ public final class ACPClient: Sendable {
         sessionId: String,
         text: String,
         images: [ImageContent] = [],
+        audios: [AudioContent] = [],
         meta: JSONValue? = nil,
         timeoutMs: Int? = nil
     ) async throws -> ACPPromptResult {

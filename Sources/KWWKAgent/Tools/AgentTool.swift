@@ -79,7 +79,7 @@ public struct AgentTool: Sendable {
 extension AgentTool {
     /// `args` with every optional top-level argument that is `null`, `""`, or
     /// whitespace removed, when the tool opted in; otherwise `args` unchanged.
-    func normalizingBlankOptionalArguments(_ args: JSONValue) -> JSONValue {
+    public func normalizingBlankOptionalArguments(_ args: JSONValue) -> JSONValue {
         guard omitsBlankOptionalArguments,
               case .object(var object) = args,
               case .object(let schema) = parameters else { return args }
