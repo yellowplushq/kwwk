@@ -10,7 +10,7 @@ struct AuthResolverEnvTests {
         await APIRegistry.shared.unregister(api: "bedrock-converse-stream")
 
         let resolved = await resolveEnvAuth(
-            modelOverride: "amazon-bedrock/amazon.nova-2-lite-v1:0",
+            modelOverride: "amazon-bedrock/us.amazon.nova-2-lite-v1:0",
             environment: ["AWS_PROFILE": "default"]
         )
 

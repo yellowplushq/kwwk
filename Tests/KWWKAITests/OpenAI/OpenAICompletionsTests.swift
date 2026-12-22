@@ -1085,7 +1085,7 @@ struct OpenAICompletionsTests {
 
     @Test("every bundled kimi-coding model replays unsigned thinking, and K3-256K is priced as K3")
     func kimiCodingCatalogRows() throws {
-        for id in ["k3", "k3-256k", "kimi-for-coding", "kimi-for-coding-highspeed"] {
+        for id in ["k3", "k3-256k", "k3.2-flash", "kimi-for-coding", "kimi-for-coding-highspeed"] {
             let model = try #require(ModelsCatalog.model(provider: "kimi-coding", id: id))
             #expect(model.compat?.allowEmptySignature == true, "\(id)")
             #expect(model.compat?.forceAdaptiveThinking == true, "\(id)")
@@ -1093,6 +1093,13 @@ struct OpenAICompletionsTests {
         let k3 = try #require(ModelsCatalog.model(provider: "kimi-coding", id: "k3"))
         let wide = try #require(ModelsCatalog.model(provider: "kimi-coding", id: "k3-256k"))
         #expect(wide.cost == k3.cost)
+        let flash = try #require(ModelsCatalog.model(provider: "kimi-coding", id: "k3.2-flash"))
+        #expect(flash.api == k3.api)
+        #expect(flash.baseURL == k3.baseURL)
+        #expect(flash.input == k3.input)
+        #expect(flash.contextWindow == k3.contextWindow)
+        #expect(flash.thinkingLevelMap == k3.thinkingLevelMap)
+        #expect(flash.cost == ModelCost(input: 0.3, output: 1.2, cacheRead: 0.006, cacheWrite: 0))
     }
 
     @Test("OpenRouter reasoning_details round-trip on non-tool turns with text signatures and null-id encrypted blocks")

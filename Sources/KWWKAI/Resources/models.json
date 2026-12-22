@@ -1,36 +1,5 @@
 {
   "amazon-bedrock" : {
-    "amazon.nova-2-lite-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "contextWindow" : 1000000,
-      "cost" : {
-        "cacheRead" : 0.082500000000000004,
-        "cacheWrite" : 0,
-        "input" : 0.33,
-        "output" : 2.75
-      },
-      "id" : "amazon.nova-2-lite-v1:0",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 65535,
-      "name" : "Nova 2 Lite",
-      "provider" : "amazon-bedrock",
-      "reasoning" : true
-    },
     "amazon.nova-lite-v1:0" : {
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
@@ -151,118 +120,6 @@
         "xhigh" : "xhigh"
       }
     },
-    "anthropic.claude-fable-5-1" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 1000000,
-      "cost" : {
-        "cacheRead" : 0.275,
-        "cacheWrite" : 13.75,
-        "input" : 11,
-        "output" : 55
-      },
-      "id" : "anthropic.claude-fable-5-1",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "Claude Fable 5.1",
-      "provider" : "amazon-bedrock",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "max" : "max",
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
-    },
-    "anthropic.claude-fable-5-2" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 1000000,
-      "cost" : {
-        "cacheRead" : 0.22,
-        "cacheWrite" : 11,
-        "input" : 8.800000000000001,
-        "output" : 44
-      },
-      "id" : "anthropic.claude-fable-5-2",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 128000,
-      "name" : "Claude Fable 5.2",
-      "provider" : "amazon-bedrock",
-      "reasoning" : true,
-      "thinkingLevelMap" : {
-        "max" : "max",
-        "off" : null,
-        "xhigh" : "xhigh"
-      }
-    },
-    "anthropic.claude-haiku-4-5-20251001-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 0.11,
-        "cacheWrite" : 1.375,
-        "input" : 1.1,
-        "output" : 5.5
-      },
-      "id" : "anthropic.claude-haiku-4-5-20251001-v1:0",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 64000,
-      "name" : "Claude Haiku 4.5",
-      "provider" : "amazon-bedrock",
-      "reasoning" : true
-    },
     "anthropic.claude-haiku-5-5" : {
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
@@ -309,71 +166,6 @@
         "max" : "max",
         "xhigh" : "xhigh"
       }
-    },
-    "anthropic.claude-opus-4-1-20250805-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 1.5,
-        "cacheWrite" : 18.75,
-        "input" : 15,
-        "output" : 75
-      },
-      "id" : "anthropic.claude-opus-4-1-20250805-v1:0",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 32000,
-      "name" : "Claude Opus 4.1",
-      "provider" : "amazon-bedrock",
-      "reasoning" : true
-    },
-    "anthropic.claude-opus-4-5-20251101-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 0.55,
-        "cacheWrite" : 6.875,
-        "input" : 5.5,
-        "output" : 27.5
-      },
-      "id" : "anthropic.claude-opus-4-5-20251101-v1:0",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 64000,
-      "name" : "Claude Opus 4.5",
-      "provider" : "amazon-bedrock",
-      "reasoning" : true
     },
     "anthropic.claude-opus-4-6-v1" : {
       "api" : "bedrock-converse-stream",
@@ -526,40 +318,6 @@
         "off" : null,
         "xhigh" : "xhigh"
       }
-    },
-    "anthropic.claude-sonnet-4-5-20250929-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "compat" : {
-        "supportsStrictMode" : true
-      },
-      "contextWindow" : 200000,
-      "cost" : {
-        "cacheRead" : 0.33,
-        "cacheWrite" : 4.125,
-        "input" : 3.3,
-        "output" : 16.5
-      },
-      "id" : "anthropic.claude-sonnet-4-5-20250929-v1:0",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 64000,
-      "name" : "Claude Sonnet 4.5",
-      "provider" : "amazon-bedrock",
-      "reasoning" : true
     },
     "anthropic.claude-sonnet-4-6" : {
       "api" : "bedrock-converse-stream",
@@ -4085,68 +3843,6 @@
       "provider" : "amazon-bedrock",
       "reasoning" : false
     },
-    "meta.llama4-maverick-17b-instruct-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "contextWindow" : 1000000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.24,
-        "output" : 0.97
-      },
-      "id" : "meta.llama4-maverick-17b-instruct-v1:0",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 8192,
-      "name" : "Llama 4 Maverick 17B Instruct",
-      "provider" : "amazon-bedrock",
-      "reasoning" : false
-    },
-    "meta.llama4-scout-17b-instruct-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "contextWindow" : 10000000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.17,
-        "output" : 0.66
-      },
-      "id" : "meta.llama4-scout-17b-instruct-v1:0",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 8192,
-      "name" : "Llama 4 Scout 17B Instruct",
-      "provider" : "amazon-bedrock",
-      "reasoning" : false
-    },
     "minimax.minimax-m2" : {
       "api" : "bedrock-converse-stream",
       "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
@@ -4402,37 +4098,6 @@
       },
       "maxTokens" : 8192,
       "name" : "Mistral Large 3",
-      "provider" : "amazon-bedrock",
-      "reasoning" : false
-    },
-    "mistral.pixtral-large-2502-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "contextWindow" : 128000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 2,
-        "output" : 6
-      },
-      "id" : "mistral.pixtral-large-2502-v1:0",
-      "input" : [
-        "text",
-        "image"
-      ],
-      "inputLimits" : {
-        "images" : {
-          "maxPerMessage" : 20,
-          "resize" : {
-            "jpegQuality" : 80,
-            "maxBytes" : 4718592,
-            "maxHeight" : 2000,
-            "maxWidth" : 2000
-          }
-        }
-      },
-      "maxTokens" : 8192,
-      "name" : "Pixtral Large (25.02)",
       "provider" : "amazon-bedrock",
       "reasoning" : false
     },
@@ -7303,44 +6968,6 @@
       },
       "maxTokens" : 131072,
       "name" : "GLM-5.4 (US)",
-      "provider" : "amazon-bedrock",
-      "reasoning" : true
-    },
-    "writer.palmyra-x4-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "contextWindow" : 122880,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 2.5,
-        "output" : 10
-      },
-      "id" : "writer.palmyra-x4-v1:0",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 8192,
-      "name" : "Palmyra X4",
-      "provider" : "amazon-bedrock",
-      "reasoning" : true
-    },
-    "writer.palmyra-x5-v1:0" : {
-      "api" : "bedrock-converse-stream",
-      "baseUrl" : "https:\/\/bedrock-runtime.us-east-1.amazonaws.com",
-      "contextWindow" : 1040000,
-      "cost" : {
-        "cacheRead" : 0,
-        "cacheWrite" : 0,
-        "input" : 0.6,
-        "output" : 6
-      },
-      "id" : "writer.palmyra-x5-v1:0",
-      "input" : [
-        "text"
-      ],
-      "maxTokens" : 8192,
-      "name" : "Palmyra X5",
       "provider" : "amazon-bedrock",
       "reasoning" : true
     },
@@ -11545,6 +11172,47 @@
         "xhigh" : "xhigh"
       }
     },
+    "claude-opus-5-6" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/anthropic",
+      "compat" : {
+        "forceAdaptiveThinking" : true,
+        "sendSessionAffinityHeaders" : true,
+        "supportsTemperature" : false,
+        "supportsThinkingDisplayUpdates" : true
+      },
+      "contextWindow" : 1000000,
+      "cost" : {
+        "cacheRead" : 0.2,
+        "cacheWrite" : 5,
+        "input" : 4,
+        "output" : 20
+      },
+      "id" : "claude-opus-5-6",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "Claude Opus 5.6",
+      "provider" : "cloudflare-ai-gateway",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "max" : "max",
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
     "claude-sonnet-4-6" : {
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/anthropic",
@@ -11654,6 +11322,47 @@
       },
       "maxTokens" : 128000,
       "name" : "Claude Sonnet 5.5",
+      "provider" : "cloudflare-ai-gateway",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "max" : "max",
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
+    "claude-sonnet-5-6" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/gateway.ai.cloudflare.com\/v1\/{CLOUDFLARE_ACCOUNT_ID}\/{CLOUDFLARE_GATEWAY_ID}\/anthropic",
+      "compat" : {
+        "forceAdaptiveThinking" : true,
+        "sendSessionAffinityHeaders" : true,
+        "supportsTemperature" : false,
+        "supportsThinkingDisplayUpdates" : true
+      },
+      "contextWindow" : 1000000,
+      "cost" : {
+        "cacheRead" : 0.1,
+        "cacheWrite" : 2.5,
+        "input" : 2,
+        "output" : 10
+      },
+      "id" : "claude-sonnet-5-6",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "Claude Sonnet 5.6",
       "provider" : "cloudflare-ai-gateway",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -12681,8 +12390,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.059999999999999998,
-        "output" : 0.24
+        "input" : 0.0011000000000000001,
+        "output" : 0.0011000000000000001
       },
       "id" : "workers-ai\/@cf\/daily-co\/phonellm-mini-alpha-2",
       "input" : [
@@ -13141,8 +12850,8 @@
       "cost" : {
         "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.059999999999999998,
-        "output" : 0.24
+        "input" : 0.0011000000000000001,
+        "output" : 0.0011000000000000001
       },
       "id" : "@cf\/daily-co\/phonellm-mini-alpha-2",
       "input" : [
@@ -15663,10 +15372,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.029999999999999999,
+        "cacheRead" : 0.074999999999999997,
         "cacheWrite" : 0,
-        "input" : 0.15,
-        "output" : 0.5
+        "input" : 0.375,
+        "output" : 1.25
       },
       "id" : "accounts\/fireworks\/routers\/glm-5p3-flash-ultrafast",
       "input" : [
@@ -17267,6 +16976,63 @@
         "xhigh" : "xhigh"
       }
     },
+    "claude-opus-5.6" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/api.individual.githubcopilot.com",
+      "compat" : {
+        "forceAdaptiveThinking" : true,
+        "supportsMidConvoEffort" : true,
+        "supportsMidConvoSystemMessages" : true,
+        "supportsMidConvoToolChanges" : true,
+        "supportsStrictTools" : true,
+        "supportsTemperature" : false
+      },
+      "contextWindow" : 328000,
+      "cost" : {
+        "cacheRead" : 0.2,
+        "cacheWrite" : 5,
+        "input" : 4,
+        "output" : 20
+      },
+      "headers" : {
+        "Copilot-Integration-Id" : "vscode-chat",
+        "Editor-Plugin-Version" : "copilot-chat\/0.35.0",
+        "Editor-Version" : "vscode\/1.107.0",
+        "User-Agent" : "GitHubCopilotChat\/0.35.0"
+      },
+      "id" : "claude-opus-5.6",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "Claude Opus 5.6",
+      "promptCache" : {
+        "long" : 3600,
+        "short" : 300
+      },
+      "provider" : "github-copilot",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
     "claude-sonnet-5" : {
       "api" : "anthropic-messages",
       "baseUrl" : "https:\/\/api.individual.githubcopilot.com",
@@ -17357,6 +17123,59 @@
       },
       "maxTokens" : 128000,
       "name" : "Claude Sonnet 5.5",
+      "promptCache" : {
+        "long" : 3600,
+        "short" : 300
+      },
+      "provider" : "github-copilot",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "max" : "max",
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
+    "claude-sonnet-5.6" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/api.individual.githubcopilot.com",
+      "compat" : {
+        "forceAdaptiveThinking" : true,
+        "supportsMidConvoEffort" : true,
+        "supportsMidConvoSystemMessages" : true,
+        "supportsMidConvoToolChanges" : true,
+        "supportsStrictTools" : true,
+        "supportsTemperature" : false
+      },
+      "contextWindow" : 328000,
+      "cost" : {
+        "cacheRead" : 0.1,
+        "cacheWrite" : 2.5,
+        "input" : 2,
+        "output" : 10
+      },
+      "headers" : {
+        "Copilot-Integration-Id" : "vscode-chat",
+        "Editor-Plugin-Version" : "copilot-chat\/0.35.0",
+        "Editor-Version" : "vscode\/1.107.0",
+        "User-Agent" : "GitHubCopilotChat\/0.35.0"
+      },
+      "id" : "claude-sonnet-5.6",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 128000,
+      "name" : "Claude Sonnet 5.6",
       "promptCache" : {
         "long" : 3600,
         "short" : 300
@@ -20496,7 +20315,7 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.029700000000000001,
+        "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
         "input" : 0.9,
         "output" : 2.7
@@ -20820,8 +20639,8 @@
       "cost" : {
         "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0.82655,
-        "output" : 1.544
+        "input" : 0.888188,
+        "output" : 1.5082
       },
       "id" : "deepseek-ai\/DeepSeek-V4-Pro",
       "input" : [
@@ -21072,10 +20891,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.044999999999999998,
+        "cacheRead" : 0.031875000000000001,
         "cacheWrite" : 0,
-        "input" : 0.080000000000000002,
-        "output" : 0.22
+        "input" : 0.063750000000000001,
+        "output" : 0.19125
       },
       "id" : "google\/gemma-4-26B-A4B-it",
       "input" : [
@@ -22481,10 +22300,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.066000000000000003,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.072999999999999995,
-        "output" : 0.108
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "Qwen\/Qwen3.5-9B",
       "input" : [
@@ -22951,10 +22770,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0015,
+        "cacheRead" : 0.0010250000000000001,
         "cacheWrite" : 0,
-        "input" : 0.035000000000000003,
-        "output" : 0.1405
+        "input" : 0.0195,
+        "output" : 0.071749999999999994
       },
       "id" : "tencent\/Hy4-flash",
       "input" : [
@@ -23622,6 +23441,49 @@
       },
       "maxTokens" : 1048576,
       "name" : "Kimi K3.1 Pro Highspeed",
+      "provider" : "kimi-coding",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : null,
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : null
+      }
+    },
+    "k3.2-flash" : {
+      "api" : "anthropic-messages",
+      "baseUrl" : "https:\/\/api.kimi.com\/coding",
+      "compat" : {
+        "allowEmptySignature" : true,
+        "forceAdaptiveThinking" : true
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.006,
+        "cacheWrite" : 0,
+        "input" : 0.3,
+        "output" : 1.2
+      },
+      "id" : "k3.2-flash",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 1048576,
+      "name" : "Kimi K3.2 Flash",
       "provider" : "kimi-coding",
       "reasoning" : true,
       "thinkingLevelMap" : {
@@ -32916,7 +32778,7 @@
         "requiresReasoningContentOnAssistantMessages" : true,
         "supportsStore" : false,
         "supportsStrictMode" : true,
-        "thinkingFormat" : "deepseek"
+        "thinkingFormat" : "openai"
       },
       "contextWindow" : 1000000,
       "cost" : {
@@ -32950,7 +32812,7 @@
         "max" : "max",
         "medium" : null,
         "minimal" : null,
-        "off" : null,
+        "off" : "none",
         "xhigh" : null
       }
     },
@@ -34274,10 +34136,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.016500000000000001,
+        "cacheRead" : 0.0089999999999999993,
         "cacheWrite" : 0,
         "input" : 0.034000000000000002,
-        "output" : 0.6
+        "output" : 0.46
       },
       "id" : "~deepseek\/deepseek-flash-latest",
       "input" : [
@@ -35161,10 +35023,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.041000000000000002,
+        "cacheRead" : 0.02,
         "cacheWrite" : 0,
-        "input" : 0.042000000000000003,
-        "output" : 0.184
+        "input" : 0.11,
+        "output" : 0.6
       },
       "id" : "~z-ai\/glm-flash-latest",
       "input" : [
@@ -35535,8 +35397,8 @@
       "cost" : {
         "cacheRead" : 0.014999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.5,
-        "output" : 1.5
+        "input" : 0.438,
+        "output" : 1.33
       },
       "id" : "amazon\/ergo-1.0:batch",
       "input" : [
@@ -37928,8 +37790,8 @@
       "cost" : {
         "cacheRead" : 0.2,
         "cacheWrite" : 0,
-        "input" : 0.77585,
-        "output" : 1.5863
+        "input" : 0.888188,
+        "output" : 1.5082
       },
       "id" : "deepseek\/deepseek-v4-pro",
       "input" : [
@@ -38174,10 +38036,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.016500000000000001,
+        "cacheRead" : 0.0089999999999999993,
         "cacheWrite" : 0,
         "input" : 0.034000000000000002,
-        "output" : 0.6
+        "output" : 0.46
       },
       "id" : "deepseek\/deepseek-v4.1-flash-1214",
       "input" : [
@@ -38222,7 +38084,7 @@
         "cacheRead" : 0.002,
         "cacheWrite" : 0,
         "input" : 0.044999999999999998,
-        "output" : 0.196
+        "output" : 0.194
       },
       "id" : "deepseek\/deepseek-v4.1-flash-1214:batch",
       "input" : [
@@ -40043,10 +39905,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.031875000000000001,
+        "cacheRead" : 0.037499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.063750000000000001,
-        "output" : 0.19125
+        "input" : 0.074999999999999997,
+        "output" : 0.225
       },
       "id" : "google\/gemma-4-26b-a4b-it",
       "input" : [
@@ -41250,10 +41112,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0074999999999999997,
+        "cacheRead" : 0.014999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.074999999999999997,
-        "output" : 0.3
+        "input" : 0.15,
+        "output" : 0.6
       },
       "id" : "minimax\/minimax-m3.1-flash",
       "input" : [
@@ -46886,10 +46748,10 @@
       },
       "contextWindow" : 131072,
       "cost" : {
-        "cacheRead" : 0.018499999999999999,
+        "cacheRead" : 0,
         "cacheWrite" : 0,
-        "input" : 0.036999999999999998,
-        "output" : 0.17
+        "input" : 0.089999999999999997,
+        "output" : 0.36
       },
       "id" : "openai\/gpt-oss-120b",
       "input" : [
@@ -47818,10 +47680,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.072999999999999995,
+        "cacheRead" : 0.076499999999999999,
         "cacheWrite" : 0,
-        "input" : 0.081000000000000003,
-        "output" : 0.119
+        "input" : 0.085000000000000006,
+        "output" : 0.125
       },
       "id" : "qwen\/qwen3.5-9b",
       "input" : [
@@ -48221,10 +48083,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.105,
+        "cacheRead" : 0.108,
         "cacheWrite" : 0,
-        "input" : 0.117,
-        "output" : 0.878
+        "input" : 0.12,
+        "output" : 0.9
       },
       "id" : "qwen\/qwen3.6-35b-a3b",
       "input" : [
@@ -50924,10 +50786,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.041000000000000002,
+        "cacheRead" : 0.02,
         "cacheWrite" : 0,
-        "input" : 0.042000000000000003,
-        "output" : 0.184
+        "input" : 0.11,
+        "output" : 0.6
       },
       "id" : "z-ai\/glm-5.3-flash",
       "input" : [
@@ -54254,6 +54116,59 @@
         "xhigh" : "xhigh"
       }
     },
+    "claude-opus-5-6" : {
+      "api" : "pi-messages",
+      "baseUrl" : "https:\/\/radius.pi.dev\/v1",
+      "contextWindow" : 1000000,
+      "cost" : {
+        "cacheRead" : 0.2,
+        "cacheWrite" : 5,
+        "input" : 4,
+        "output" : 20
+      },
+      "enabled" : true,
+      "id" : "claude-opus-5-6",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "lab" : "Anthropic",
+      "maxTokens" : 128000,
+      "name" : "Claude Opus 5.6",
+      "promptCache" : {
+        "long" : 3600,
+        "short" : 300
+      },
+      "provider" : "radius",
+      "providers" : [
+        {
+          "credential" : "radius",
+          "id" : "vercel-ai-gateway",
+          "name" : "Vercel AI Gateway",
+          "source" : "radius"
+        }
+      ],
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
     "claude-sonnet-5" : {
       "api" : "pi-messages",
       "baseUrl" : "https:\/\/radius.pi.dev\/v1",
@@ -54331,6 +54246,59 @@
       "lab" : "Anthropic",
       "maxTokens" : 128000,
       "name" : "Claude Sonnet 5.5",
+      "promptCache" : {
+        "long" : 3600,
+        "short" : 300
+      },
+      "provider" : "radius",
+      "providers" : [
+        {
+          "credential" : "radius",
+          "id" : "vercel-ai-gateway",
+          "name" : "Vercel AI Gateway",
+          "source" : "radius"
+        }
+      ],
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : null,
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
+    "claude-sonnet-5-6" : {
+      "api" : "pi-messages",
+      "baseUrl" : "https:\/\/radius.pi.dev\/v1",
+      "contextWindow" : 1000000,
+      "cost" : {
+        "cacheRead" : 0.1,
+        "cacheWrite" : 2.5,
+        "input" : 2,
+        "output" : 10
+      },
+      "enabled" : true,
+      "id" : "claude-sonnet-5-6",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "lab" : "Anthropic",
+      "maxTokens" : 128000,
+      "name" : "Claude Sonnet 5.6",
       "promptCache" : {
         "long" : 3600,
         "short" : 300

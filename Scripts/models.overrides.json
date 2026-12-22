@@ -1,7 +1,7 @@
 {
   "$note": "kwwk's corrections to pi-mono's catalog, laid over it by kwwk-generate-models. Objects merge key by key, other values replace, null removes. Say why and when beside each group.",
   "kimi-coding": {
-    "$note": "kwwk speaks Anthropic Messages to Kimi's coding endpoint (registerKimiCoding pins anthropic-messages), so the Chat Completions wire pi-mono moved kimi-coding to on 2026-10-15 is held back here: base URL without /v1, Anthropic compat, no Chat Completions flags. That endpoint returns thinking with an empty signature and refuses a replay that drops it (kwwk #183, 2026-10-11); k3-256k and the k3.1-pro pair are priced, not free (the pair at Moonshot API's list price, 2026-10-24); the k3.1 pair takes k3's map, since models.dev lists the same efforts for both (low, high, max; 2026-10-24) and pi reads them only for its k3-style ids.",
+    "$note": "kwwk speaks Anthropic Messages to Kimi's coding endpoint (registerKimiCoding pins anthropic-messages), so the Chat Completions wire pi-mono moved kimi-coding to on 2026-10-15 is held back here: base URL without /v1, Anthropic compat, no Chat Completions flags. That endpoint returns thinking with an empty signature and refuses a replay that drops it (kwwk #183, 2026-10-11); k3-256k and the k3.1-pro pair are priced, not free (the pair at Moonshot API's list price, 2026-10-24); the k3.1 pair takes k3's map, since models.dev lists the same efforts for both (low, high, max; 2026-10-24) and pi reads them only for its k3-style ids. k3.2-flash (2026-12-22) is as k3.1-pro: low, high and max, and thinking off is refused (Kimi Code docs, Model Configuration); priced at the list price on platform.kimi.ai/docs/pricing/chat, 2026-12-22.",
     "k3-256k": {
       "api": "anthropic-messages",
       "baseUrl": "https://api.kimi.com/coding",
@@ -121,10 +121,34 @@
         "off": null,
         "xhigh": null
       }
+    },
+    "k3.2-flash": {
+      "api": "anthropic-messages",
+      "baseUrl": "https://api.kimi.com/coding",
+      "compat": {
+        "$replace": true,
+        "allowEmptySignature": true,
+        "forceAdaptiveThinking": true
+      },
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.006
+      },
+      "thinkingLevelMap": {
+        "$replace": true,
+        "high": "high",
+        "low": "low",
+        "max": "max",
+        "medium": null,
+        "minimal": null,
+        "off": null,
+        "xhigh": null
+      }
     }
   },
   "github-copilot": {
-    "$note": "Copilot's own limits and list, read from GET api.githubcopilot.com/models with a signed-in account on 2026-10-13, rechecked 2026-11-10. pi-mono carries each vendor's native window (1M for most), which Copilot does not give: a session would overflow long before kwwk thought to compact. contextWindow is Copilot's max_prompt_tokens + max_output_tokens (never above its max_context_window_tokens), since kwwk budgets a prompt as the window less the output reserve. A null is a model Copilot no longer lists. claude-fable-5.2 and gemini-4-carbon (2026-11-11) and gemini-4-hydrogen (2026-11-16), gemini-4-neon, gpt-6.2-astra and gpt-6.2-sol (2026-11-19), gpt-6.3-astra (2026-12-13), and gemini-helium (2026-12-21), with no signed-in Copilot account at hand, take their siblings' limits (claude-fable-5.1, gemini-4-argon, gpt-6.1-sol, gpt-6.2-astra, gemini-4-hydrogen) until read off Copilot's /models; mai-code-2 and mai-code-2-flash (2026-11-19), with no sibling, take the window of Copilot's other Responses-wire models (400k): a window kept too small only compacts early, one too large overflows. claude-opus-5 and gpt-5.6-terra left pi and models.dev on 2026-11-24 (pi 45a3cb606), and claude-fable-5, gemini-3.8-flash, gemini-4-argon and grok-4.6 left pi and models.dev on 2026-12-11; they are null here so their old window override does not leave a row with no id. gpt-6.2-sol takes reasoning.summary detailed when the caller names none (omp #20804, can1357/oh-my-pi bcbf860): its live probe of 2026-11-27 at high effort got 3 non-empty summary blocks / 1466 chars with detailed against 1 / 451 with auto, and stored Sol sessions often had blank auto blocks; gpt-6.2-astra went the other way (2 / 1395 against 6 / 3598) and gpt-5.5 was not checked, so only Sol. omp also sets it on gpt-6.2-sol-1m, a long-context row kwwk does not have.",
+    "$note": "Copilot's own limits and list, read from GET api.githubcopilot.com/models with a signed-in account on 2026-10-13, rechecked 2026-11-10. pi-mono carries each vendor's native window (1M for most), which Copilot does not give: a session would overflow long before kwwk thought to compact. contextWindow is Copilot's max_prompt_tokens + max_output_tokens (never above its max_context_window_tokens), since kwwk budgets a prompt as the window less the output reserve. A null is a model Copilot no longer lists. claude-fable-5.2 and gemini-4-carbon (2026-11-11) and gemini-4-hydrogen (2026-11-16), gemini-4-neon, gpt-6.2-astra and gpt-6.2-sol (2026-11-19), gpt-6.3-astra (2026-12-13), gemini-helium (2026-12-21), and claude-opus-5.6 and claude-sonnet-5.6 (2026-12-22), with no signed-in Copilot account at hand, take their siblings' limits (claude-fable-5.1, gemini-4-argon, gpt-6.1-sol, gpt-6.2-astra, gemini-4-hydrogen, the Claude 5.5 pair) until read off Copilot's /models; mai-code-2 and mai-code-2-flash (2026-11-19), with no sibling, take the window of Copilot's other Responses-wire models (400k): a window kept too small only compacts early, one too large overflows. claude-opus-5 and gpt-5.6-terra left pi and models.dev on 2026-11-24 (pi 45a3cb606), and claude-fable-5, gemini-3.8-flash, gemini-4-argon and grok-4.6 left pi and models.dev on 2026-12-11; they are null here so their old window override does not leave a row with no id. gpt-6.2-sol takes reasoning.summary detailed when the caller names none (omp #20804, can1357/oh-my-pi bcbf860): its live probe of 2026-11-27 at high effort got 3 non-empty summary blocks / 1466 chars with detailed against 1 / 451 with auto, and stored Sol sessions often had blank auto blocks; gpt-6.2-astra went the other way (2 / 1395 against 6 / 3598) and gpt-5.5 was not checked, so only Sol. omp also sets it on gpt-6.2-sol-1m, a long-context row kwwk does not have. claude-opus-5.6 takes claude-opus-5.5's effort map, which pi gives only to 5.5.",
     "claude-fable-5": null,
     "claude-fable-5.1": {
       "contextWindow": 264000,
@@ -149,12 +173,28 @@
     "claude-opus-5.5": {
       "contextWindow": 328000
     },
+    "claude-opus-5.6": {
+      "contextWindow": 328000,
+      "thinkingLevelMap": {
+        "$replace": true,
+        "high": "high",
+        "low": "low",
+        "max": "max",
+        "medium": "medium",
+        "minimal": null,
+        "off": null,
+        "xhigh": "xhigh"
+      }
+    },
     "claude-sonnet-4.6": null,
     "claude-sonnet-5": {
       "contextWindow": 264000,
       "maxTokens": 64000
     },
     "claude-sonnet-5.5": {
+      "contextWindow": 328000
+    },
+    "claude-sonnet-5.6": {
       "contextWindow": 328000
     },
     "gemini-3.8-flash": null,
@@ -647,10 +687,28 @@
       "compat": {
         "supportsThinkingDisplayUpdates": true
       }
+    },
+    "claude-opus-5-6": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
+    },
+    "claude-sonnet-5-6": {
+      "compat": {
+        "supportsThinkingDisplayUpdates": true
+      }
     }
   },
   "opencode-go": {
-    "$note": "MiniMax-M4 always thinks: thinking.type disabled (and effort none) is refused with 400 error 2013 on every host, per can1357/oh-my-pi ee70636 (2026-12-03, thinking-requires-effort moved to the class-level m4 rule). pi gives MiniMax's own rows and OpenRouter's an off: null map but none to these two Anthropic-wire gateways, so kwwk would send thinking disabled at off. off: null makes it leave thinking out instead; the other levels stay as pi has them.",
+    "$note": "MiniMax-M4 always thinks: thinking.type disabled (and effort none) is refused with 400 error 2013 on every host, per can1357/oh-my-pi ee70636 (2026-12-03, thinking-requires-effort moved to the class-level m4 rule). pi gives MiniMax's own rows and OpenRouter's an off: null map but none to these two Anthropic-wire gateways, so kwwk would send thinking disabled at off. off: null makes it leave thinking out instead; the other levels stay as pi has them. DeepSeek V4.1 Flash goes the other way: models.dev lists low, high and max only, so pi maps off to null and kwwk could not turn thinking off, but OpenCode Go takes reasoning_effort none (its request log showed 0 reasoning tokens; yetone/magpie a572151437, 2026-12-22). That is the only off form shown to work, so the row uses the openai thinking format, which sends reasoning_effort alone.",
+    "deepseek-v4.1-flash": {
+      "compat": {
+        "thinkingFormat": "openai"
+      },
+      "thinkingLevelMap": {
+        "off": "none"
+      }
+    },
     "minimax-m4": {
       "thinkingLevelMap": {
         "$replace": true,

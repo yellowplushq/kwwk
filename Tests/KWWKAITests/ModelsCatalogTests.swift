@@ -101,6 +101,8 @@ struct ModelsCatalogTests {
         ("vercel-ai-gateway", "anthropic/claude-sonnet-5.6", "anthropic/claude-sonnet-5.5"),
         ("opencode", "claude-opus-5-6", "claude-opus-5-5"),
         ("opencode", "claude-sonnet-5-6", "claude-sonnet-5-5"),
+        ("cloudflare-ai-gateway", "claude-opus-5-6", "claude-opus-5-5"),
+        ("cloudflare-ai-gateway", "claude-sonnet-5-6", "claude-sonnet-5-5"),
     ])
     func claude56(provider: String, id: String, sibling: String) throws {
         let model = try #require(ModelsCatalog.model(provider: provider, id: id))
@@ -127,6 +129,46 @@ struct ModelsCatalogTests {
             #expect(AnthropicProvider.supportsNativeCompaction(model: model))
             #expect(model.cost == older.cost)
         }
+    }
+
+    /// Copilot serves less than Claude's native window and Radius rides
+    /// pi-messages, so these rows are held to their 5.5 siblings instead.
+    @Test("Claude 5.6 on Copilot and Radius matches Claude 5.5 there", arguments: [
+        ("github-copilot", "claude-opus-5.6", "claude-opus-5.5"),
+        ("github-copilot", "claude-sonnet-5.6", "claude-sonnet-5.5"),
+        ("radius", "claude-opus-5-6", "claude-opus-5-5"),
+        ("radius", "claude-sonnet-5-6", "claude-sonnet-5-5"),
+    ])
+    func claude56MatchesSibling(provider: String, id: String, sibling: String) throws {
+        let model = try #require(ModelsCatalog.model(provider: provider, id: id))
+        let older = try #require(ModelsCatalog.model(provider: provider, id: sibling))
+        #expect(model.api == older.api)
+        #expect(model.reasoning)
+        #expect(model.input == older.input)
+        #expect(model.contextWindow == older.contextWindow)
+        #expect(model.maxTokens == older.maxTokens)
+        #expect(model.cost == older.cost)
+        #expect(model.compat == older.compat)
+        #expect(model.thinkingLevelMap == older.thinkingLevelMap)
+        #expect(!supportedThinkingLevels(model).contains(.off))
+        #expect(AnthropicProvider.refusesTemperature(id))
+        #expect(AnthropicProvider.refusesForcedToolChoice(id))
+    }
+
+    /// models.dev lists no off level for it, but OpenCode Go takes
+    /// `reasoning_effort: "none"` (magpie a572151437, 2026-12-22).
+    @Test("OpenCode Go's DeepSeek V4.1 Flash turns thinking off with effort none")
+    func openCodeGoDeepSeekFlashOff() throws {
+        let model = try #require(ModelsCatalog.model(provider: "opencode-go", id: "deepseek-v4.1-flash"))
+        #expect(supportedThinkingLevels(model) == [.off, .low, .high, .max])
+        let context = Context(messages: [.user(UserMessage(text: "hi"))])
+        let off = try OpenAICompletionsProvider.encodeBodyDict(model: model, context: context, options: nil)
+        #expect(off["reasoning_effort"] as? String == "none")
+        #expect(off["thinking"] == nil)
+        let high = try OpenAICompletionsProvider.encodeBodyDict(
+            model: model, context: context, options: StreamOptions(reasoning: .high))
+        #expect(high["reasoning_effort"] as? String == "high")
+        #expect(high["thinking"] == nil)
     }
 
     @Test("A Claude newer than the catalog takes its family's newest row",
