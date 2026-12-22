@@ -1066,7 +1066,7 @@ private final class SlowFinishRuntimeSession: RuntimeSession, @unchecked Sendabl
         lock.withLock { active = false }
     }
 
-    func steer(_ text: String) async throws {}
+    func steer(_ text: String, options: RuntimePromptOptions) async throws {}
     func setModel(_ model: String) async throws {}
     func abort() async {}
     func close() async { continuation.finish() }
