@@ -20124,6 +20124,51 @@
         "xhigh" : "xhigh"
       }
     },
+    "gemini-helium" : {
+      "api" : "google-vertex",
+      "baseUrl" : "https:\/\/{location}-aiplatform.googleapis.com",
+      "compat" : {
+        "requiresToolCallId" : true,
+        "supportsStrictMode" : true,
+        "thinkingConfig" : "level"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0.075,
+        "cacheWrite" : 0,
+        "input" : 1.5,
+        "output" : 7.5
+      },
+      "id" : "gemini-helium",
+      "input" : [
+        "text",
+        "image",
+        "audio"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 65536,
+      "name" : "Gemini Helium",
+      "provider" : "google-vertex",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : null,
+        "medium" : "medium",
+        "minimal" : "minimal",
+        "off" : null,
+        "xhigh" : "xhigh"
+      }
+    },
     "gemini-robotics-er-2-preview" : {
       "api" : "google-vertex",
       "baseUrl" : "https:\/\/{location}-aiplatform.googleapis.com",
@@ -20317,8 +20362,8 @@
       "cost" : {
         "cacheRead" : 0.029999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.9,
-        "output" : 2.7
+        "input" : 0.878,
+        "output" : 2.668
       },
       "id" : "Amazon-FMR\/Ergo",
       "input" : [
@@ -20891,10 +20936,10 @@
       },
       "contextWindow" : 262144,
       "cost" : {
-        "cacheRead" : 0.031875000000000001,
+        "cacheRead" : 0.044999999999999998,
         "cacheWrite" : 0,
-        "input" : 0.063750000000000001,
-        "output" : 0.19125
+        "input" : 0.080000000000000002,
+        "output" : 0.22
       },
       "id" : "google\/gemma-4-26B-A4B-it",
       "input" : [
@@ -22770,10 +22815,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.0010250000000000001,
+        "cacheRead" : 0.0015,
         "cacheWrite" : 0,
-        "input" : 0.0195,
-        "output" : 0.071749999999999994
+        "input" : 0.035000000000000003,
+        "output" : 0.1405
       },
       "id" : "tencent\/Hy4-flash",
       "input" : [
@@ -23011,10 +23056,10 @@
       },
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.050000000000000003,
+        "cacheRead" : 0.0030000000000000001,
         "cacheWrite" : 0,
-        "input" : 0.25,
-        "output" : 0.8
+        "input" : 0.14,
+        "output" : 0.28
       },
       "id" : "XiaomiMiMo\/MiMo-V2.6-Flash-RL",
       "input" : [
@@ -35397,8 +35442,8 @@
       "cost" : {
         "cacheRead" : 0.014999999999999999,
         "cacheWrite" : 0,
-        "input" : 0.438,
-        "output" : 1.33
+        "input" : 0.403,
+        "output" : 1.225
       },
       "id" : "amazon\/ergo-1.0:batch",
       "input" : [
@@ -47063,6 +47108,50 @@
         "xhigh" : "xhigh"
       }
     },
+    "particle-ai\/particle-1:free" : {
+      "api" : "openai-completions",
+      "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
+      "compat" : {
+        "sendSessionAffinityHeaders" : true,
+        "supportsStrictMode" : true,
+        "thinkingFormat" : "openrouter"
+      },
+      "contextWindow" : 1048576,
+      "cost" : {
+        "cacheRead" : 0,
+        "cacheWrite" : 0,
+        "input" : 0,
+        "output" : 0
+      },
+      "id" : "particle-ai\/particle-1:free",
+      "input" : [
+        "text",
+        "image"
+      ],
+      "inputLimits" : {
+        "images" : {
+          "resize" : {
+            "jpegQuality" : 80,
+            "maxBytes" : 4718592,
+            "maxHeight" : 2000,
+            "maxWidth" : 2000
+          }
+        }
+      },
+      "maxTokens" : 943718,
+      "name" : "Particle AI: Particle-1 (free)",
+      "provider" : "openrouter",
+      "reasoning" : true,
+      "thinkingLevelMap" : {
+        "high" : "high",
+        "low" : "low",
+        "max" : "max",
+        "medium" : "medium",
+        "minimal" : "minimal",
+        "off" : "none",
+        "xhigh" : "xhigh"
+      }
+    },
     "perceptron\/perceptron-mk1.5" : {
       "api" : "openai-completions",
       "baseUrl" : "https:\/\/openrouter.ai\/api\/v1",
@@ -55739,10 +55828,20 @@
       "baseUrl" : "https:\/\/radius.pi.dev\/v1",
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.025000000000000001,
+        "cacheRead" : 0.012500000000000001,
         "cacheWrite" : 0,
-        "input" : 0.21,
-        "output" : 0.6
+        "input" : 0.105,
+        "output" : 0.3
+      },
+      "discount" : {
+        "endsAt" : "2027-01-01T00:00:00Z",
+        "listCost" : {
+          "cacheRead" : 0.025000000000000001,
+          "cacheWrite" : 0,
+          "input" : 0.21,
+          "output" : 0.6
+        },
+        "percent" : 50
       },
       "enabled" : true,
       "id" : "mistral-5-flash",
@@ -55788,10 +55887,20 @@
       "baseUrl" : "https:\/\/radius.pi.dev\/v1",
       "contextWindow" : 1048576,
       "cost" : {
-        "cacheRead" : 0.012500000000000001,
+        "cacheRead" : 0.0062500000000000003,
         "cacheWrite" : 0,
-        "input" : 0.105,
-        "output" : 0.3
+        "input" : 0.052499999999999998,
+        "output" : 0.15
+      },
+      "discount" : {
+        "endsAt" : "2027-01-01T00:00:00Z",
+        "listCost" : {
+          "cacheRead" : 0.012500000000000001,
+          "cacheWrite" : 0,
+          "input" : 0.105,
+          "output" : 0.3
+        },
+        "percent" : 50
       },
       "enabled" : true,
       "id" : "mistral-5-nano",

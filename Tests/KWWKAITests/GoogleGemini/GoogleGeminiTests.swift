@@ -382,6 +382,15 @@ struct GoogleGeminiTests {
         #expect(helium.input.contains(.audio))
         #expect(ModelsCatalog.model(provider: "google-ai-ultra", id: "gemini-helium")?.input.contains(.audio) == true)
         #expect(ModelsCatalog.model(provider: "openrouter", id: "google/gemini-helium")?.input.contains(.audio) == true)
+        // pi has no Vertex row yet; kwwk's own is the Gemini API's contract.
+        let vertex = try #require(ModelsCatalog.model(provider: "google-vertex", id: "gemini-helium"))
+        #expect(vertex.api == "google-vertex")
+        #expect(vertex.input == helium.input)
+        #expect(vertex.contextWindow == helium.contextWindow)
+        #expect(vertex.maxTokens == helium.maxTokens)
+        #expect(vertex.cost == helium.cost)
+        #expect(vertex.compat == helium.compat)
+        #expect(vertex.thinkingLevelMap == helium.thinkingLevelMap)
 
         let off = try await Self.sentThinkingConfig(helium, nil)
         #expect(off?["thinkingLevel"] as? String == "MINIMAL")
