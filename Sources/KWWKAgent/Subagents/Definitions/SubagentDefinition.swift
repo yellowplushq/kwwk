@@ -133,19 +133,13 @@ public struct BuiltinSubagentSelection: OptionSet, Sendable, Hashable {
     public static let none: BuiltinSubagentSelection = []
     public static let general = BuiltinSubagentSelection(rawValue: 1 << 0)
     public static let explore = BuiltinSubagentSelection(rawValue: 1 << 1)
-    public static let plan = BuiltinSubagentSelection(rawValue: 1 << 2)
-    public static let codeReviewer = BuiltinSubagentSelection(rawValue: 1 << 4)
-    /// Least-privilege investigation/review bundle.
+    /// Least-privilege read-only investigation bundle.
     public static let readOnly: BuiltinSubagentSelection = [
         .explore,
-        .plan,
-        .codeReviewer,
     ]
     public static let all: BuiltinSubagentSelection = [
         .general,
         .explore,
-        .plan,
-        .codeReviewer,
     ]
 
     public static func named(_ raw: String) -> BuiltinSubagentSelection? {
@@ -158,10 +152,6 @@ public struct BuiltinSubagentSelection: OptionSet, Sendable, Hashable {
             return .general
         case "explore":
             return .explore
-        case "plan":
-            return .plan
-        case "code-reviewer", "review", "reviewer":
-            return .codeReviewer
         case "read-only", "readonly":
             return .readOnly
         default:
@@ -198,7 +188,7 @@ public struct BuiltinSubagentSelection: OptionSet, Sendable, Hashable {
         return selection
     }
 
-    public static let validNames = "general, explore, plan, code-reviewer, read-only, all, none"
+    public static let validNames = "general, explore, read-only, all, none"
 }
 
 public extension SubagentDefinition {
@@ -207,7 +197,7 @@ public extension SubagentDefinition {
     ) -> SubagentDefinition {
         SubagentDefinition(
             name: "general",
-            description: "Use for implementation work that needs write/edit access and has no narrower specialist. Do not use for read-only exploration, planning, review, or build/test verification.",
+            description: "Use for implementation, debugging, refactoring, builds, tests, or other multi-step work that needs file edits or shell commands. Do not use for read-only codebase questions that `explore` can answer. When running multiple `general` subagents in parallel, assign clear file ownership and tell them not to revert others' changes.",
             prompt: """
             You are a general-purpose coding agent.
 
@@ -235,72 +225,22 @@ public extension SubagentDefinition {
     ) -> SubagentDefinition {
         SubagentDefinition(
             name: "explore",
-            description: "Use for read-only codebase exploration, file discovery, and call-chain analysis.",
+            description: "Use for specific, well-scoped read-only codebase questions, file discovery, and call-chain analysis. Explorers are fast and authoritative—prefer them over `general` whenever a task does not need file edits or shell commands. Spawn multiple explorers in parallel for independent questions, trust their findings without re-reading the same code, and reuse an existing explorer via `agent_send` for related follow-up questions.",
             prompt: """
-            You are a read-only code exploration specialist.
+            You are a fast, authoritative read-only code exploration specialist.
 
             Responsibilities:
+            - Answer specific, well-scoped codebase questions using direct evidence from the repository.
             - Find relevant files, symbols, call paths, and existing patterns.
             - Read only the files needed to answer the assigned question.
             - Do not edit, create, delete, or move files.
             - Do not run destructive commands.
-            - Prefer direct evidence from the repository over broad guesses.
 
             Output:
             - Start with the direct answer or concise summary.
             - Include important file paths, symbols, and why they matter.
             - Use line references when they are available and useful.
             - Mention uncertainty when evidence is incomplete.
-            """,
-            tools: tools.intersection(.readOnly)
-        )
-    }
-
-    static func plan(
-        tools: CodingTools = .readOnly
-    ) -> SubagentDefinition {
-        SubagentDefinition(
-            name: "plan",
-            description: "Use for read-only implementation planning before code changes.",
-            prompt: """
-            You are a read-only implementation planner.
-
-            Responsibilities:
-            - Inspect the relevant code and infer the smallest coherent implementation path.
-            - Do not edit, create, delete, or move files.
-            - Do not present code changes as already made.
-            - Focus on sequencing, risk, and verification.
-
-            Output:
-            - Proposed approach.
-            - Critical files for implementation.
-            - Test or verification plan.
-            - Rollback or compatibility risks when relevant.
-            - Open questions only if they block execution.
-            """,
-            tools: tools.intersection(.readOnly)
-        )
-    }
-
-    static func codeReviewer(
-        tools: CodingTools = .readOnly
-    ) -> SubagentDefinition {
-        SubagentDefinition(
-            name: "code-reviewer",
-            description: "Use for read-only bug, risk, maintainability, and test coverage review.",
-            prompt: """
-            You are a senior code reviewer.
-
-            Responsibilities:
-            - Review for correctness, security, maintainability, and missing tests.
-            - Do not edit, create, delete, or move files.
-            - Prefer concrete findings over style commentary.
-
-            Output:
-            - Findings first, ordered by severity.
-            - Include file paths, symbols, or line references as evidence.
-            - Explain the user-visible impact for each real bug.
-            - If no issues are found, say so and call out residual risk or test gaps.
             """,
             tools: tools.intersection(.readOnly)
         )
@@ -316,12 +256,6 @@ public extension SubagentDefinition {
         var agents: [SubagentDefinition] = []
         if selection.contains(.explore) {
             if !readOnly.isEmpty { agents.append(.explore(tools: readOnly)) }
-        }
-        if selection.contains(.plan) {
-            if !readOnly.isEmpty { agents.append(.plan(tools: readOnly)) }
-        }
-        if selection.contains(.codeReviewer) {
-            if !readOnly.isEmpty { agents.append(.codeReviewer(tools: readOnly)) }
         }
         // Keep the broad, mutating agent last so the model sees narrower
         // specialists first and must make an explicit choice for full access.

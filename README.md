@@ -302,7 +302,7 @@ let agent = await makeCodingAgent(CodingAgentConfig(
     cwd: FileManager.default.currentDirectoryPath,
     tools: .standard,
     bashEnvironment: shellEnvironment
-).withBuiltinSubagents([.general, .explore, .plan, .codeReviewer])).agent
+).withBuiltinSubagents([.general, .explore])).agent
 ```
 
 SDK users can also run a subagent directly:
@@ -310,14 +310,14 @@ SDK users can also run a subagent directly:
 ```swift
 let runner = SubagentRunner(
     cwd: FileManager.default.currentDirectoryPath,
-    subagents: [.plan()],
+    subagents: [.explore()],
     parentModel: Models.claudeSonnet5,
     parentTools: .readOnly,
     bashEnvironment: [:]
 )
 let result = try await runner.run(
-    type: "Plan",
-    prompt: "Plan how to simplify Sources/KWWKAgent/Subagents/SubagentTool.swift."
+    type: "explore",
+    prompt: "Find where subagent tool calls are dispatched in Sources/KWWKAgent/Subagents/SubagentTool.swift."
 )
 ```
 
@@ -419,13 +419,12 @@ model-facing notification. Background-task snapshots retain the structured
 outcome, including usage and cost. `agent.backgroundSubagentRuns()` exposes the
 terminal cross-run aggregate to SDK hosts.
 
-The interactive `kwwk` CLI enables four built-ins by default: `explore`,
-`plan`, `code-reviewer`, and `general`. `subagent_type` is
-required, and the tool description orders narrower specialists before
-`general`; there is no silent fallback to a full-power child. `general`
-inherits the parent agent's tools and is reserved for implementation work.
-`explore`, `plan`, and `code-reviewer` are read-only specialists; builds and
-tests run in `general`. Interactive
+The interactive `kwwk` CLI enables two built-ins by default: `explore` and
+`general`. `subagent_type` is required, and the tool description orders
+`explore` before `general`; there is no silent fallback to a full-power child.
+`general` inherits the parent agent's tools and is reserved for implementation,
+debugging, builds, and tests. `explore` is the fast read-only codebase
+specialist. Interactive
 CLI built-ins default to background execution so independent team fan-out
 does not turn the parent into a wait-all barrier; pass
 `run_in_background: false` when the parent must block for one result.
@@ -436,7 +435,7 @@ rather than an editable user queue item. Use `--no-subagents` to disable them or
 `--subagents read-only` or `--subagents general,explore` to enable only a
 subset. The SDK does not enable those automatically. `readOnly` is a
 tool whitelist, not an operating-system filesystem sandbox. The built-in
-`explore` and `plan` definitions additionally use canonical workspace path
+`explore` definition additionally uses canonical workspace path
 containment for read/grep/find/ls (including `..` and symlink checks). That
 path policy still does not constrain Bash/custom tools and is not an OS-level
 sandbox or a defense against hostile concurrent symlink replacement.

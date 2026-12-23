@@ -10,18 +10,16 @@ struct BuiltinSubagentDefinitionTests {
         #expect(general.name == "general")
         #expect(general.tools == nil)
         #expect(general.prompt.contains("general-purpose coding agent"))
+        #expect(!general.description.contains("planning"))
+        #expect(!general.description.contains("review"))
 
         let explore = SubagentDefinition.explore(tools: .standard)
         #expect(explore.name == "explore")
         #expect(explore.tools == .readOnly)
+        #expect(explore.description.contains("parallel"))
+        #expect(explore.description.contains("agent_send"))
         #expect(explore.prompt.contains("read-only code exploration"))
         #expect(explore.prompt.contains("Do not edit"))
-
-        let plan = SubagentDefinition.plan(tools: .standard)
-        #expect(plan.name == "plan")
-        #expect(plan.tools == .readOnly)
-        #expect(plan.prompt.contains("read-only implementation planner"))
-
     }
 
     @Test("builtins respect selection and available tools")
@@ -35,9 +33,9 @@ struct BuiltinSubagentDefinitionTests {
 
         let selected = SubagentDefinition.builtins(
             for: .standard,
-            selection: [.plan]
+            selection: [.explore]
         )
-        #expect(selected.map(\.name) == ["plan"])
+        #expect(selected.map(\.name) == ["explore"])
     }
 
     @Test("builtin selection parses CLI names")
@@ -46,6 +44,10 @@ struct BuiltinSubagentDefinitionTests {
         #expect(BuiltinSubagentSelection.parseList("none") == BuiltinSubagentSelection.none)
         #expect(BuiltinSubagentSelection.parseList("all") == .all)
         #expect(BuiltinSubagentSelection.parseList("test-runner") == nil)
+        #expect(BuiltinSubagentSelection.parseList("plan") == nil)
+        #expect(BuiltinSubagentSelection.parseList("code-reviewer") == nil)
+        #expect(BuiltinSubagentSelection.parseList("review") == nil)
+        #expect(BuiltinSubagentSelection.parseList("reviewer") == nil)
         #expect(BuiltinSubagentSelection.parseList("read-only") == .readOnly)
         #expect(BuiltinSubagentSelection.parseList("bad") == nil)
     }
@@ -55,9 +57,9 @@ struct BuiltinSubagentDefinitionTests {
         #expect(BuiltinSubagentSelection.parseList("all,typo") == nil)
         #expect(BuiltinSubagentSelection.parseList("typo,all") == nil)
         #expect(BuiltinSubagentSelection.parseList("default,typo") == nil)
-        #expect(BuiltinSubagentSelection.parseList("all,plan") == .all)
+        #expect(BuiltinSubagentSelection.parseList("all,explore") == .all)
         #expect(BuiltinSubagentSelection.parseList("general,ALL,explore") == .all)
-        #expect(BuiltinSubagentSelection.parseList("defaults,plan") == .all)
+        #expect(BuiltinSubagentSelection.parseList("defaults,explore") == .all)
     }
 
     @Test("builtin negative selections must appear alone")
@@ -80,8 +82,8 @@ struct BuiltinSubagentDefinitionTests {
             bashEnvironment: testBashEnvironment
         )
 
-        let configured = base.withBuiltinSubagents(.general.union(.plan))
-        #expect(configured.subagents.map { $0.name } == ["plan", "general"])
+        let configured = base.withBuiltinSubagents(.general.union(.explore))
+        #expect(configured.subagents.map { $0.name } == ["explore", "general"])
         #expect(base.subagents.isEmpty)
     }
 }

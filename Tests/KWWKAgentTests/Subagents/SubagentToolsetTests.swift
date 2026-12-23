@@ -46,8 +46,11 @@ struct SubagentToolsetTests {
 
         // The builtin lineup for .standard reaches the model through the
         // tool description's agent list.
-        for builtin in ["explore", "plan", "code-reviewer", "general"] {
+        for builtin in ["explore", "general"] {
             #expect(agentTool.description.contains(builtin), "missing builtin \(builtin)")
+        }
+        for removed in ["- plan:", "- code-reviewer:"] {
+            #expect(!agentTool.description.contains(removed), "unexpected removed builtin \(removed)")
         }
     }
 }

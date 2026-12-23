@@ -55,8 +55,10 @@ struct KwwkCommandTests {
         }
         #expect(try selection(["--no-subagents"]) == .none)
         #expect(try selection(["--subagents", "explore"]) == BuiltinSubagentSelection.parseList("explore"))
-        #expect(try selection(["--no-subagents", "--subagents", "plan"]) == BuiltinSubagentSelection.parseList("plan"))
-        #expect(try selection(["--subagents", "plan", "--no-subagents"]) == .none)
+        #expect(try selection(["--no-subagents", "--subagents", "general"]) == BuiltinSubagentSelection.parseList("general"))
+        #expect(try selection(["--subagents", "general", "--no-subagents"]) == .none)
+        #expect(throws: (any Error).self) { try KwwkCommand.parse(["--subagents", "plan"]) }
+        #expect(throws: (any Error).self) { try KwwkCommand.parse(["--subagents", "code-reviewer"]) }
     }
 
     @Test("--help is a clean exit")
