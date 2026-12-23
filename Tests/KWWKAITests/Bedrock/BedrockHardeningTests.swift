@@ -719,6 +719,29 @@ struct BedrockCacheAndAuthTests {
         #expect(try await schema(nova)?["anyOf"] != nil)
     }
 
+    @Test("temperature and a forced tool choice are withheld from the Claude models that refuse them", arguments: [
+        ("us.anthropic.claude-opus-5-6-v1:0", true, true),
+        ("anthropic.claude-sonnet-5-5", true, true),
+        ("global.anthropic.claude-fable-5-1", true, true),
+        ("us.anthropic.claude-opus-5", true, false),
+        ("us.anthropic.claude-sonnet-4-5-20250929-v1:0", false, false),
+        ("amazon.nova-pro-v1:0", false, false),
+    ])
+    func refusedClaudeParameters(id: String, noTemperature: Bool, noForcedChoice: Bool) async throws {
+        var m = Self.model
+        m.id = id
+        let context = Context(messages: [.user(UserMessage(text: "hi"))],
+                              tools: [Tool(name: "yield", description: "Yield.", parameters: .object(["type": .string("object")]))])
+        for (choice, key) in [(ToolChoice.tool(name: "yield"), "tool"), (.required, "any")] {
+            let options = StreamOptions(temperature: 0.5, toolChoice: choice)
+            let json = try Self.decode(await Self.send(model: m, options: options, context: context))
+            let temperature = (json["inferenceConfig"] as? [String: Any])?["temperature"] as? Double
+            #expect(temperature == (noTemperature ? nil : 0.5))
+            let sent = (json["toolConfig"] as? [String: Any])?["toolChoice"] as? [String: Any]
+            #expect(sent.map { Array($0.keys) } == [noForcedChoice ? "auto" : key])
+        }
+    }
+
     @Test("GovCloud target suppresses thinking.display")
     func govCloudSuppressesDisplay() async throws {
         var m = Self.model

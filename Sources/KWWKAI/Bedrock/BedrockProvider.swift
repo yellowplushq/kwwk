@@ -372,7 +372,9 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
             root["system"] = system
         }
         var inference: [String: Any] = [:]
-        if let t = options?.temperature { inference["temperature"] = t }
+        if let t = options?.temperature, !AnthropicProvider.refusesTemperature(model.id) {
+            inference["temperature"] = t
+        }
         let maxTokens = OutputTokenPolicy.effectiveLimit(
             for: model,
             requested: options?.maxTokens
@@ -402,7 +404,7 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
                 toolEntries.append(cachePoint)
             }
             var toolConfig: [String: Any] = ["tools": toolEntries]
-            if let choice = encodeToolChoice(options?.toolChoice) {
+            if let choice = encodeToolChoice(options?.toolChoice, model: model) {
                 toolConfig["toolChoice"] = choice
             }
             root["toolConfig"] = toolConfig
@@ -738,13 +740,14 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
         }
     }
 
-    private static func encodeToolChoice(_ choice: ToolChoice?) -> Any? {
+    private static func encodeToolChoice(_ choice: ToolChoice?, model: Model) -> Any? {
         guard let choice else { return nil }
+        let forced = !AnthropicProvider.refusesForcedToolChoice(model.id)
         switch choice {
         case .auto: return ["auto": [:] as [String: Any]]
         case .none: return nil // Converse doesn't expose a `none` — drop.
-        case .required: return ["any": [:] as [String: Any]]
-        case .tool(let name): return ["tool": ["name": name]]
+        case .required: return [forced ? "any" : "auto": [:] as [String: Any]]
+        case .tool(let name): return forced ? ["tool": ["name": name]] : ["auto": [:] as [String: Any]]
         }
     }
 
