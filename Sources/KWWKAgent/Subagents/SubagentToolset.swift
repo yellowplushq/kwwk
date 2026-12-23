@@ -38,6 +38,8 @@ public func createSubagentToolset(
     bashEnvironment: [String: String],
     fileAccessPolicy: FileAccessPolicy = .unrestricted,
     contextFiles: [(path: String, content: String)] = [],
+    allowedModelOverrides: [Model] = [],
+    modelOverrideDescription: String? = nil,
     subagentSystemPrompt: String? = nil,
     authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)? = nil,
     bashDefaultTimeoutSeconds: Int = 120,
@@ -62,7 +64,7 @@ public func createSubagentToolset(
         projectContextFiles: contextFiles,
         availableSkills: [],
         fallbackFileAccessPolicy: fileAccessPolicy,
-        allowedModelOverrides: [],
+        allowedModelOverrides: allowedModelOverrides,
         subagentSystemPrompt: subagentSystemPrompt
     )
     let definitions = subagents ?? SubagentDefinition.builtins(for: childTools)
@@ -81,7 +83,8 @@ public func createSubagentToolset(
         maxTaskTimeoutSeconds: maxTaskTimeoutSeconds,
         subagentMaxTaskTimeoutSeconds: subagentMaxTaskTimeoutSeconds,
         bashShellPath: bashShellPath,
-        transcriptStore: transcriptStore
+        transcriptStore: transcriptStore,
+        modelOverrideDescription: modelOverrideDescription
     )
     let tools = [
         _createAgentTool(context: context),

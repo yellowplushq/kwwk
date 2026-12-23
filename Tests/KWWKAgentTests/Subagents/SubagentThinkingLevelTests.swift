@@ -58,29 +58,43 @@ struct SubagentThinkingLevelTests {
         #expect(seen.levels == [.low, .xhigh, nil])
     }
 
-    @Test("an unknown thinking_level is rejected before the child starts")
-    func unknownLevelIsRejected() async throws {
-        let faux = await registerFauxProvider()
+    @Test("thinking_level aliases normalize and unknown or non-string values fall back to inheriting the parent")
+    func aliasesAndUnknownLevelsDoNotFail() async throws {
+        let faux = await registerFauxProvider(RegisterFauxProviderOptions(
+            models: [FauxModelDefinition(id: "parent-model", reasoning: true)]
+        ))
         defer { faux.unregister() }
-        let tool = makeTool(faux: faux)
+        let seen = ReasoningLog()
+        faux.setResponses(Array(repeating: seen.yieldStep(), count: 10))
+        let tool = makeTool(faux: faux, parentThinkingLevel: .high)
 
-        await #expect(throws: Error.self) {
-            _ = try await tool.execute("call-bad", args(thinkingLevel: "extreme"), nil, nil)
+        let inputs: [JSONValue] = [
+            args(thinkingLevel: "lo"),
+            args(thinkingLevel: "med"),
+            args(thinkingLevel: "hi"),
+            args(thinkingLevel: "min"),
+            args(thinkingLevel: "extra_high"),
+            args(thinkingLevel: "none"),
+            args(thinkingLevel: "default"),
+            args(thinkingLevel: "extreme"),
+            .object([
+                "description": .string("bad level type"),
+                "prompt": .string("answer"),
+                "subagent_type": .string("mini"),
+                "thinking_level": .int(3),
+            ]),
+            .object([
+                "description": .string("false level"),
+                "prompt": .string("answer"),
+                "subagent_type": .string("mini"),
+                "thinking_level": .bool(false),
+            ]),
+        ]
+        for (index, input) in inputs.enumerated() {
+            _ = try await tool.execute("call-\(index)", input, nil, nil)
         }
-        await #expect(throws: Error.self) {
-            _ = try await tool.execute(
-                "call-number",
-                .object([
-                    "description": .string("bad level"),
-                    "prompt": .string("answer"),
-                    "subagent_type": .string("mini"),
-                    "thinking_level": .int(3),
-                ]),
-                nil,
-                nil
-            )
-        }
-        #expect(faux.state.callCount == 0)
+
+        #expect(seen.levels == [.low, .medium, .high, .minimal, .xhigh, nil, .high, .high, .high, nil])
     }
 
     @Test("agent_send resumes a child at the thinking_level it was launched with")

@@ -715,6 +715,85 @@ struct SubagentToolTests {
         #expect(detailString(toolOverrideResult, "model") == "tool-model")
     }
 
+    @Test("allowedModelOverrides preserves each override's own wire API and accepts same-provider prefix")
+    func allowedModelOverridePreservesWireAPIAndPrefix() async throws {
+        let sharedProvider = "platform-\(UUID().uuidString)"
+        let parentWire = await registerFauxProvider(RegisterFauxProviderOptions(
+            api: "wire-parent-\(UUID().uuidString)",
+            provider: sharedProvider,
+            models: [FauxModelDefinition(id: "anthropic/parent")]
+        ))
+        defer { parentWire.unregister() }
+        let childWire = await registerFauxProvider(RegisterFauxProviderOptions(
+            api: "wire-child-\(UUID().uuidString)",
+            provider: sharedProvider,
+            models: [FauxModelDefinition(id: "deepseek/deepseek-v4.1-flash")]
+        ))
+        defer { childWire.unregister() }
+
+        let served = SubagentServedModel()
+        childWire.setResponses([
+            .factory { _, _, _, model in
+                await served.record(model)
+                return subagentYieldMessage("child wire ok 1")
+            },
+            .factory { _, _, _, model in
+                await served.record(model)
+                return subagentYieldMessage("child wire ok 2")
+            },
+        ])
+        let parentModel = parentWire.getModel(id: "anthropic/parent")!
+        let childModel = childWire.getModel(id: "deepseek/deepseek-v4.1-flash")!
+        let customDesc = "Optional model id for this subagent only. Omit unless an explicit override is needed. Recommended: `deepseek/deepseek-v4.1-flash`."
+        let toolset = createSubagentToolset(
+            cwd: FileManager.default.currentDirectoryPath,
+            model: parentModel,
+            childTools: .readOnly,
+            subagents: [minimalSubagent()],
+            bashEnvironment: testBashEnvironment,
+            allowedModelOverrides: [childModel],
+            modelOverrideDescription: customDesc
+        )
+        let tool = try #require(toolset.tools.first(where: { $0.name == "agent" }))
+        if case .object(let schema) = tool.parameters,
+           case .object(let properties) = schema["properties"] ?? .null,
+           case .object(let modelProp) = properties["model"] ?? .null {
+            #expect(modelProp["description"] == .string(customDesc))
+        } else {
+            Issue.record("expected model property on agent tool")
+        }
+
+        let r1 = try await tool.execute(
+            "call-wire",
+            .object([
+                "description": .string("child wire"),
+                "prompt": .string("use child wire"),
+                "subagent_type": .string("mini"),
+                "model": .string("deepseek/deepseek-v4.1-flash"),
+            ]),
+            nil,
+            nil
+        )
+        #expect(detailString(r1, "model") == "deepseek/deepseek-v4.1-flash")
+        let served1 = await served.model
+        #expect(served1?.api == childModel.api)
+        #expect(served1?.baseURL == childModel.baseURL)
+        #expect(parentWire.state.callCount == 0)
+
+        let r2 = try await tool.execute(
+            "call-prefix",
+            .object([
+                "description": .string("prefixed"),
+                "prompt": .string("use prefixed id"),
+                "subagent_type": .string("mini"),
+                "model": .string("byok:\(sharedProvider)/deepseek/deepseek-v4.1-flash"),
+            ]),
+            nil,
+            nil
+        )
+        #expect(detailString(r2, "model") == "deepseek/deepseek-v4.1-flash")
+    }
+
     @Test("empty tool-call model override is treated as omitted")
     func emptyModelOverrideIsOmitted() async throws {
         let faux = await registerFauxProvider(RegisterFauxProviderOptions(

@@ -21,6 +21,7 @@ public func createAgentTool(
     availableSkills: [Skill] = [],
     parentFileAccessPolicy: FileAccessPolicy = .unrestricted,
     allowedModelOverrides: [Model] = [],
+    modelOverrideDescription: String? = nil,
     limits: SubagentLimits = .init(),
     backgroundManager: BackgroundTaskManager? = nil,
     sessionId: String? = nil,
@@ -63,7 +64,8 @@ public func createAgentTool(
         bashMaxTimeoutSeconds: bashMaxTimeoutSeconds,
         maxTaskTimeoutSeconds: maxTaskTimeoutSeconds,
         subagentMaxTaskTimeoutSeconds: subagentMaxTaskTimeoutSeconds,
-        bashShellPath: bashShellPath
+        bashShellPath: bashShellPath,
+        modelOverrideDescription: modelOverrideDescription
     )
 }
 
@@ -80,6 +82,7 @@ public func createAgentTool(
     availableSkills: [Skill] = [],
     parentFileAccessPolicy: FileAccessPolicy = .unrestricted,
     allowedModelOverrides: [Model] = [],
+    modelOverrideDescription: String? = nil,
     limits: SubagentLimits = .init(),
     bashEnvironment: [String: String],
     bashDefaultTimeoutSeconds: Int = 120,
@@ -120,7 +123,8 @@ public func createAgentTool(
         bashMaxTimeoutSeconds: bashMaxTimeoutSeconds,
         maxTaskTimeoutSeconds: maxTaskTimeoutSeconds,
         subagentMaxTaskTimeoutSeconds: subagentMaxTaskTimeoutSeconds,
-        bashShellPath: bashShellPath
+        bashShellPath: bashShellPath,
+        modelOverrideDescription: modelOverrideDescription
     )
 }
 
@@ -367,6 +371,9 @@ internal final class SubagentToolContext: @unchecked Sendable {
     /// Where each child's transcript is written; nil keeps children in
     /// memory only.
     let transcriptStore: SessionStore?
+    /// Optional host-supplied description for the `model` parameter (e.g.
+    /// listing same-group overrides and any recommended lightweight model).
+    let modelOverrideDescription: String?
 
     init(
         cwd: String,
@@ -382,7 +389,8 @@ internal final class SubagentToolContext: @unchecked Sendable {
         maxTaskTimeoutSeconds: Int? = nil,
         subagentMaxTaskTimeoutSeconds: Int? = nil,
         bashShellPath: String = kwwkDefaultShellPath,
-        transcriptStore: SessionStore? = nil
+        transcriptStore: SessionStore? = nil,
+        modelOverrideDescription: String? = nil
     ) {
         self.cwd = cwd
         self.registry = SubagentRegistry(subagents)
@@ -403,6 +411,7 @@ internal final class SubagentToolContext: @unchecked Sendable {
         self.childMaxTaskTimeoutSeconds = subagentMaxTaskTimeoutSeconds ?? maxTaskTimeoutSeconds
         self.bashShellPath = bashShellPath
         self.transcriptStore = transcriptStore
+        self.modelOverrideDescription = modelOverrideDescription
     }
 
     func makeRunner(
@@ -475,7 +484,8 @@ internal func _createAgentTool(
     bashMaxTimeoutSeconds: Int = 600,
     maxTaskTimeoutSeconds: Int? = nil,
     subagentMaxTaskTimeoutSeconds: Int? = nil,
-    bashShellPath: String = kwwkDefaultShellPath
+    bashShellPath: String = kwwkDefaultShellPath,
+    modelOverrideDescription: String? = nil
 ) -> AgentTool {
     _createAgentTool(context: SubagentToolContext(
         cwd: cwd,
@@ -490,7 +500,8 @@ internal func _createAgentTool(
         bashMaxTimeoutSeconds: bashMaxTimeoutSeconds,
         maxTaskTimeoutSeconds: maxTaskTimeoutSeconds,
         subagentMaxTaskTimeoutSeconds: subagentMaxTaskTimeoutSeconds,
-        bashShellPath: bashShellPath
+        bashShellPath: bashShellPath,
+        modelOverrideDescription: modelOverrideDescription
     ))
 }
 
@@ -519,12 +530,15 @@ internal func _createAgentTool(context: SubagentToolContext) -> AgentTool {
             ]),
             "model": .object([
                 "type": .string("string"),
-                "description": .string("Optional model id override. Omit to use the subagent definition's model or inherit the parent model."),
+                "description": .string(
+                    context.modelOverrideDescription
+                        ?? "Optional model id for this subagent only. Omit unless an explicit override is needed."
+                ),
             ]),
             "thinking_level": .object([
                 "type": .string("string"),
                 "enum": .array(subagentThinkingLevelNames.map { .string($0) }),
-                "description": .string("Optional reasoning effort for this subagent. Omit to inherit your own level. Use lower for mechanical lookups, higher for hard reasoning; models without that level use the nearest one they support."),
+                "description": .string("Optional reasoning effort for this subagent. Omit to inherit your own level; unsupported levels snap to the nearest supported one."),
             ]),
             "timeout": context.timeoutParameter,
             "run_in_background": .object([
@@ -1227,9 +1241,7 @@ private func parseAgentToolInput(
     let modelOverride = try optionalTrimmedString("model").flatMap { model in
         model.isEmpty ? nil : model
     }
-    let thinkingLevelOverride = try optionalTrimmedString("thinking_level").flatMap { raw in
-        try parseSubagentThinkingLevel(raw)
-    }
+    let thinkingLevelOverride = parseSubagentThinkingLevel(obj["thinking_level"])
     return AgentToolInput(
         description: description,
         prompt: prompt,
@@ -1246,16 +1258,42 @@ private let subagentThinkingLevelNames = [
     ThinkingLevel.off, .minimal, .low, .medium, .high, .xhigh, .max,
 ].map(\.rawValue)
 
-/// Blank or `inherit` means no override; anything else must name a level.
-private func parseSubagentThinkingLevel(_ raw: String) throws -> ThinkingLevel? {
-    let value = raw.lowercased()
-    if value.isEmpty || value == "inherit" { return nil }
-    guard let level = ThinkingLevel(rawValue: value) else {
-        throw CodingToolError.invalidArgument(
-            "agent: `thinking_level` must be one of \(subagentThinkingLevelNames.joined(separator: ", ")), or omitted to inherit"
-        )
+/// Forgiving reasoning-effort parser for subagent launches: accepts canonical
+/// levels and common aliases/abbreviations, and falls back to inheriting the
+/// parent's level (`nil`) on unrecognized strings or non-string values so a
+/// mistyped effort never aborts a subagent launch.
+private func parseSubagentThinkingLevel(_ raw: JSONValue?) -> ThinkingLevel? {
+    guard let raw, raw != .null else { return nil }
+    switch raw {
+    case .bool(false):
+        return .off
+    case .bool(true):
+        return nil
+    case .string(let text):
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        switch value {
+        case "", "inherit", "default", "auto":
+            return nil
+        case "off", "none", "disabled", "false", "0":
+            return .off
+        case "minimal", "min":
+            return .minimal
+        case "low", "lo":
+            return .low
+        case "medium", "med", "mid", "moderate", "normal", "balanced":
+            return .medium
+        case "high", "hi":
+            return .high
+        case "xhigh", "xhi", "x-high", "x_high", "extrahigh", "extra-high", "extra_high", "extra high", "veryhigh", "very-high", "very_high", "very high":
+            return .xhigh
+        case "max", "maximum", "highest":
+            return .max
+        default:
+            return nil
+        }
+    default:
+        return nil
     }
-    return level
 }
 
 private struct AgentSendInput {
@@ -2952,18 +2990,55 @@ private func resolveModelString(
     if value.isEmpty || value.lowercased() == "inherit" {
         return parent
     }
-    if value == parent.id { return parent }
-    if let allowed = allowedOverrides.first(where: {
-        $0.provider == parent.provider && $0.id == value
-    }) {
-        return adoptRuntimeFields(from: parent, into: allowed)
+    let candidates = candidateModelIDs(for: value, parentProvider: parent.provider)
+    if candidates.contains(parent.id) { return parent }
+    for candidate in candidates {
+        if let allowed = allowedOverrides.first(where: {
+            $0.provider == parent.provider && $0.id == candidate
+        }) {
+            return resolveAllowedOverride(allowed, parent: parent)
+        }
     }
-    if let sameProvider = ModelsCatalog.modelOrNewerClaude(provider: parent.provider, id: value) {
-        return adoptRuntimeFields(from: parent, into: sameProvider)
+    for candidate in candidates {
+        if let sameProvider = ModelsCatalog.modelOrNewerClaude(provider: parent.provider, id: candidate) {
+            return adoptRuntimeFields(from: parent, into: sameProvider)
+        }
     }
     throw CodingToolError.invalidArgument(
         "agent: model override '\(value)' is not an allowed catalog model for provider '\(parent.provider)'"
     )
+}
+
+/// Candidate ids to match within the parent's own provider group: the verbatim
+/// string first, then stripping an explicit `<provider>/` or `byok:<provider>/`
+/// prefix only when it names the parent's own provider.
+private func candidateModelIDs(for value: String, parentProvider: String) -> [String] {
+    var result = [value]
+    for prefix in ["byok:\(parentProvider)/", "\(parentProvider)/"] {
+        if value.hasPrefix(prefix) {
+            let stripped = String(value.dropFirst(prefix.count))
+            if !stripped.isEmpty, !result.contains(stripped) {
+                result.append(stripped)
+            }
+        }
+    }
+    return result
+}
+
+/// Explicit host-configured overrides may route over a different wire API than
+/// the parent (for example, a platform group combining `anthropic-messages`,
+/// `openai-responses`, and `openai-completions`). Preserve their configured
+/// runtime fields when present, falling back to the parent only for missing
+/// `api` or `baseURL`.
+private func resolveAllowedOverride(_ allowed: Model, parent: Model) -> Model {
+    if !allowed.api.isEmpty && !allowed.baseURL.isEmpty {
+        return allowed
+    }
+    var rebuilt = allowed
+    if rebuilt.api.isEmpty { rebuilt.api = parent.api }
+    if rebuilt.baseURL.isEmpty { rebuilt.baseURL = parent.baseURL }
+    if rebuilt.headers == nil { rebuilt.headers = parent.headers }
+    return rebuilt
 }
 
 private func adoptRuntimeFields(from current: Model, into picked: Model) -> Model {
