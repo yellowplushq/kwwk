@@ -132,8 +132,13 @@ struct ModelsCatalogTests {
     }
 
     /// Copilot serves less than Claude's native window and Radius rides
-    /// pi-messages, so these rows are held to their 5.5 siblings instead.
-    @Test("Claude 5.6 on Copilot and Radius matches Claude 5.5 there", arguments: [
+    /// pi-messages, and Bedrock rides Converse, so these rows are held to their
+    /// 5.5 siblings instead.
+    @Test("Claude 5.6 on Bedrock, Copilot and Radius matches Claude 5.5 there", arguments: [
+        ("amazon-bedrock", "global.anthropic.claude-opus-5-6", "global.anthropic.claude-opus-5-5"),
+        ("amazon-bedrock", "global.anthropic.claude-sonnet-5-6", "global.anthropic.claude-sonnet-5-5"),
+        ("amazon-bedrock", "us.anthropic.claude-opus-5-6", "us.anthropic.claude-opus-5-5"),
+        ("amazon-bedrock", "us.anthropic.claude-sonnet-5-6", "us.anthropic.claude-sonnet-5-5"),
         ("github-copilot", "claude-opus-5.6", "claude-opus-5.5"),
         ("github-copilot", "claude-sonnet-5.6", "claude-sonnet-5.5"),
         ("radius", "claude-opus-5-6", "claude-opus-5-5"),
