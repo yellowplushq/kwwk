@@ -30,6 +30,7 @@ public func createAgentTool(
     bashDefaultTimeoutSeconds: Int = 120,
     bashMaxTimeoutSeconds: Int = 600,
     maxTaskTimeoutSeconds: Int? = nil,
+    subagentMaxTaskTimeoutSeconds: Int? = nil,
     bashShellPath: String = kwwkDefaultShellPath
 ) -> AgentTool {
     let effectiveSessionId = sessionId ?? "subagent-parent:\(UUID().uuidString)"
@@ -61,6 +62,7 @@ public func createAgentTool(
         bashDefaultTimeoutSeconds: bashDefaultTimeoutSeconds,
         bashMaxTimeoutSeconds: bashMaxTimeoutSeconds,
         maxTaskTimeoutSeconds: maxTaskTimeoutSeconds,
+        subagentMaxTaskTimeoutSeconds: subagentMaxTaskTimeoutSeconds,
         bashShellPath: bashShellPath
     )
 }
@@ -83,6 +85,7 @@ public func createAgentTool(
     bashDefaultTimeoutSeconds: Int = 120,
     bashMaxTimeoutSeconds: Int = 600,
     maxTaskTimeoutSeconds: Int? = nil,
+    subagentMaxTaskTimeoutSeconds: Int? = nil,
     bashShellPath: String = kwwkDefaultShellPath
 ) -> AgentTool {
     let effectiveSessionId = sessionId ?? parentAgent.sessionId
@@ -116,6 +119,7 @@ public func createAgentTool(
         bashDefaultTimeoutSeconds: bashDefaultTimeoutSeconds,
         bashMaxTimeoutSeconds: bashMaxTimeoutSeconds,
         maxTaskTimeoutSeconds: maxTaskTimeoutSeconds,
+        subagentMaxTaskTimeoutSeconds: subagentMaxTaskTimeoutSeconds,
         bashShellPath: bashShellPath
     )
 }
@@ -358,6 +362,7 @@ internal final class SubagentToolContext: @unchecked Sendable {
     let bashDefaultTimeoutSeconds: Int
     let bashMaxTimeoutSeconds: Int
     let maxTaskTimeoutSeconds: Int?
+    let childMaxTaskTimeoutSeconds: Int?
     let bashShellPath: String
     /// Where each child's transcript is written; nil keeps children in
     /// memory only.
@@ -375,6 +380,7 @@ internal final class SubagentToolContext: @unchecked Sendable {
         bashDefaultTimeoutSeconds: Int = 120,
         bashMaxTimeoutSeconds: Int = 600,
         maxTaskTimeoutSeconds: Int? = nil,
+        subagentMaxTaskTimeoutSeconds: Int? = nil,
         bashShellPath: String = kwwkDefaultShellPath,
         transcriptStore: SessionStore? = nil
     ) {
@@ -394,6 +400,7 @@ internal final class SubagentToolContext: @unchecked Sendable {
         self.bashDefaultTimeoutSeconds = bashDefaultTimeoutSeconds
         self.bashMaxTimeoutSeconds = bashMaxTimeoutSeconds
         self.maxTaskTimeoutSeconds = maxTaskTimeoutSeconds
+        self.childMaxTaskTimeoutSeconds = subagentMaxTaskTimeoutSeconds ?? maxTaskTimeoutSeconds
         self.bashShellPath = bashShellPath
         self.transcriptStore = transcriptStore
     }
@@ -424,7 +431,7 @@ internal final class SubagentToolContext: @unchecked Sendable {
             childSessionId: childSessionId,
             bashDefaultTimeoutSeconds: bashDefaultTimeoutSeconds,
             bashMaxTimeoutSeconds: bashMaxTimeoutSeconds,
-            maxTaskTimeoutSeconds: maxTaskTimeoutSeconds,
+            maxTaskTimeoutSeconds: childMaxTaskTimeoutSeconds,
             bashEnvironment: bashEnvironment,
             bashShellPath: bashShellPath,
             transcriptStore: transcriptStore
@@ -467,6 +474,7 @@ internal func _createAgentTool(
     bashDefaultTimeoutSeconds: Int = 120,
     bashMaxTimeoutSeconds: Int = 600,
     maxTaskTimeoutSeconds: Int? = nil,
+    subagentMaxTaskTimeoutSeconds: Int? = nil,
     bashShellPath: String = kwwkDefaultShellPath
 ) -> AgentTool {
     _createAgentTool(context: SubagentToolContext(
@@ -481,6 +489,7 @@ internal func _createAgentTool(
         bashDefaultTimeoutSeconds: bashDefaultTimeoutSeconds,
         bashMaxTimeoutSeconds: bashMaxTimeoutSeconds,
         maxTaskTimeoutSeconds: maxTaskTimeoutSeconds,
+        subagentMaxTaskTimeoutSeconds: subagentMaxTaskTimeoutSeconds,
         bashShellPath: bashShellPath
     ))
 }

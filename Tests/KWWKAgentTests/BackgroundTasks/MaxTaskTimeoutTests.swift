@@ -476,6 +476,142 @@ struct MaxTaskTimeoutTests {
             #expect(details["failure_kind"] == .string("timeout"))
         }
     }
+
+    @Test("agent: subagentMaxTaskTimeoutSeconds overrides child bash while parent agent keeps maxTaskTimeoutSeconds")
+    func subagentMaxTaskTimeoutOverridesChildBashWithoutRelaxingParentAgent() async throws {
+        let faux = await registerFauxProvider()
+        defer { faux.unregister() }
+        let outputDir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: outputDir) }
+
+        let capturedChildBash = LockedBox<Tool?>(nil)
+        faux.setResponses([
+            .factory { context, _, _, _ in
+                capturedChildBash.set(context.tools?.first { $0.name == "bash" })
+                return yieldMessage("checked")
+            },
+        ])
+
+        let manager = BackgroundTaskManager(outputDir: outputDir)
+        let bashSubagent = SubagentDefinition(
+            name: "builder",
+            description: "Runs bash commands.",
+            prompt: "Run checks.",
+            tools: [.bash]
+        )
+        let toolset = createSubagentToolset(
+            cwd: outputDir.path,
+            model: faux.getModel(),
+            childTools: [.bash],
+            subagents: [bashSubagent],
+            backgroundManager: manager,
+            sessionId: "parent-override",
+            bashEnvironment: testBashEnvironment,
+            maxTaskTimeoutSeconds: 45,
+            subagentMaxTaskTimeoutSeconds: 300
+        )
+
+        let agentTool = try #require(toolset.tools.first { $0.name == "agent" })
+        guard case .object(let agentSchema) = agentTool.parameters,
+              case .object(let agentProps) = agentSchema["properties"] ?? .null,
+              case .object(let agentTimeout) = agentProps["timeout"] ?? .null else {
+            Issue.record("expected parent agent timeout schema")
+            return
+        }
+        #expect(agentTimeout["maximum"] == .int(45))
+
+        let result = try await agentTool.execute(
+            "call-override",
+            .object([
+                "description": .string("check child bash cap"),
+                "prompt": .string("inspect"),
+                "subagent_type": .string("builder"),
+            ]),
+            nil, nil
+        )
+        #expect(detail(result, "status") == .string("completed"))
+
+        let childBash = try #require(capturedChildBash.get())
+        guard case .object(let bashSchema) = childBash.parameters,
+              case .object(let bashProps) = bashSchema["properties"] ?? .null,
+              case .object(let bashTimeout) = bashProps["timeout"] ?? .null else {
+            Issue.record("expected child bash timeout schema")
+            return
+        }
+        #expect(bashTimeout["maximum"] == .int(300))
+        if case .string(let desc) = bashTimeout["description"] ?? .null {
+            #expect(desc.contains("Default 120, max 300"))
+        } else {
+            Issue.record("expected child bash timeout description")
+        }
+    }
+
+    @Test("agent: child bash inherits maxTaskTimeoutSeconds when subagentMaxTaskTimeoutSeconds is nil")
+    func subagentInheritsMaxTaskTimeoutWhenOverrideOmitted() async throws {
+        let faux = await registerFauxProvider()
+        defer { faux.unregister() }
+        let outputDir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: outputDir) }
+
+        let capturedChildBash = LockedBox<Tool?>(nil)
+        faux.setResponses([
+            .factory { context, _, _, _ in
+                capturedChildBash.set(context.tools?.first { $0.name == "bash" })
+                return yieldMessage("checked")
+            },
+        ])
+
+        let manager = BackgroundTaskManager(outputDir: outputDir)
+        let bashSubagent = SubagentDefinition(
+            name: "builder",
+            description: "Runs bash commands.",
+            prompt: "Run checks.",
+            tools: [.bash]
+        )
+        let toolset = createSubagentToolset(
+            cwd: outputDir.path,
+            model: faux.getModel(),
+            childTools: [.bash],
+            subagents: [bashSubagent],
+            backgroundManager: manager,
+            sessionId: "parent-inherit",
+            bashEnvironment: testBashEnvironment,
+            maxTaskTimeoutSeconds: 45
+        )
+
+        let agentTool = try #require(toolset.tools.first { $0.name == "agent" })
+        _ = try await agentTool.execute(
+            "call-inherit",
+            .object([
+                "description": .string("check inherited bash cap"),
+                "prompt": .string("inspect"),
+                "subagent_type": .string("builder"),
+            ]),
+            nil, nil
+        )
+
+        let childBash = try #require(capturedChildBash.get())
+        guard case .object(let bashSchema) = childBash.parameters,
+              case .object(let bashProps) = bashSchema["properties"] ?? .null,
+              case .object(let bashTimeout) = bashProps["timeout"] ?? .null else {
+            Issue.record("expected child bash timeout schema")
+            return
+        }
+        #expect(bashTimeout["maximum"] == .int(45))
+        if case .string(let desc) = bashTimeout["description"] ?? .null {
+            #expect(desc.contains("Default 45, max 45"))
+        } else {
+            Issue.record("expected child bash timeout description")
+        }
+    }
+}
+
+private final class LockedBox<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+    init(_ value: T) { self.value = value }
+    func set(_ next: T) { lock.withLock { value = next } }
+    func get() -> T { lock.withLock { value } }
 }
 
 /// Upper bound on a wait the 1s cap must cut short. Without the cap these

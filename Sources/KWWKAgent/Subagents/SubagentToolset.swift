@@ -43,6 +43,7 @@ public func createSubagentToolset(
     bashDefaultTimeoutSeconds: Int = 120,
     bashMaxTimeoutSeconds: Int = 600,
     maxTaskTimeoutSeconds: Int? = nil,
+    subagentMaxTaskTimeoutSeconds: Int? = nil,
     bashShellPath: String = kwwkDefaultShellPath,
     transcriptStore: SessionStore? = nil
 ) -> SubagentToolset {
@@ -78,6 +79,7 @@ public func createSubagentToolset(
         bashDefaultTimeoutSeconds: bashDefaultTimeoutSeconds,
         bashMaxTimeoutSeconds: bashMaxTimeoutSeconds,
         maxTaskTimeoutSeconds: maxTaskTimeoutSeconds,
+        subagentMaxTaskTimeoutSeconds: subagentMaxTaskTimeoutSeconds,
         bashShellPath: bashShellPath,
         transcriptStore: transcriptStore
     )

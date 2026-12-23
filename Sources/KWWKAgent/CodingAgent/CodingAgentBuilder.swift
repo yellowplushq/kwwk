@@ -100,6 +100,11 @@ public struct CodingAgentConfig: Sendable {
     /// deadline is moved to the background when a `backgroundManager` is
     /// attached (and fails as a timeout otherwise). `nil` disables the cap.
     public var maxTaskTimeoutSeconds: Int?
+    /// Optional ceiling for headless subagents' own `bash` calls (seconds).
+    /// When `nil`, subagents inherit ``maxTaskTimeoutSeconds``; pass a higher
+    /// value (e.g. `300`) when the parent must stay chat-responsive at a short
+    /// cap while headless subagents can synchronously finish builds and tests.
+    public var subagentMaxTaskTimeoutSeconds: Int?
     /// Exact environment passed to bash tool processes. Empty by default so
     /// SDK callers do not expose host process environment variables.
     public var bashEnvironment: [String: String]
@@ -127,6 +132,7 @@ public struct CodingAgentConfig: Sendable {
         bashDefaultTimeoutSeconds: Int = 120,
         bashMaxTimeoutSeconds: Int = 600,
         maxTaskTimeoutSeconds: Int? = nil,
+        subagentMaxTaskTimeoutSeconds: Int? = nil,
         bashShellPath: String = kwwkDefaultShellPath,
         subagentTranscriptStore: SessionStore? = nil
     ) {
@@ -150,6 +156,7 @@ public struct CodingAgentConfig: Sendable {
         self.bashDefaultTimeoutSeconds = bashDefaultTimeoutSeconds
         self.bashMaxTimeoutSeconds = bashMaxTimeoutSeconds
         self.maxTaskTimeoutSeconds = maxTaskTimeoutSeconds
+        self.subagentMaxTaskTimeoutSeconds = subagentMaxTaskTimeoutSeconds
         self.bashEnvironment = bashEnvironment
         self.bashShellPath = bashShellPath
     }
@@ -271,6 +278,7 @@ public func makeCodingAgent(_ config: CodingAgentConfig) async -> CodingAgent {
             bashDefaultTimeoutSeconds: config.bashDefaultTimeoutSeconds,
             bashMaxTimeoutSeconds: config.bashMaxTimeoutSeconds,
             maxTaskTimeoutSeconds: config.maxTaskTimeoutSeconds,
+            subagentMaxTaskTimeoutSeconds: config.subagentMaxTaskTimeoutSeconds,
             bashShellPath: config.bashShellPath,
             transcriptStore: config.subagentTranscriptStore
         )
