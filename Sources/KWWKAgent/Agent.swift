@@ -327,14 +327,15 @@ public final class Agent: Sendable {
     internal func resolvedCompactionConfig(
         _ config: AgentContextCompactionConfig,
         for model: Model
-    ) -> AgentContextCompactionConfig {
+    ) async -> AgentContextCompactionConfig {
         var config = config
         // Anthropic warm-cache compaction uses a forked cache-safe summary turn
         // on the live stream instead of `compact_20260112` (whose server-side
         // pass alters the system layer and misses the conversation cache).
         // Non-Anthropic providers (e.g. OpenAI / ChatGPT Codex) keep native
         // compaction when no custom stream or custom native hook was supplied.
-        if !usesCustomStream && config.nativeCompaction == nil && model.api != "anthropic-messages" {
+        let isAnthropic = await ContextCompactionPipeline.isAnthropicMessagesModel(model)
+        if !usesCustomStream && config.nativeCompaction == nil && !isAnthropic {
             config.nativeCompaction = { model, context, instructions, options in
                 try await compactNative(model: model, context: context, instructions: instructions, options: options)
             }

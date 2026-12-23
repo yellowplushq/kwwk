@@ -1464,6 +1464,139 @@ struct AgentContextCompactorTests {
         #expect(fbCalls[1].cacheRetention == CacheRetention.none)
     }
 
+    @Test("Anthropic forked compaction handles suffixed APIs, keeps goal continuations unredacted, and preserves declared tool set")
+    func anthropicForkedCompactionEdgeCases() async throws {
+        let customAPI = "airbuild-custom-forked-compaction-test"
+        let customModel = Model(
+            id: "claude-opus-5-6",
+            name: "Claude Opus 5.6",
+            api: customAPI,
+            provider: "airbuild-custom-forked-test",
+            reasoning: true,
+            contextWindow: 400_000,
+            maxTokens: 64_000,
+            compat: {
+                var c = ModelCompat()
+                c.supportsMidConvoSystemMessages = true
+                c.supportsMidConvoToolChanges = true
+                return c
+            }()
+        )
+
+        let registeredProvider = AnthropicProvider(api: customAPI, defaultAPIKey: "test-key")
+        await APIRegistry.shared.register(registeredProvider, scope: customModel.provider)
+        do {
+            // Verify Agent.resolvedCompactionConfig recognizes the suffixed AnthropicProvider
+            // and does not override nativeCompaction with compactNative.
+            let nonCustomStreamAgent = Agent(options: AgentOptions(
+                initialState: AgentInitialState(model: customModel)
+            ))
+            let resolvedConfig = await nonCustomStreamAgent.resolvedCompactionConfig(
+                AgentContextCompactionConfig(),
+                for: customModel
+            )
+            #expect(resolvedConfig.nativeCompaction == nil)
+
+            let coreTool = AgentTool(
+                name: "read",
+                label: "Read",
+                description: "Read a file",
+                parameters: ["type": "object", "properties": [:]],
+                execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
+            )
+            let undeclaredLoadedTool = AgentTool(
+                name: "mcp__fresh__tool",
+                label: "Fresh",
+                description: "Loaded in live tools before SystemMessage declaration",
+                parameters: ["type": "object", "properties": [:]],
+                execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
+            )
+            let goalContinuationText = "\(goalContinuationMarker)\nContinue toward objective: ship release"
+            let messages: [Message] = [
+                .system(SystemMessage(toolsAdded: [coreTool.toKWWKAITool()])),
+                .user(UserMessage(text: "Initial task " + String(repeating: "detail ", count: 200))),
+                .assistant(AssistantMessage(
+                    content: [.text(TextContent(text: "Step 1 done."))],
+                    api: customModel.api,
+                    provider: customModel.provider,
+                    model: customModel.id
+                )),
+                .user(UserMessage(text: goalContinuationText)),
+                .assistant(AssistantMessage(
+                    content: [.text(TextContent(text: "Step 2 done."))],
+                    api: customModel.api,
+                    provider: customModel.provider,
+                    model: customModel.id
+                )),
+            ]
+
+            actor Capture {
+                var priorUserAnchor = false
+                var toolNames: [String] = []
+                var userTexts: [String] = []
+                var anchorsChanges = false
+                func record(context: Context, options: StreamOptions?) {
+                    priorUserAnchor = options?.cacheControlOnPriorUserTurn == true
+                    toolNames = (context.tools ?? []).map(\.name)
+                    userTexts = context.messages.compactMap { msg -> String? in
+                        guard case .user(let u) = msg,
+                              case .text(let t)? = u.content.first else { return nil }
+                        return t.text
+                    }
+                    anchorsChanges = TranscriptTools.resolve(
+                        messages: context.messages,
+                        tools: context.tools,
+                        supportsChanges: true,
+                        allowsNonAdditive: true
+                    ).anchorsChanges
+                }
+                func snapshot() -> (Bool, [String], [String], Bool) {
+                    (priorUserAnchor, toolNames, userTexts, anchorsChanges)
+                }
+            }
+            let capture = Capture()
+
+            let agent = Agent(options: AgentOptions(
+                initialState: AgentInitialState(
+                    systemPrompt: "Live system prompt",
+                    model: customModel,
+                    thinkingLevel: .high,
+                    tools: [coreTool, undeclaredLoadedTool],
+                    messages: messages
+                ),
+                streamFn: { model, context, options in
+                    await capture.record(context: context, options: options)
+                    let pair = AssistantMessageStream.makeStream()
+                    pair.continuation.end(AssistantMessage(
+                        content: [.text(TextContent(text: "## Goal\nCached suffixed summary"))],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id
+                    ))
+                    return pair.stream
+                }
+            ))
+
+            let outcome = await AgentContextCompactor.compactAgent(
+                agent: agent,
+                sessionId: "forked-suffixed-anthropic",
+                config: AgentContextCompactionConfig(keepRecentTokens: 20)
+            )
+            guard case .compacted = outcome else {
+                await APIRegistry.shared.unregisterScope(customModel.provider)
+                Issue.record("expected forked compaction for suffixed AnthropicProvider to succeed: \(outcome)")
+                return
+            }
+            let (priorUserAnchor, toolNames, userTexts, anchorsChanges) = await capture.snapshot()
+            #expect(priorUserAnchor)
+            #expect(toolNames == ["read"])
+            #expect(anchorsChanges)
+            #expect(userTexts.contains(goalContinuationText))
+            #expect(!userTexts.contains(where: { $0.contains("redacted goal continuation") }))
+        }
+        await APIRegistry.shared.unregisterScope(customModel.provider)
+    }
+
     private func text(from message: Message?) -> String {
         guard case .user(let user) = message else { return "" }
         return user.content.compactMap { block in

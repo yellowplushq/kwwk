@@ -171,7 +171,12 @@ extension OpenAICompletionsProvider {
             zaiToolStream: c?.zaiToolStream ?? false,
             supportsStrictMode: c?.supportsStrictMode ?? (!isMoonshot && !isTogether && !isCfGateway && !isNvidia),
             cacheControlFormat: c?.cacheControlFormat
-                ?? ((provider == "openrouter" && model.id.hasPrefix("anthropic/")) ? "anthropic" : nil),
+                ?? ((isOpenRouter && (
+                    model.id.hasPrefix("anthropic/")
+                        || model.id.hasPrefix("~anthropic/")
+                        || model.id.hasPrefix("google/")
+                        || model.id.hasPrefix("~google/")
+                )) ? "anthropic" : nil),
             sendSessionAffinityHeaders: affinity.enabled,
             sessionAffinityFormat: affinity.format,
             supportsLongCacheRetention: c?.supportsLongCacheRetention

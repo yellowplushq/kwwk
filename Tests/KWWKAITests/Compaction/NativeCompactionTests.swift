@@ -604,6 +604,80 @@ struct NativeCompactionTests {
         #expect(midWireMessages.count == 3)
         #expect(midWireMessages[0]["content"]?.arrayValue?.last?["cache_control"] != nil)
         #expect(midWireMessages[2]["content"]?.arrayValue?.last?["cache_control"] == nil)
+
+        // Trailing system tool-change block after the final turn must not cause cache_control
+        // to land on the ephemeral compaction prompt itself.
+        var toolChangeModel = Self.claude
+        var compat = ModelCompat()
+        compat.supportsMidConvoSystemMessages = true
+        compat.supportsMidConvoToolChanges = true
+        toolChangeModel.compat = compat
+        let extraTool = Tool(name: "grep", description: "grep files", parameters: ["type": "object"])
+        let trailingSystemMessages: [Message] = [
+            .system(SystemMessage(toolsAdded: [tool])),
+            .user(UserMessage(text: "original question")),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "assistant reply"))],
+                api: toolChangeModel.api,
+                provider: toolChangeModel.provider,
+                model: toolChangeModel.id
+            )),
+            .system(SystemMessage(toolsAdded: [extraTool])),
+            .user(UserMessage(text: "[Context Compaction Request]")),
+        ]
+        let trailingEncoded = try AnthropicProvider.encodeBody(
+            model: toolChangeModel,
+            context: Context(systemPrompt: "sys", messages: trailingSystemMessages, tools: [tool, extraTool]),
+            options: options
+        )
+        let trailingBody = try JSONDecoder().decode([String: JSONValue].self, from: trailingEncoded)
+        let trailingWire = try #require(trailingBody["messages"]?.arrayValue)
+        // [user(M0), assistant(A0), user(compact_prompt), system(tool_addition)]
+        #expect(trailingWire.count == 4)
+        #expect(trailingWire[0]["role"] == .string("user"))
+        #expect(trailingWire[0]["content"]?.arrayValue?.last?["cache_control"] != nil)
+        #expect(trailingWire[2]["role"] == .string("user"))
+        #expect(trailingWire[2]["content"]?.arrayValue?.last?["cache_control"] == nil)
+        #expect(trailingWire[3]["role"] == .string("system"))
+        #expect(trailingWire[3]["content"]?.arrayValue?.last?["cache_control"] == nil)
+
+        // Earlier system tool-change block before the last assistant turn was the live turn's
+        // cache breakpoint and must be preserved as the prior-turn anchor.
+        let priorSystemMessages: [Message] = [
+            .system(SystemMessage(toolsAdded: [tool])),
+            .user(UserMessage(text: "original question")),
+            .assistant(AssistantMessage(
+                content: [.toolCall(ToolCall(id: "call_1", name: "read", arguments: [:]))],
+                api: toolChangeModel.api,
+                provider: toolChangeModel.provider,
+                model: toolChangeModel.id,
+                stopReason: .toolUse
+            )),
+            .toolResult(ToolResultMessage(toolCallId: "call_1", toolName: "read", content: [.text(TextContent(text: "ok"))])),
+            .system(SystemMessage(toolsAdded: [extraTool])),
+            .assistant(AssistantMessage(
+                content: [.text(TextContent(text: "used grep"))],
+                api: toolChangeModel.api,
+                provider: toolChangeModel.provider,
+                model: toolChangeModel.id
+            )),
+            .user(UserMessage(text: "[Context Compaction Request]")),
+        ]
+        let priorSysEncoded = try AnthropicProvider.encodeBody(
+            model: toolChangeModel,
+            context: Context(systemPrompt: "sys", messages: priorSystemMessages, tools: [tool, extraTool]),
+            options: options
+        )
+        let priorSysBody = try JSONDecoder().decode([String: JSONValue].self, from: priorSysEncoded)
+        let priorSysWire = try #require(priorSysBody["messages"]?.arrayValue)
+        // [user(M0), assistant(toolCall), user(toolResult), system(tool_addition), assistant(A1), user(compact_prompt)]
+        #expect(priorSysWire.count == 6)
+        #expect(priorSysWire[2]["role"] == .string("user"))
+        #expect(priorSysWire[2]["content"]?.arrayValue?.last?["cache_control"] == nil)
+        #expect(priorSysWire[3]["role"] == .string("system"))
+        #expect(priorSysWire[3]["content"]?.arrayValue?.last?["cache_control"] != nil)
+        #expect(priorSysWire[5]["role"] == .string("user"))
+        #expect(priorSysWire[5]["content"]?.arrayValue?.last?["cache_control"] == nil)
     }
 
     @Test("Anthropic compact deduplicates compact-2026-01-12 beta and defaults cacheRetention to none")

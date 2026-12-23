@@ -209,7 +209,7 @@ public enum AgentContextCompactor {
         if agent.state.verboseEnabled { onVerbose = { @Sendable event in await agent.emitVerbose(event) } }
         let usageCollector = CompactionUsageCollector(onVerbose: onVerbose)
         defer { agent.noteCompactionUsage(usageCollector.usage) }
-        let baseConfig = agent.resolvedCompactionConfig(config, for: model)
+        let baseConfig = await agent.resolvedCompactionConfig(config, for: model)
         var primaryConfig = baseConfig
         if let maxTokensOverride = agent.compaction?.summaryMaxTokens, maxTokensOverride > 0 {
             primaryConfig.summaryMaxTokens = maxTokensOverride

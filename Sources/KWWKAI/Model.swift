@@ -153,7 +153,16 @@ public func calculateCost(model: Model, usage: Usage) -> Cost {
     let input = Double(usage.input) * inputRate / scale
     let output = Double(usage.output) * outputRate / scale
     let cacheRead = Double(usage.cacheRead) * cacheReadRate / scale
-    let cacheWrite = Double(usage.cacheWrite) * cacheWriteRate / scale
+    let cacheWrite: Double
+    if usage.cacheWrite1h > 0 {
+        let cacheWrite5m = max(0, usage.cacheWrite - usage.cacheWrite1h)
+        cacheWrite = (
+            Double(cacheWrite5m) * cacheWriteRate
+                + Double(usage.cacheWrite1h) * (2.0 * inputRate)
+        ) / scale
+    } else {
+        cacheWrite = Double(usage.cacheWrite) * cacheWriteRate / scale
+    }
     return Cost(
         input: input,
         output: output,

@@ -108,6 +108,27 @@ struct ProviderControlsTests {
                 Self.model("some-relay", id: id, baseURL: "https://api.openai.com/v1")
             ).supportsDeveloperRole == true)
         }
+        // OpenRouter auto-detects Anthropic cache_control for anthropic/, ~anthropic/,
+        // google/, and ~google/ prefixes via either provider name or openrouter.ai baseURL.
+        for id in [
+            "anthropic/claude-sonnet-5",
+            "~anthropic/claude-opus-4.6",
+            "google/gemini-3-pro",
+            "~google/gemini-3-flash",
+        ] {
+            #expect(OpenAICompletionsProvider.resolveCompat(
+                Self.model("openrouter", id: id)
+            ).cacheControlFormat == "anthropic")
+            #expect(OpenAICompletionsProvider.resolveCompat(
+                Self.model("custom-relay", id: id, baseURL: "https://openrouter.ai/api/v1")
+            ).cacheControlFormat == "anthropic")
+            #expect(OpenAICompletionsProvider.resolveCompat(
+                Self.model("custom-relay", id: id, baseURL: "https://example.invalid/v1")
+            ).cacheControlFormat == nil)
+        }
+        #expect(OpenAICompletionsProvider.resolveCompat(
+            Self.model("openrouter", id: "openai/gpt-6")
+        ).cacheControlFormat == nil)
     }
 
     @Test("unset, prompt_cache_key follows the base URL and long retention")

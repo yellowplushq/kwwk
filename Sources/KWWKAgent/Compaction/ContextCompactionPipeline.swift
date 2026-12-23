@@ -331,6 +331,18 @@ enum ContextCompactionPipeline {
         )
     }
 
+    /// Whether `model` speaks the Anthropic Messages protocol — either via the
+    /// standard `"anthropic-messages"` API identifier (including tests that
+    /// inject a custom `stream` closure without registry setup) or via a
+    /// suffixed API identifier registered with `AnthropicProvider`.
+    static func isAnthropicMessagesModel(
+        _ model: Model,
+        registry: APIRegistry = .shared
+    ) async -> Bool {
+        if model.api == "anthropic-messages" { return true }
+        return await registry.provider(scope: model.provider, api: model.api) is AnthropicProvider
+    }
+
     /// Cache-safe forked compaction for warm Anthropic sessions (modeled after
     /// Claude Code's `runForkedAgent` / `CacheSafeParams` and `omp` cache-key
     /// reuse).
@@ -351,11 +363,11 @@ enum ContextCompactionPipeline {
     ) async throws -> AgentContextCompactionResult? {
         guard request.config.useNativeCompaction,
               request.config.nativeCompaction == nil,
-              request.contextModel.api == "anthropic-messages",
               request.contextModel.id == request.summaryModel.id,
               request.contextModel.api == request.summaryModel.api,
               request.contextModel.provider == request.summaryModel.provider,
-              !request.liveContext.messages.isEmpty else {
+              !request.liveContext.messages.isEmpty,
+              await isAnthropicMessagesModel(request.contextModel) else {
             return nil
         }
 
@@ -393,13 +405,15 @@ enum ContextCompactionPipeline {
         if let convert = request.convertToLlm {
             messages = await convert(messages)
         }
-        messages = messages.map(redactedForPersistence)
         messages.append(promptMessage)
 
+        let declaredTools = TranscriptTools.hasSystemMessages(messages)
+            ? TranscriptTools.currentTools(in: messages)
+            : request.liveContext.tools.map { $0.toKWWKAITool() }
         let context = Context(
             systemPrompt: request.liveContext.systemPrompt,
             messages: messages,
-            tools: request.liveContext.tools.map { $0.toKWWKAITool() }
+            tools: declaredTools
         )
 
         let maxTokens: Int? = request.config.summaryMaxTokens > 0
@@ -499,7 +513,7 @@ enum ContextCompactionPipeline {
                 try await compactNative(model: model, context: context, instructions: instructions, options: options)
             }
         } else { return nil }
-        let anthropic = request.contextModel.api == "anthropic-messages"
+        let anthropic = await isAnthropicMessagesModel(request.contextModel)
         if anthropic && measuredTokens(context: request.context, appending: [], model: request.contextModel) < 55_000 {
             return nil
         }

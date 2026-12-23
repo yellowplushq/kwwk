@@ -481,7 +481,20 @@ public enum MCPToolAdapter {
                 text: "[\(label) (\(mimeType), \(formatSize(byteCount(data))))\(outcome(location))]"
             ))]
         }
-        var blocks: [ToolResultBlock] = [.image(ImageContent(data: data, mimeType: mimeType))]
+        let imageContent: ImageContent
+        let coordinateMappingNote: String?
+        if let rawData = Data(base64Encoded: data),
+           let normalized = try? ImageNormalizer.normalize(rawData) {
+            imageContent = normalized.content
+            coordinateMappingNote = normalized.coordinateMappingNote
+        } else {
+            imageContent = ImageContent(data: data, mimeType: mimeType)
+            coordinateMappingNote = nil
+        }
+        var blocks: [ToolResultBlock] = [.image(imageContent)]
+        if let coordinateMappingNote {
+            blocks.append(.text(TextContent(text: coordinateMappingNote)))
+        }
         if let location {
             blocks.append(.text(TextContent(text: "[\(label) saved at \(location)]")))
         }

@@ -185,4 +185,40 @@ struct MCPResultFilesTests {
         #expect(MCPDirectoryResultFiles.fileExtension(for: "weird") == "weird")
         #expect(MCPDirectoryResultFiles.fileExtension(for: "") == "bin")
     }
+
+    @Test("viewable MCP images are normalized for the model while raw saved files remain untouched")
+    func viewableImageNormalizedAndRawSaved() async throws {
+        // Valid 1x1 PNG: ImageNormalizer upscales to 200x200 and emits a coordinate mapping note.
+        let oneByOnePNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC"
+        let rawBytes = try #require(Data(base64Encoded: oneByOnePNG))
+        let files = Files()
+        let result = MCPCallToolResult(content: [.image(data: oneByOnePNG, mimeType: "image/png")])
+        let converted = try await MCPToolAdapter.convert(
+            server: "sim",
+            tool: "screenshot",
+            result: result,
+            options: MCPResultOptions(files: files)
+        )
+
+        // Saved file receives the exact original bytes untouched.
+        #expect(files.saved.count == 1)
+        #expect(files.saved.first?.data == rawBytes)
+        #expect(files.saved.first?.mimeType == "image/png")
+
+        // Model receives the normalized image, coordinate mapping note, and saved-path line.
+        guard case .image(let normalized) = converted.content.first else {
+            Issue.record("expected normalized image first, got \(converted.content)")
+            return
+        }
+        #expect(normalized.data != oneByOnePNG)
+        let lines = texts(converted)
+        #expect(lines.count == 2)
+        #expect(lines[0].contains("original 1x1, displayed at 200x200"))
+        #expect(lines[1] == "[Image saved at /files/sim-screenshot-1]")
+
+        // Invalid base64 falls back safely to the original block without throwing.
+        let invalidResult = MCPCallToolResult(content: [.image(data: "!!!not-base64!!!", mimeType: "image/png")])
+        let fallback = try MCPToolAdapter.convert(server: "sim", tool: "screenshot", result: invalidResult)
+        #expect(fallback.content == [.image(ImageContent(data: "!!!not-base64!!!", mimeType: "image/png"))])
+    }
 }

@@ -356,9 +356,9 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
         options: StreamOptions?,
         env: [String: String] = [:]
     ) throws -> Data {
-        let retention = options?.cacheRetention ?? CacheRetention.none
+        let retention = options?.cacheRetention ?? CacheRetention.short
         let cachePoint: [String: Any]? = retention != .none && supportsPromptCaching(model: model, env: env)
-            ? makeCachePoint(retention: retention)
+            ? makeCachePoint(retention: retention, model: model)
             : nil
         var context = context
         context.messages = normalizeToolCallIds(TransformMessages.normalize(context.messages, model: model))
@@ -381,23 +381,27 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
         if !inference.isEmpty { root["inferenceConfig"] = inference }
         if let tools = context.tools, !tools.isEmpty {
             let claude = isAnthropicClaudeModel(model)
-            var toolConfig: [String: Any] = [
-                "tools": tools.map { tool -> [String: Any] in
-                    // Claude refuses a tool whose schema is a union at its
-                    // root wherever it is served ("input_schema does not
-                    // support oneOf, allOf, or anyOf at the top level"), and
-                    // one such tool fails every request that offers it.
-                    let parameters = claude ? ToolSchemaRoot.objectRoot(tool.parameters) : tool.parameters
-                    let schema: Any = anyFromJSONValue(parameters) ?? [String: Any]()
-                    return [
-                        "toolSpec": [
-                            "name": tool.name,
-                            "description": tool.description,
-                            "inputSchema": ["json": schema],
-                        ] as [String: Any],
-                    ]
-                },
-            ]
+            var toolEntries: [[String: Any]] = tools.map { tool -> [String: Any] in
+                // Claude refuses a tool whose schema is a union at its
+                // root wherever it is served ("input_schema does not
+                // support oneOf, allOf, or anyOf at the top level"), and
+                // one such tool fails every request that offers it.
+                let parameters = claude ? ToolSchemaRoot.objectRoot(tool.parameters) : tool.parameters
+                let schema: Any = anyFromJSONValue(parameters) ?? [String: Any]()
+                return [
+                    "toolSpec": [
+                        "name": tool.name,
+                        "description": tool.description,
+                        "inputSchema": ["json": schema],
+                    ] as [String: Any],
+                ]
+            }
+            // Bedrock Converse supports `cachePoint` inside `toolConfig.tools`
+            // for Anthropic Claude models; Amazon Nova rejects tool cache points.
+            if let cachePoint, claude, model.compat?.supportsCacheControlOnTools != false {
+                toolEntries.append(cachePoint)
+            }
+            var toolConfig: [String: Any] = ["tools": toolEntries]
             if let choice = encodeToolChoice(options?.toolChoice) {
                 toolConfig["toolChoice"] = choice
             }
@@ -512,9 +516,9 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
 
     /// Builds the `cachePoint` content block. `{"cachePoint":{"type":"default"}}`,
     /// plus a 1h ttl for long retention on Bedrock's cache-capable Claude models.
-    private static func makeCachePoint(retention: CacheRetention) -> [String: Any] {
+    private static func makeCachePoint(retention: CacheRetention, model: Model) -> [String: Any] {
         var point: [String: Any] = ["type": "default"]
-        if retention == .long {
+        if retention == .long && isAnthropicClaudeModel(model) {
             point["ttl"] = "1h"
         }
         return ["cachePoint": point]
@@ -705,12 +709,22 @@ public final class BedrockProvider: APIProvider, @unchecked Sendable {
     }
 
     private static func supportsPromptCaching(model: Model, env: [String: String]) -> Bool {
-        let candidates = [model.id, model.name].map { $0.lowercased() }
+        if env["AWS_BEDROCK_FORCE_CACHE"] == "1" { return true }
+        let candidates = modelMatchCandidates(model)
+        if candidates.contains(where: { $0.contains("amazon.nova-") }) {
+            return true
+        }
         guard candidates.contains(where: { $0.contains("claude") }) else {
-            return env["AWS_BEDROCK_FORCE_CACHE"] == "1"
+            return false
         }
         return candidates.contains(where: {
             $0.contains("-4-")
+                || $0.contains("4-8")
+                || $0.contains("-5-")
+                || $0.contains("opus-5")
+                || $0.contains("sonnet-5")
+                || $0.contains("haiku-5")
+                || $0.contains("fable-5")
                 || $0.contains("claude-3-7-sonnet")
                 || $0.contains("claude-3-5-haiku")
         })

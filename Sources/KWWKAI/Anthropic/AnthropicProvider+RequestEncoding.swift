@@ -282,14 +282,17 @@ extension AnthropicProvider {
             if options?.cacheControlOnPriorUserTurn == true {
                 // Forked cache-safe turns (e.g. warm-cache compaction) append an
                 // ephemeral user turn after the cached conversation prefix. Anchor
-                // the message breakpoint on the preceding user turn — matching the
-                // live turn's exact breakpoint — so Anthropic reads the full warm
-                // cache without paying cache_creation on the ephemeral prompt.
-                if messages.count >= 2,
-                   let priorUserIndex = messages[..<(messages.count - 1)].lastIndex(where: {
-                       ($0["role"] as? String) == "user"
+                // the message breakpoint on the preceding user or system tool-change
+                // turn strictly before the final user turn — matching the live turn's
+                // exact breakpoint — so trailing `role: "system"` tool-change blocks
+                // do not shift the marker onto the ephemeral compaction prompt, and
+                // prior `role: "system"` breakpoints are preserved.
+                if let lastUserIndex = messages.lastIndex(where: { ($0["role"] as? String) == "user" }),
+                   let priorTurnIndex = messages[..<lastUserIndex].lastIndex(where: {
+                       let role = $0["role"] as? String
+                       return role == "user" || role == "system"
                    }) {
-                    applyCacheControl(cc, toLastBlockOf: &messages[priorUserIndex])
+                    applyCacheControl(cc, toLastBlockOf: &messages[priorTurnIndex])
                 }
             } else {
                 applyCacheControl(cc, toLastBlockOf: &messages[messages.count - 1])
@@ -426,7 +429,7 @@ extension AnthropicProvider {
         case .medium: return 8192
         case .high: return 16_384
         case .xhigh: return 24_576
-        case .max: return 16_384
+        case .max: return 32_768
         }
     }
 

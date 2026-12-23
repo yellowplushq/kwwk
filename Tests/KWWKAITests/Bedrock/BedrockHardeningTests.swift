@@ -348,15 +348,32 @@ struct BedrockCacheAndAuthTests {
         #expect(allowedClient.lastRequest?.headers["authorization"]?.contains("Credential=PROFILEKEY/") == true)
     }
 
-    @Test("no cache points when cacheRetention is nil/none")
+    @Test("no cache points when cacheRetention is none; nil defaults to short")
     func noCachePoints() async throws {
-        let client = await Self.send(model: Self.model, options: nil)
-        let json = try Self.decode(client)
-        let system = json["system"] as? [[String: Any]] ?? []
-        #expect(system.allSatisfy { $0["cachePoint"] == nil })
-        let messages = json["messages"] as? [[String: Any]] ?? []
-        let lastContent = messages.last?["content"] as? [[String: Any]] ?? []
-        #expect(lastContent.allSatisfy { $0["cachePoint"] == nil })
+        let noneClient = await Self.send(
+            model: Self.model,
+            options: StreamOptions(cacheRetention: CacheRetention.none)
+        )
+        let noneJSON = try Self.decode(noneClient)
+        let noneSystem = noneJSON["system"] as? [[String: Any]] ?? []
+        #expect(noneSystem.allSatisfy { $0["cachePoint"] == nil })
+        let noneMessages = noneJSON["messages"] as? [[String: Any]] ?? []
+        let noneContent = noneMessages.last?["content"] as? [[String: Any]] ?? []
+        #expect(noneContent.allSatisfy { $0["cachePoint"] == nil })
+
+        // Omitting cacheRetention defaults to .short, matching Anthropic and OpenAI.
+        let defaultClient = await Self.send(model: Self.model, options: nil)
+        let defaultJSON = try Self.decode(defaultClient)
+        let defaultSystem = (defaultJSON["system"] as? [[String: Any]] ?? [])
+            .compactMap { $0["cachePoint"] as? [String: Any] }
+        #expect(defaultSystem.count == 1)
+        #expect(defaultSystem.first?["type"] as? String == "default")
+        #expect(defaultSystem.first?["ttl"] == nil)
+        let defaultMsg = ((defaultJSON["messages"] as? [[String: Any]] ?? []).last?["content"] as? [[String: Any]] ?? [])
+            .compactMap { $0["cachePoint"] as? [String: Any] }
+        #expect(defaultMsg.count == 1)
+        #expect(defaultMsg.first?["type"] as? String == "default")
+        #expect(defaultMsg.first?["ttl"] == nil)
     }
 
     @Test("emits default cache points on system + last message for short retention")
@@ -435,6 +452,72 @@ struct BedrockCacheAndAuthTests {
         #expect(forcedSystem.first?["type"] as? String == "default")
     }
 
+    @Test("Claude 5 / 4.8 and Amazon Nova emit cache points, with tool cachePoint and 1h TTL scoped to Claude")
+    func claude5AndNovaPromptCaching() async throws {
+        let tool = Tool(name: "read", description: "read file", parameters: ["type": "object"])
+        let context = Context(
+            systemPrompt: "Be concise.",
+            messages: [.user(UserMessage(text: "hi"))],
+            tools: [tool]
+        )
+
+        for id in [
+            "anthropic.claude-opus-5",
+            "us.anthropic.claude-sonnet-5-5",
+            "anthropic.claude-haiku-5-5",
+            "anthropic.claude-fable-5",
+            "anthropic.claude-opus-4-8",
+        ] {
+            var m = Self.model
+            m.id = id
+            m.name = id
+            let client = await Self.send(
+                model: m,
+                options: StreamOptions(cacheRetention: .long),
+                context: context
+            )
+            let json = try Self.decode(client)
+            let sysCache = (json["system"] as? [[String: Any]] ?? [])
+                .compactMap { $0["cachePoint"] as? [String: Any] }
+            #expect(sysCache.count == 1)
+            #expect(sysCache.first?["type"] as? String == "default")
+            #expect(sysCache.first?["ttl"] as? String == "1h")
+
+            let toolEntries = (json["toolConfig"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []
+            #expect(toolEntries.count == 2)
+            let toolCache = toolEntries.last?["cachePoint"] as? [String: Any]
+            #expect(toolCache?["type"] as? String == "default")
+            #expect(toolCache?["ttl"] as? String == "1h")
+        }
+
+        // Amazon Nova supports system & message cache points with default TTL only (no 1h TTL, no tool cachePoint).
+        for id in ["amazon.nova-pro-v1:0", "us.amazon.nova-2-lite-v1:0"] {
+            var nova = Self.model
+            nova.id = id
+            nova.name = "Nova"
+            let client = await Self.send(
+                model: nova,
+                options: StreamOptions(cacheRetention: .long),
+                context: context
+            )
+            let json = try Self.decode(client)
+            let sysCache = (json["system"] as? [[String: Any]] ?? [])
+                .compactMap { $0["cachePoint"] as? [String: Any] }
+            #expect(sysCache.count == 1)
+            #expect(sysCache.first?["type"] as? String == "default")
+            #expect(sysCache.first?["ttl"] == nil)
+
+            let msgCache = ((json["messages"] as? [[String: Any]] ?? []).last?["content"] as? [[String: Any]] ?? [])
+                .compactMap { $0["cachePoint"] as? [String: Any] }
+            #expect(msgCache.count == 1)
+            #expect(msgCache.first?["ttl"] == nil)
+
+            let toolEntries = (json["toolConfig"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []
+            #expect(toolEntries.count == 1)
+            #expect(toolEntries.allSatisfy { $0["cachePoint"] == nil })
+        }
+    }
+
     @Test("consecutive tool results are grouped into one user message")
     func consecutiveToolResultsGrouped() async throws {
         let assistant = AssistantMessage(
@@ -468,9 +551,10 @@ struct BedrockCacheAndAuthTests {
         #expect(messages.count == 3)
         #expect(messages.last?["role"] as? String == "user")
         let content = messages.last?["content"] as? [[String: Any]] ?? []
-        #expect(content.count == 2)
-        let first = content.first?["toolResult"] as? [String: Any]
-        let second = content.last?["toolResult"] as? [String: Any]
+        let toolResults = content.compactMap { $0["toolResult"] as? [String: Any] }
+        #expect(toolResults.count == 2)
+        let first = toolResults.first
+        let second = toolResults.last
         #expect(first?["toolUseId"] as? String == "call_1_raw")
         #expect(first?["status"] as? String == "success")
         #expect(second?["toolUseId"] as? String == "call_2_raw")

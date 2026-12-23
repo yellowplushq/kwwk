@@ -462,6 +462,31 @@ struct AnthropicProviderTests {
         #expect(json["temperature"] == nil)
     }
 
+    @Test("manual thinking .max default budget is 32_768 (above .xhigh's 24_576)")
+    func maxDefaultThinkingBudgetExceedsXhigh() throws {
+        var model = Self.reasoningModel
+        model.maxTokens = 64_000
+        let xhighData = try AnthropicProvider.encodeBody(
+            model: model,
+            context: Context(messages: [.user(UserMessage(text: "hi"))]),
+            options: StreamOptions(maxTokens: 4_096, reasoning: .xhigh)
+        )
+        let xhighJSON = try #require(JSONSerialization.jsonObject(with: xhighData) as? [String: Any])
+        let xhighBudget = (xhighJSON["thinking"] as? [String: Any])?["budget_tokens"] as? Int
+
+        let maxData = try AnthropicProvider.encodeBody(
+            model: model,
+            context: Context(messages: [.user(UserMessage(text: "hi"))]),
+            options: StreamOptions(maxTokens: 4_096, reasoning: .max)
+        )
+        let maxJSON = try #require(JSONSerialization.jsonObject(with: maxData) as? [String: Any])
+        let maxBudget = (maxJSON["thinking"] as? [String: Any])?["budget_tokens"] as? Int
+
+        #expect(xhighBudget == 24_576)
+        #expect(maxBudget == 32_768)
+        #expect(maxJSON["max_tokens"] as? Int == 36_768)
+    }
+
     // A low explicit maxTokens with adaptive thinking can be spent on thinking
     // alone, leaving Anthropic to return an empty answer or a compaction block
     // whose content is null.

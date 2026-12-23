@@ -125,4 +125,54 @@ struct CostTests {
         #expect(highestTier.cacheRead == 0.0000153)
         #expect(highestTier.cacheWrite == 0.000375)
     }
+
+    @Test("calculateCost bills 1h cache writes at 2.0x input rate and remaining 5m cache writes at cacheWrite rate")
+    func cacheWrite1hCostCalc() {
+        let model = Model(
+            id: "claude",
+            api: "anthropic-messages",
+            provider: "anthropic",
+            cost: ModelCost(
+                input: 3.0,
+                output: 15.0,
+                cacheRead: 0.3,
+                cacheWrite: 3.75,
+                tiers: [
+                    ModelCostTier(
+                        inputTokensAbove: 200_000,
+                        input: 6.0,
+                        output: 22.5,
+                        cacheRead: 0.6,
+                        cacheWrite: 7.5
+                    ),
+                ]
+            )
+        )
+
+        // Pure 1h cache write (within base tier): 100k * (2.0 * 3.0) / 1M = 0.60
+        let pure1h = calculateCost(
+            model: model,
+            usage: Usage(input: 0, output: 0, cacheRead: 0, cacheWrite: 100_000, cacheWrite1h: 100_000)
+        )
+        #expect(abs(pure1h.cacheWrite - 0.60) < 1e-12)
+        #expect(abs(pure1h.total - 0.60) < 1e-12)
+
+        // Mixed 5m + 1h cache write (within base tier):
+        // 60k * 3.75 / 1M = 0.225, 40k * 6.0 / 1M = 0.24 => 0.465
+        let mixed = calculateCost(
+            model: model,
+            usage: Usage(input: 0, output: 0, cacheRead: 0, cacheWrite: 100_000, cacheWrite1h: 40_000)
+        )
+        #expect(abs(mixed.cacheWrite - 0.465) < 1e-12)
+        #expect(abs(mixed.total - 0.465) < 1e-12)
+
+        // Tiered pricing (> 200k inputTokens -> inputRate = 6.0, cacheWriteRate = 7.5):
+        // 500k 5m * 7.5 / 1M = 3.75, 500k 1h * (2.0 * 6.0) / 1M = 6.0 => 9.75
+        let tiered = calculateCost(
+            model: model,
+            usage: Usage(input: 0, output: 0, cacheRead: 0, cacheWrite: 1_000_000, cacheWrite1h: 500_000)
+        )
+        #expect(abs(tiered.cacheWrite - 9.75) < 1e-12)
+        #expect(abs(tiered.total - 9.75) < 1e-12)
+    }
 }
