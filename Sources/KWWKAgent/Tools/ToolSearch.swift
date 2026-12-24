@@ -520,7 +520,7 @@ public final class ToolCatalog: Sendable {
             var seenNames = Set<String>()
             let uniqueTools = shared.tools.filter { seenNames.insert($0.name).inserted }
             let byName = Dictionary(uniqueTools.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-            let matches = ToolSearchRanker()
+            let ranked = ToolSearchRanker()
                 .rank(
                     query: query,
                     documents: uniqueTools.map(ToolSearchDocument.init(tool:)),
@@ -529,6 +529,20 @@ public final class ToolCatalog: Sendable {
                 .filter { !loadedNames.contains($0.name) }
                 .prefix(limit)
                 .compactMap { byName[$0.name] }
+            let matches: [AgentTool]
+            if !ranked.isEmpty {
+                matches = ranked
+            } else {
+                // Case-insensitive substring fallback for non-ASCII (e.g. CJK serverLabel) queries.
+                let lowered = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                matches = lowered.isEmpty ? [] : Array(
+                    uniqueTools.filter { tool in
+                        !loadedNames.contains(tool.name)
+                            && (tool.name.lowercased().contains(lowered)
+                                || tool.description.lowercased().contains(lowered))
+                    }.prefix(limit)
+                )
+            }
             state.loaded.append(contentsOf: matches.map { Loaded(name: $0.name, epoch: shared.epoch) })
             return matches
         }
@@ -571,13 +585,24 @@ public final class ToolCatalog: Sendable {
         var seenNames = Set<String>()
         let uniqueTools = tools.filter { seenNames.insert($0.name).inserted }
         let byName = Dictionary(uniqueTools.map { ($0.name, $0) }, uniquingKeysWith: { first, _ in first })
-        return ToolSearchRanker()
+        let ranked = ToolSearchRanker()
             .rank(
                 query: query,
                 documents: uniqueTools.map(ToolSearchDocument.init(tool:)),
                 limit: limit
             )
             .compactMap { byName[$0.name] }
+        if !ranked.isEmpty {
+            return ranked
+        }
+        let lowered = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lowered.isEmpty else { return [] }
+        return Array(
+            uniqueTools.filter { tool in
+                tool.name.lowercased().contains(lowered)
+                    || tool.description.lowercased().contains(lowered)
+            }.prefix(limit)
+        )
     }
 
     /// Look up a visible registered tool by exact name, awaiting `prepare` only

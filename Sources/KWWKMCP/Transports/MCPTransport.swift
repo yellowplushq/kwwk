@@ -15,6 +15,10 @@ public protocol MCPTransport: AnyObject, Sendable {
     /// the server answers (JSON or an SSE stream) into the inbound stream
     /// before returning; cancelling the calling task abandons that response.
     func send(_ message: JSONRPCMessage) async throws
+    /// Called as soon as `initialize` returns a negotiated protocol version,
+    /// before `notifications/initialized` is sent, so HTTP transports include
+    /// `MCP-Protocol-Version` on `notifications/initialized`.
+    func didNegotiateProtocolVersion(_ protocolVersion: String) async
     /// Called once `initialize` succeeded, with the negotiated protocol
     /// version. HTTP transports start sending `MCP-Protocol-Version` and open
     /// the server-to-client listening stream.
@@ -28,6 +32,7 @@ public protocol MCPTransport: AnyObject, Sendable {
 }
 
 extension MCPTransport {
+    public func didNegotiateProtocolVersion(_ protocolVersion: String) async {}
     public func didInitialize(protocolVersion: String) async {}
     public var diagnostics: String? { nil }
 }

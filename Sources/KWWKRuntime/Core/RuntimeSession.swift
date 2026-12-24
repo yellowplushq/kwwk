@@ -37,9 +37,15 @@ public protocol RuntimeSession: Sendable {
     /// has been processed by all registered `subscribe` listeners and all
     /// actively iterating `events` stream consumers.
     func drainEvents() async
+
+    /// Replace the session's dynamically registered host/MCP tools in place
+    /// (for external loopback servers whose MCP tools connect or change after
+    /// startup). Default is a no-op.
+    func updateTools(_ tools: [AgentTool], policies: [String: RuntimeToolPolicy]) async
 }
 
 public extension RuntimeSession {
+    func updateTools(_ tools: [AgentTool], policies: [String: RuntimeToolPolicy]) async {}
     func sendPrompt(_ text: String) async throws {
         try await sendPrompt(text, options: RuntimePromptOptions())
     }

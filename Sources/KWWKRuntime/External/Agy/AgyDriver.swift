@@ -297,6 +297,7 @@ public final class AgyDriver: RuntimeDriver {
     ) -> String? {
         let bridged = RuntimeToolBridge.filterForExternalRuntime(tools)
         let selected = bridged.filter { tool in
+            if policies[tool.name]?.deferToProxy == true { return false }
             if policies[tool.name]?.pinDirect == true { return true }
             return prefixes.contains { !($0.isEmpty) && tool.name.hasPrefix($0) }
         }

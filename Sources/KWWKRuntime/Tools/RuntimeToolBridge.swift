@@ -58,6 +58,7 @@ public enum RuntimeToolBridge {
             descriptor: descriptor,
             priority: policy.priority,
             pinDirect: policy.pinDirect,
+            deferToProxy: policy.deferToProxy,
             lane: policy.lane,
             validatesArguments: false
         ) { arguments in

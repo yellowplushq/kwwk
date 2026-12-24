@@ -30,6 +30,7 @@ public actor MCPManager {
     public nonisolated let reconnectPolicy: MCPReconnectPolicy
     public nonisolated let resultOptions: MCPResultOptions
     private let transportFactory: MCPTransportFactory
+    private let onServerStateChange: (@Sendable (String, MCPServerState) -> Void)?
 
     private struct Server {
         var config: MCPServerConfig
@@ -47,6 +48,9 @@ public actor MCPManager {
         var generation = 0
         /// Orders concurrent `tools/list` refreshes; only the newest applies.
         var toolsRevision = 0
+        /// Set if `notifications/tools/list_changed` arrived during `performConnect`
+        /// before `server.client` was installed, so we refresh right after publishing.
+        var pendingToolsRefresh = false
     }
 
     private var servers: [String: Server] = [:]
@@ -80,13 +84,15 @@ public actor MCPManager {
         clientVersion: String = "1.0.0",
         reconnectPolicy: MCPReconnectPolicy = .default,
         resultOptions: MCPResultOptions = .default,
-        transportFactory: @escaping MCPTransportFactory = { try MCPTransports.make(for: $0, auth: $1) }
+        transportFactory: @escaping MCPTransportFactory = { try MCPTransports.make(for: $0, auth: $1) },
+        onServerStateChange: (@Sendable (String, MCPServerState) -> Void)? = nil
     ) {
         self.clientName = clientName
         self.clientVersion = clientVersion
         self.reconnectPolicy = reconnectPolicy
         self.resultOptions = resultOptions
         self.transportFactory = transportFactory
+        self.onServerStateChange = onServerStateChange
         for config in configs where servers[config.name] == nil {
             order.append(config.name)
             servers[config.name] = Server(config: config, auth: auth[config.name])
@@ -129,11 +135,14 @@ public actor MCPManager {
             refused: MCPRefusedCredential?
         )] = []
         for name in order {
-            guard let server = servers[name], server.connectTask == nil, server.reconnectTask == nil else { continue }
+            guard let server = servers[name], server.connectTask == nil else { continue }
             switch server.state {
             case .failed, .disconnected:
+                // Cancel any sleeping backoff timer so a live tool_search retries now
+                // instead of returning empty while waiting out exponential backoff.
                 _ = ensureConnecting(name)
             case .authorizationRequired:
+                guard server.reconnectTask == nil else { continue }
                 if let auth = server.auth { refusedServers.append((name, server.generation, auth, server.refused)) }
             default:
                 break
@@ -181,14 +190,20 @@ public actor MCPManager {
         case .oauth(let provider, _):
             token = (try? await provider.tokens(nil))?.accessToken
         }
-        guard let token else { return false }
+        guard let token, !token.isEmpty else { return false }
         return token != refused?.token
     }
 
     private func waitForConnections(timeout: TimeInterval, cancellation: CancellationHandle?) async -> Bool {
-        let tasks = order.compactMap { servers[$0]?.connectTask }
         let all = Task<Void, Error> { [weak self] in
-            for task in tasks { _ = try? await task.value }
+            // Loop until no connectTask remains in flight (so a reconnect/updateServer
+            // replacing an in-flight connectTask does not cause early return).
+            while let self {
+                try Task.checkCancellation()
+                let tasks = await self.inFlightConnectTasks()
+                if tasks.isEmpty { break }
+                for task in tasks { _ = try? await task.value }
+            }
             await self?.deliveredChanges()
         }
         do {
@@ -199,9 +214,16 @@ public actor MCPManager {
         }
     }
 
+    private func inFlightConnectTasks() -> [Task<MCPClient, Error>] {
+        order.compactMap { servers[$0]?.connectTask }
+    }
+
     /// Returns once every tool change so far reached the observers.
     private func deliveredChanges() async {
-        await deliveryChain?.value
+        while let chain = deliveryChain {
+            await chain.value
+            if deliveryChain == chain { break }
+        }
     }
 
     /// Close every connection. Tools are withdrawn (observers receive `[]`).
@@ -269,7 +291,17 @@ public actor MCPManager {
             try addServer(config, auth: auth)
             return
         }
-        if Self.isMetadataOnlyChange(from: existing.config, to: config),
+        let isLiveOrConnecting: Bool
+        switch existing.state {
+        case .connected:
+            isLiveOrConnecting = true
+        case .connecting where existing.connectTask != nil:
+            isLiveOrConnecting = true
+        default:
+            isLiveOrConnecting = false
+        }
+        if isLiveOrConnecting,
+           Self.isMetadataOnlyChange(from: existing.config, to: config),
            Self.isSameAuth(existing.auth, auth) {
             existing.config = config
             servers[config.name] = existing
@@ -283,7 +315,9 @@ public actor MCPManager {
         server.generation = nextGeneration()
         servers[config.name] = server
         rebuildTools()
-        await client?.close()
+        if let client {
+            Task { await client.close() }
+        }
         if started { _ = ensureConnecting(config.name) }
     }
 
@@ -349,7 +383,9 @@ public actor MCPManager {
         server.client = nil
         server.refused = nil
         servers[name] = server
-        await client?.close()
+        if let client {
+            Task { await client.close() }
+        }
         started = true
         _ = ensureConnecting(name)
     }
@@ -561,7 +597,7 @@ public actor MCPManager {
             client = created
             await created.setToolsListChangedHandler { [weak self, weak created] in
                 guard let created else { return }
-                await self?.refreshTools(name: name, client: created)
+                await self?.refreshTools(name: name, client: created, generation: generation)
             }
             await created.setCloseHandler { [weak self, weak created] error in
                 guard let created else { return }
@@ -574,6 +610,7 @@ public actor MCPManager {
                     : []
             }
             let info = await created.serverInfo
+            let stillConnected = await created.isConnected
             guard !isShutDown, var server = servers[name], server.generation == generation else {
                 await created.close()
                 throw MCPManagerError.shutDown
@@ -582,6 +619,8 @@ public actor MCPManager {
             if let replaced = server.client, replaced !== created {
                 Task { await replaced.close() }
             }
+            let needsRefresh = server.pendingToolsRefresh
+            server.pendingToolsRefresh = false
             server.client = created
             server.refused = nil
             server.tools = tools
@@ -591,12 +630,22 @@ public actor MCPManager {
             server.failures = 0
             servers[name] = server
             rebuildTools()
+            onServerStateChange?(name, server.state)
+            if !stillConnected {
+                connectionDropped(name: name, client: created, error: nil)
+            } else if needsRefresh {
+                Task { [weak self, weak created] in
+                    guard let self, let created else { return }
+                    await self.refreshTools(name: name, client: created, generation: generation)
+                }
+            }
             return created
         } catch {
             await client?.close()
             if !isShutDown, var server = servers[name], server.generation == generation {
                 server.client = nil
                 server.connectTask = nil
+                server.pendingToolsRefresh = false
                 if let refused = Self.refusal(error, capture: capture, auth: server.auth) {
                     server.state = .authorizationRequired((error as? MCPAuthError)?.errorDescription)
                     server.refused = refused
@@ -604,10 +653,12 @@ public actor MCPManager {
                     server.failures = 0
                     servers[name] = server
                     rebuildTools()
+                    onServerStateChange?(name, server.state)
                 } else {
                     server.state = .failed(MCPClient.describe(error))
                     server.failures += 1
                     servers[name] = server
+                    onServerStateChange?(name, server.state)
                     scheduleReconnect(name)
                 }
             }
@@ -647,6 +698,7 @@ public actor MCPManager {
         server.generation = nextGeneration()
         servers[name] = server
         rebuildTools()
+        onServerStateChange?(name, server.state)
         Task { await client.close() }
     }
 
@@ -676,8 +728,14 @@ public actor MCPManager {
         }
     }
 
-    private func refreshTools(name: String, client: MCPClient) async {
-        guard var server = servers[name], server.client === client else { return }
+    private func refreshTools(name: String, client: MCPClient, generation: Int) async {
+        guard var server = servers[name] else { return }
+        if server.client == nil, server.generation == generation {
+            server.pendingToolsRefresh = true
+            servers[name] = server
+            return
+        }
+        guard server.client === client else { return }
         server.toolsRevision += 1
         let revision = server.toolsRevision
         servers[name] = server
@@ -695,6 +753,7 @@ public actor MCPManager {
         server.state = .disconnected(error.map(MCPClient.describe) ?? "Connection closed")
         server.failures = 1
         servers[name] = server
+        onServerStateChange?(name, server.state)
         scheduleReconnect(name)
     }
 

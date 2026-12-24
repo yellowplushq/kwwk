@@ -339,4 +339,33 @@ struct MCPToolBudgetFitterTests {
         let exposedPinned = fit.exposedTools.first { $0.name == "pinned_critical" }
         #expect(exposedPinned?.inputSchema["properties"]?["critical_param"]?["description"] == .string(criticalDesc))
     }
+
+    @Test("alwaysExposeMetaTools and deferToProxy keep tools/list invariant as MCP tools come and go")
+    func alwaysExposeMetaToolsAndDeferToProxyKeepExposedStable() {
+        let config = MCPToolBudgetConfig(
+            rawLimit: 22_000,
+            wrappedLimit: 31_000,
+            alwaysExposeMetaTools: true
+        )
+        let fitter = MCPToolBudgetFitter(config: config)
+        let direct = MCPTool(name: "bot_send_message", description: "Send a chat reply.")
+        let figmaRead = MCPTool(name: "mcp__figma__get_design_context", description: "Read Figma node.")
+        let figmaWrite = MCPTool(name: "mcp__figma__create_frame", description: "Create Figma frame.")
+
+        let beforeAuth = fitter.fit([
+            MCPToolBudgetCandidate(tool: direct, priority: 100, pinDirect: true),
+        ])
+        #expect(beforeAuth.usedOverflowMetaTools)
+        #expect(beforeAuth.exposedTools.map(\.name) == ["bot_send_message", "host_tool", "tool_search"])
+        #expect(beforeAuth.overflowTools.isEmpty)
+
+        let afterAuth = fitter.fit([
+            MCPToolBudgetCandidate(tool: direct, priority: 100, pinDirect: true),
+            MCPToolBudgetCandidate(tool: figmaRead, priority: 0, pinDirect: false, deferToProxy: true),
+            MCPToolBudgetCandidate(tool: figmaWrite, priority: 0, pinDirect: false, deferToProxy: true),
+        ])
+        #expect(afterAuth.usedOverflowMetaTools)
+        #expect(afterAuth.exposedTools.map(\.name) == beforeAuth.exposedTools.map(\.name))
+        #expect(afterAuth.overflowTools.map(\.name) == ["mcp__figma__get_design_context", "mcp__figma__create_frame"])
+    }
 }

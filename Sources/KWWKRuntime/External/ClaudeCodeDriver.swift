@@ -114,7 +114,9 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
         let server = MCPLoopbackServer(
             serverInfo: MCPServerInfo(name: "kwwk-runtime-claude-code", version: "1.0.0"),
             budgetConfig: sessionConfig.mcpBudget,
-            interceptor: sessionConfig.toolCallInterceptor
+            interceptor: sessionConfig.toolCallInterceptor,
+            prepareTools: sessionConfig.prepareTools,
+            unavailableSources: sessionConfig.unavailableToolSources
         )
         let bridged = driverConfig.filterBuiltinCodingTools
             ? RuntimeToolBridge.filterForExternalRuntime(sessionConfig.tools)
@@ -135,6 +137,13 @@ public final class ClaudeCodeRuntimeSession: RuntimeSession {
 
     public var events: AsyncThrowingStream<RuntimeEvent, Error> {
         eventHub.makeStream()
+    }
+
+    public func updateTools(_ tools: [AgentTool], policies: [String: RuntimeToolPolicy]) async {
+        let bridged = driverConfig.filterBuiltinCodingTools
+            ? RuntimeToolBridge.filterForExternalRuntime(tools)
+            : tools
+        RuntimeToolBridge.registerTools(bridged, policies: policies, on: loopbackServer)
     }
 
     @discardableResult

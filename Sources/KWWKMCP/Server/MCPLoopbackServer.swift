@@ -27,6 +27,9 @@ public struct MCPRegisteredTool: Sendable {
     public var descriptor: MCPTool
     public var priority: Int
     public var pinDirect: Bool
+    /// When `true`, keep this tool behind `tool_search` + `host_tool` instead
+    /// of exposing it directly in `tools/list`.
+    public var deferToProxy: Bool
     public var lane: MCPToolExecutionLane
     /// When `true` (default), `MCPLoopbackServer` validates incoming arguments
     /// against `descriptor.inputSchema` using `JSONSchema.validateAll` and
@@ -40,6 +43,7 @@ public struct MCPRegisteredTool: Sendable {
         descriptor: MCPTool,
         priority: Int = 0,
         pinDirect: Bool = false,
+        deferToProxy: Bool = false,
         lane: MCPToolExecutionLane = .concurrent,
         validatesArguments: Bool = true,
         handler: @escaping MCPServerToolHandler
@@ -47,6 +51,7 @@ public struct MCPRegisteredTool: Sendable {
         self.descriptor = descriptor
         self.priority = priority
         self.pinDirect = pinDirect
+        self.deferToProxy = deferToProxy
         self.lane = lane
         self.validatesArguments = validatesArguments
         self.handler = handler
@@ -106,6 +111,15 @@ public struct MCPLoopbackHTTPResponse: Sendable, Hashable {
 /// Callback handler for an authenticated auxiliary HTTP route on `MCPLoopbackServer`.
 public typealias MCPLoopbackRouteHandler = @Sendable (MCPLoopbackHTTPRequest) async -> MCPLoopbackHTTPResponse
 
+/// Asynchronous hook invoked before `tool_search` (and on `host_tool` misses)
+/// so dynamic MCP servers can finish connecting and refresh the loopback tool
+/// registry before results are returned.
+public typealias MCPLoopbackPrepareToolsHandler = @Sendable () async -> Void
+
+/// Asynchronous provider reporting tool sources that cannot currently supply
+/// tools (e.g. an unauthorized or disconnected MCP server).
+public typealias MCPLoopbackUnavailableSourcesProvider = @Sendable () async -> [ToolSourceStatus]
+
 /// Embedded Streamable HTTP MCP loopback server bound to `127.0.0.1`.
 ///
 /// Backed by SwiftNIO (`NIO` + `NIOHTTP1`) so the exact same implementation
@@ -155,6 +169,10 @@ public final class MCPLoopbackServer: Sendable {
         var activeSessions: Set<String> = []
         var interceptor: MCPToolCallInterceptor?
         var onActivity: (@Sendable () -> Void)?
+        var prepareTools: MCPLoopbackPrepareToolsHandler?
+        var unavailableSources: MCPLoopbackUnavailableSourcesProvider?
+        var lastListedToolNames: Set<String>?
+        var metaToolsEverExposed = false
         var activeToolCalls: Int = 0
     }
 
@@ -166,7 +184,9 @@ public final class MCPLoopbackServer: Sendable {
         executionGuard: MCPToolExecutionGuard = MCPToolExecutionGuard(),
         interceptor: MCPToolCallInterceptor? = nil,
         tools: [MCPRegisteredTool] = [],
-        onActivity: (@Sendable () -> Void)? = nil
+        onActivity: (@Sendable () -> Void)? = nil,
+        prepareTools: MCPLoopbackPrepareToolsHandler? = nil,
+        unavailableSources: MCPLoopbackUnavailableSourcesProvider? = nil
     ) {
         self.requestedPort = port
         self.serverInfo = serverInfo
@@ -177,8 +197,10 @@ public final class MCPLoopbackServer: Sendable {
         var initialState = State()
         initialState.interceptor = interceptor
         initialState.onActivity = onActivity
+        initialState.prepareTools = prepareTools
+        initialState.unavailableSources = unavailableSources
         self.state = NIOLockedValueBox(initialState)
-        if !tools.isEmpty {
+        if !tools.isEmpty || budgetConfig?.alwaysExposeMetaTools == true || prepareTools != nil {
             setTools(tools)
         }
     }
@@ -360,10 +382,28 @@ public final class MCPLoopbackServer: Sendable {
     }
 
     private func applyToolsLocked(_ tools: [MCPRegisteredTool], to state: inout State) {
-        let fitResult = computeFit(for: tools)
+        let fitResult = computeFit(for: tools, state: state)
         state.tools = tools
         state.toolsByName = Dictionary(tools.map { ($0.descriptor.name, $0) }, uniquingKeysWith: { _, latest in latest })
         state.fitResult = fitResult
+        if fitResult.usedOverflowMetaTools {
+            state.metaToolsEverExposed = true
+        }
+    }
+
+    /// Install or replace dynamic tool preparation and unavailable-source hooks
+    /// used by `tool_search` and `host_tool`.
+    public func setDynamicToolHooks(
+        prepare: MCPLoopbackPrepareToolsHandler?,
+        unavailableSources: MCPLoopbackUnavailableSourcesProvider?
+    ) {
+        state.withLockedValue { state in
+            state.prepareTools = prepare
+            state.unavailableSources = unavailableSources
+            if prepare != nil {
+                applyToolsLocked(state.tools, to: &state)
+            }
+        }
     }
 
     /// Register an authenticated auxiliary HTTP route (for example `/hooks/stop`).
@@ -584,7 +624,10 @@ public final class MCPLoopbackServer: Sendable {
             return (.response(id: id, result: .object([:])), nil)
 
         case "tools/list":
-            let exposed = state.withLockedValue { $0.fitResult.exposedTools }
+            let exposed = state.withLockedValue { state -> [MCPTool] in
+                state.lastListedToolNames = Set(state.fitResult.exposedTools.map(\.name))
+                return state.fitResult.exposedTools
+            }
             let result: JSONValue = .object([
                 "tools": .array(exposed.map(\.json)),
             ])
@@ -630,16 +673,21 @@ public final class MCPLoopbackServer: Sendable {
     private func executeToolCall(id: JSONRPCID, name: String, arguments: JSONValue) async -> JSONRPCMessage {
         notifyActivity()
         let snapshot = state.withLockedValue { state in
-            (toolsByName: state.toolsByName, fitResult: state.fitResult)
+            (
+                toolsByName: state.toolsByName,
+                fitResult: state.fitResult,
+                effectiveBudget: effectiveBudgetConfig(for: state),
+                metaActive: state.fitResult.usedOverflowMetaTools || state.metaToolsEverExposed || state.prepareTools != nil
+            )
         }
 
-        // Meta-tool dispatch when overflow is active and the name is not shadowed by a user tool.
-        if let budgetConfig, snapshot.fitResult.usedOverflowMetaTools, snapshot.toolsByName[name] == nil {
-            if name == budgetConfig.toolSearchName {
-                return handleToolSearch(id: id, arguments: arguments, fitResult: snapshot.fitResult, config: budgetConfig)
+        // Meta-tool dispatch when overflow or dynamic MCP hooks are active and the name is not shadowed by a user tool.
+        if let activeBudget = snapshot.effectiveBudget, snapshot.metaActive, snapshot.toolsByName[name] == nil {
+            if name == activeBudget.toolSearchName {
+                return await handleToolSearch(id: id, arguments: arguments, config: activeBudget)
             }
-            if name == budgetConfig.hostToolName {
-                return await handleHostToolProxy(id: id, arguments: arguments, toolsByName: snapshot.toolsByName)
+            if name == activeBudget.hostToolName {
+                return await handleHostToolProxy(id: id, arguments: arguments)
             }
         }
 
@@ -667,9 +715,29 @@ public final class MCPLoopbackServer: Sendable {
     private func handleToolSearch(
         id: JSONRPCID,
         arguments: JSONValue,
-        fitResult: MCPToolBudgetFitResult,
         config: MCPToolBudgetConfig
-    ) -> JSONRPCMessage {
+    ) async -> JSONRPCMessage {
+        let (prepare, unavailableProvider) = state.withLockedValue { ($0.prepareTools, $0.unavailableSources) }
+        if let prepare {
+            await runWithActiveToolTracking {
+                await prepare()
+            }
+        }
+        let searchableTools: [MCPTool] = state.withLockedValue { state in
+            var seen = Set(state.fitResult.overflowTools.map(\.name))
+            var combined = state.fitResult.overflowTools
+            if let listed = state.lastListedToolNames {
+                // Any tool added after the client's cached `tools/list` (even without
+                // `deferToProxy: true`) must still be discoverable via `tool_search`.
+                for registered in state.tools {
+                    let name = registered.descriptor.name
+                    if !listed.contains(name), seen.insert(name).inserted {
+                        combined.append(registered.descriptor)
+                    }
+                }
+            }
+            return combined
+        }
         let query = arguments["query"]?.mcpString ?? ""
         let limit: Int
         if case .int(let n)? = arguments["limit"], n > 0 {
@@ -678,12 +746,28 @@ public final class MCPLoopbackServer: Sendable {
             limit = defaultToolSearchLimit
         }
         let fitter = MCPToolBudgetFitter(config: config)
-        let matches = fitter.searchOverflow(query: query, in: fitResult.overflowTools, limit: limit)
-        let payload: JSONValue = .object([
+        let matches = fitter.searchOverflow(query: query, in: searchableTools, limit: limit)
+        var payloadObject: [String: JSONValue] = [
             "query": .string(query),
-            "totalOverflowTools": .int(fitResult.overflowTools.count),
+            "totalOverflowTools": .int(searchableTools.count),
+            "invokeWith": .string(config.hostToolName),
             "matches": .array(matches.map(\.json)),
-        ])
+        ]
+        if matches.count < limit, let unavailableProvider {
+            let unavailable = await unavailableProvider()
+            if !unavailable.isEmpty {
+                payloadObject["unavailableServers"] = .array(unavailable.map { source in
+                    .object([
+                        "name": .string(source.name),
+                        "reason": .string(source.reason),
+                    ])
+                })
+                payloadObject["note"] = .string(
+                    "Not connected: " + unavailable.map { "\($0.name) (\($0.reason))" }.joined(separator: ", ")
+                )
+            }
+        }
+        let payload = JSONValue.object(payloadObject)
         let result = MCPCallToolResult(
             content: [.text(payload.mcpJSONText(pretty: false))],
             structuredContent: payload,
@@ -694,8 +778,7 @@ public final class MCPLoopbackServer: Sendable {
 
     private func handleHostToolProxy(
         id: JSONRPCID,
-        arguments: JSONValue,
-        toolsByName: [String: MCPRegisteredTool]
+        arguments: JSONValue
     ) async -> JSONRPCMessage {
         guard case .string(let targetName)? = arguments["name"], !targetName.isEmpty else {
             return .error(
@@ -706,6 +789,16 @@ public final class MCPLoopbackServer: Sendable {
                 )
             )
         }
+        var toolsByName = state.withLockedValue { $0.toolsByName }
+        if toolsByName[targetName] == nil {
+            let prepare = state.withLockedValue { $0.prepareTools }
+            if let prepare {
+                await runWithActiveToolTracking {
+                    await prepare()
+                }
+                toolsByName = state.withLockedValue { $0.toolsByName }
+            }
+        }
         guard let target = toolsByName[targetName] else {
             let suggestions = JSONSchema.closestToolNames(
                 for: targetName,
@@ -715,11 +808,16 @@ public final class MCPLoopbackServer: Sendable {
             let hint = suggestions.isEmpty
                 ? ""
                 : ". Did you mean: \(suggestions.joined(separator: ", "))?"
+            let unavailableProvider = state.withLockedValue { $0.unavailableSources }
+            let unavailable = unavailableProvider != nil ? await unavailableProvider!() : []
+            let unavailableHint = unavailable.isEmpty
+                ? ""
+                : " Not connected: " + unavailable.map { "\($0.name) (\($0.reason))" }.joined(separator: ", ")
             return .error(
                 id: id,
                 error: JSONRPCErrorObject(
                     code: JSONRPCErrorObject.invalidParams,
-                    message: "Unknown target tool: \(targetName)\(hint)"
+                    message: "Unknown target tool: \(targetName)\(hint)\(unavailableHint)"
                 )
             )
         }
@@ -803,8 +901,37 @@ public final class MCPLoopbackServer: Sendable {
         }
     }
 
-    private func computeFit(for tools: [MCPRegisteredTool]) -> MCPToolBudgetFitResult {
-        guard let budgetConfig else {
+    private func runWithActiveToolTracking(_ body: () async -> Void) async {
+        state.withLockedValue { $0.activeToolCalls += 1 }
+        notifyActivity()
+        defer {
+            state.withLockedValue { $0.activeToolCalls = max(0, $0.activeToolCalls - 1) }
+            notifyActivity()
+        }
+        await body()
+    }
+
+    private func effectiveBudgetConfig(for state: State) -> MCPToolBudgetConfig? {
+        if var config = budgetConfig {
+            if state.prepareTools != nil || state.metaToolsEverExposed {
+                config.alwaysExposeMetaTools = true
+            }
+            return config
+        }
+        if state.prepareTools != nil || state.metaToolsEverExposed || state.tools.contains(where: \.deferToProxy) {
+            return MCPToolBudgetConfig(
+                rawLimit: Int.max / 2,
+                wrappedLimit: Int.max / 2,
+                alwaysExposeMetaTools: true
+            )
+        }
+        return nil
+    }
+
+    private func computeFit(for tools: [MCPRegisteredTool], state: State) -> MCPToolBudgetFitResult {
+        var nextState = state
+        nextState.tools = tools
+        guard let effectiveConfig = effectiveBudgetConfig(for: nextState) else {
             let descriptors = tools.map(\.descriptor)
             let fitter = MCPToolBudgetFitter()
             let raw = descriptors.reduce(0) { $0 + fitter.encodedByteCount(of: $1) }
@@ -816,9 +943,14 @@ public final class MCPLoopbackServer: Sendable {
                 usedOverflowMetaTools: false
             )
         }
-        let fitter = MCPToolBudgetFitter(config: budgetConfig)
+        let fitter = MCPToolBudgetFitter(config: effectiveConfig)
         let candidates = tools.map {
-            MCPToolBudgetCandidate(tool: $0.descriptor, priority: $0.priority, pinDirect: $0.pinDirect)
+            MCPToolBudgetCandidate(
+                tool: $0.descriptor,
+                priority: $0.priority,
+                pinDirect: $0.pinDirect,
+                deferToProxy: $0.deferToProxy
+            )
         }
         return fitter.fit(candidates)
     }

@@ -127,7 +127,18 @@ public final class MCPStreamableHTTPTransport: MCPTransport, Sendable {
         requestHeaders["Content-Type"] = "application/json"
         requestHeaders["Accept"] = "application/json, text/event-stream"
         let isInitialize: Bool
-        if case .request(_, "initialize", _) = message { isInitialize = true } else { isInitialize = false }
+        let isNotification: Bool
+        switch message {
+        case .request(_, "initialize", _):
+            isInitialize = true
+            isNotification = false
+        case .notification:
+            isInitialize = false
+            isNotification = true
+        default:
+            isInitialize = false
+            isNotification = false
+        }
 
         let (response, bytes) = try await httpClient.stream(
             url: url,
@@ -137,9 +148,6 @@ public final class MCPStreamableHTTPTransport: MCPTransport, Sendable {
             cancellation: lifetime,
             timeoutSeconds: requestTimeoutSeconds
         )
-        if let assigned = response.value(forHTTPHeaderField: "Mcp-Session-Id"), !assigned.isEmpty {
-            state.withLockedValue { $0.sessionId = assigned }
-        }
         let status = response.statusCode
         guard (200..<300).contains(status) else {
             let text = await Self.collectText(bytes, limit: 4_000)
@@ -171,6 +179,9 @@ public final class MCPStreamableHTTPTransport: MCPTransport, Sendable {
             }
             throw MCPError.http(status: status, body: text)
         }
+        if let assigned = response.value(forHTTPHeaderField: "Mcp-Session-Id"), !assigned.isEmpty {
+            state.withLockedValue { $0.sessionId = assigned }
+        }
         if status == 202 || status == 204 {
             for try await _ in bytes {}
             return
@@ -184,6 +195,12 @@ public final class MCPStreamableHTTPTransport: MCPTransport, Sendable {
             var data = Data()
             for try await chunk in bytes { data.append(chunk) }
             guard !data.allSatisfy({ $0 == 0x20 || $0 == 0x0A || $0 == 0x0D || $0 == 0x09 }) else { return }
+            if isNotification {
+                if let decoded = try? JSONRPCMessage.decodeAll(data) {
+                    yield(decoded)
+                }
+                return
+            }
             yield(try JSONRPCMessage.decodeAll(data))
         }
     }
@@ -293,6 +310,12 @@ public final class MCPStreamableHTTPTransport: MCPTransport, Sendable {
         }
         guard result == .authorized else {
             throw MCPAuthError.insufficientScope(requiredScope: union, description: challenge.errorDescription)
+        }
+    }
+
+    public func didNegotiateProtocolVersion(_ protocolVersion: String) async {
+        state.withLockedValue { state in
+            state.protocolVersion = protocolVersion
         }
     }
 

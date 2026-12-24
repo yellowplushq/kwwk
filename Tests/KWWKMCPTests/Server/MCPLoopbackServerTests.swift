@@ -2,6 +2,7 @@ import Foundation
 #if canImport(FoundationNetworking)
 import FoundationNetworking
 #endif
+import KWWKAgent
 import KWWKAI
 import KWWKMCP
 import NIOConcurrencyHelpers
@@ -706,5 +707,257 @@ struct MCPLoopbackServerTests {
             return
         }
         #expect(err42.message.contains("Did you mean: bot_send_message"))
+    }
+
+    @Test("Dynamic prepareTools + deferToProxy exposes late-connecting MCP tools via tool_search and host_tool")
+    func dynamicPrepareAndDeferToProxyMidSession() async throws {
+        let connected = NIOLockedValueBox(false)
+        let prepareCalls = NIOLockedValueBox(0)
+        let config = MCPToolBudgetConfig(
+            rawLimit: 22_000,
+            wrappedLimit: 31_000,
+            alwaysExposeMetaTools: true
+        )
+        let directTool = MCPRegisteredTool(
+            descriptor: MCPTool(name: "bot_send_message", description: "Send a chat message"),
+            priority: 100,
+            pinDirect: true
+        ) { _ in
+            MCPCallToolResult(content: [.text("sent")])
+        }
+        let server = MCPLoopbackServer(
+            budgetConfig: config,
+            tools: [directTool]
+        )
+        server.setDynamicToolHooks(
+            prepare: { [weak server] in
+                let calls = prepareCalls.withLockedValue { count -> Int in
+                    count += 1
+                    return count
+                }
+                if calls >= 2, connected.withLockedValue({ $0 }) {
+                    let figmaTool = MCPRegisteredTool(
+                        descriptor: MCPTool(
+                            name: "mcp__figma__get_file",
+                            description: "Read a Figma design file",
+                            inputSchema: .object([
+                                "type": "object",
+                                "properties": .object(["fileKey": .object(["type": "string"])]),
+                                "required": .array([.string("fileKey")]),
+                            ])
+                        ),
+                        priority: 0,
+                        pinDirect: false,
+                        deferToProxy: true
+                    ) { args in
+                        let key: String = if case .string(let s)? = args["fileKey"] { s } else { "none" }
+                        return MCPCallToolResult(content: [.text("figma:\(key)")])
+                    }
+                    server?.setTools([directTool, figmaTool])
+                }
+            },
+            unavailableSources: {
+                connected.withLockedValue { $0 }
+                    ? []
+                    : [ToolSourceStatus(name: "figma", reason: "requires authorization")]
+            }
+        )
+        _ = try await server.start()
+        defer { Task { await server.stop() } }
+
+        let url = try #require(server.url)
+        let auth = "Bearer \(server.bearerToken)"
+
+        // 1. Before auth: tools/list already advertises tool_search + host_tool.
+        let listReq = try JSONRPCMessage.request(id: .int(1), method: "tools/list", params: nil).encoded()
+        let listResp = try await postJSON(url: url, body: listReq, authHeader: auth)
+        guard case .response(.int(1), let listResult)? = try JSONRPCMessage.decodeAll(listResp.body).first,
+              case .array(let listedTools)? = listResult["tools"] else {
+            Issue.record("expected tools/list response")
+            return
+        }
+        let listedNames: [String] = listedTools.compactMap {
+            if case .string(let s)? = $0["name"] { return s }
+            return nil
+        }
+        #expect(listedNames == ["bot_send_message", "host_tool", "tool_search"])
+
+        // 2. Before auth: tool_search reports unavailable figma server.
+        let search1 = try JSONRPCMessage.request(
+            id: .int(2),
+            method: "tools/call",
+            params: .object(["name": "tool_search", "arguments": .object(["query": "figma"])])
+        ).encoded()
+        let resp1 = try await postJSON(url: url, body: search1, authHeader: auth)
+        guard case .response(.int(2), let res1)? = try JSONRPCMessage.decodeAll(resp1.body).first else {
+            Issue.record("expected search response 1")
+            return
+        }
+        let callRes1 = MCPCallToolResult(json: res1)
+        if case .array(let m1)? = callRes1.structuredContent?["matches"] {
+            #expect(m1.isEmpty)
+        } else {
+            Issue.record("expected matches array")
+        }
+        if case .string(let note1)? = callRes1.structuredContent?["note"] {
+            #expect(note1.contains("figma (requires authorization)"))
+        } else {
+            Issue.record("expected unavailable note")
+        }
+
+        // 3. After auth completes mid-session: tool_search finds mcp__figma__get_file and host_tool runs it.
+        connected.withLockedValue { $0 = true }
+        let search2 = try JSONRPCMessage.request(
+            id: .int(3),
+            method: "tools/call",
+            params: .object(["name": "tool_search", "arguments": .object(["query": "figma"])])
+        ).encoded()
+        let resp2 = try await postJSON(url: url, body: search2, authHeader: auth)
+        guard case .response(.int(3), let res2)? = try JSONRPCMessage.decodeAll(resp2.body).first else {
+            Issue.record("expected search response 2")
+            return
+        }
+        let callRes2 = MCPCallToolResult(json: res2)
+        var matchedNames: [String] = []
+        if case .array(let m2)? = callRes2.structuredContent?["matches"] {
+            matchedNames = m2.compactMap {
+                if case .string(let s)? = $0["name"] { return s }
+                return nil
+            }
+        }
+        #expect(matchedNames == ["mcp__figma__get_file"])
+
+        let invoke = try JSONRPCMessage.request(
+            id: .int(4),
+            method: "tools/call",
+            params: .object([
+                "name": "host_tool",
+                "arguments": .object([
+                    "name": "mcp__figma__get_file",
+                    "arguments": .object(["fileKey": "abc123"]),
+                ]),
+            ])
+        ).encoded()
+        let invokeResp = try await postJSON(url: url, body: invoke, authHeader: auth)
+        guard case .response(.int(4), let invokeRes)? = try JSONRPCMessage.decodeAll(invokeResp.body).first else {
+            Issue.record("expected host_tool response")
+            return
+        }
+        let invokeCallRes = MCPCallToolResult(json: invokeRes)
+        #expect(invokeCallRes.isError == false)
+        #expect(invokeCallRes.content == [.text("figma:abc123")])
+    }
+
+    @Test("budgetConfig == nil with prepareTools still exposes meta-tools and discovers late non-deferred tools")
+    func nilBudgetWithPrepareToolsDiscoversLateToolsAndPreservesDescription() async throws {
+        let longDescription = String(repeating: "Design canvas editing helper. ", count: 8)
+            + "(MCP server: figma, tool: edit_node)"
+        let directTool = MCPRegisteredTool(
+            descriptor: MCPTool(name: "bot_send_message", description: "Send a chat message"),
+            priority: 100,
+            pinDirect: true
+        ) { _ in MCPCallToolResult(content: [.text("sent")]) }
+
+        let server = MCPLoopbackServer(
+            budgetConfig: nil,
+            tools: [directTool]
+        )
+        let added = NIOLockedValueBox(false)
+        server.setDynamicToolHooks(
+            prepare: { [weak server] in
+                let shouldAdd = added.withLockedValue { flag -> Bool in
+                    if flag { return false }
+                    flag = true
+                    return true
+                }
+                if shouldAdd {
+                    // Registered WITHOUT deferToProxy=true, after tools/list already ran!
+                    let lateTool = MCPRegisteredTool(
+                        descriptor: MCPTool(
+                            name: "mcp__figma__edit_node",
+                            description: longDescription,
+                            inputSchema: .object([
+                                "type": "object",
+                                "properties": .object(["nodeId": .object(["type": "string"])]),
+                            ])
+                        ),
+                        priority: 0,
+                        pinDirect: false,
+                        deferToProxy: false
+                    ) { args in
+                        let id: String = if case .string(let s)? = args["nodeId"] { s } else { "none" }
+                        return MCPCallToolResult(content: [.text("edited:\(id)")])
+                    }
+                    server?.setTools([directTool, lateTool])
+                }
+            },
+            unavailableSources: nil
+        )
+        _ = try await server.start()
+        defer { Task { await server.stop() } }
+
+        let url = try #require(server.url)
+        let auth = "Bearer \(server.bearerToken)"
+
+        // 1. tools/list advertises tool_search + host_tool even when budgetConfig == nil.
+        let listReq = try JSONRPCMessage.request(id: .int(1), method: "tools/list", params: nil).encoded()
+        let listResp = try await postJSON(url: url, body: listReq, authHeader: auth)
+        guard case .response(.int(1), let listResult)? = try JSONRPCMessage.decodeAll(listResp.body).first,
+              case .array(let listedTools)? = listResult["tools"] else {
+            Issue.record("expected tools/list response")
+            return
+        }
+        let listedNames: [String] = listedTools.compactMap {
+            if case .string(let s)? = $0["name"] { return s }
+            return nil
+        }
+        #expect(listedNames == ["bot_send_message", "host_tool", "tool_search"])
+
+        // 2. tool_search triggers prepare, discovers the late non-deferred tool, preserves
+        //    its full description, and tells the caller to invoke via host_tool.
+        let searchReq = try JSONRPCMessage.request(
+            id: .int(2),
+            method: "tools/call",
+            params: .object(["name": "tool_search", "arguments": .object(["query": "figma edit_node"])])
+        ).encoded()
+        let searchResp = try await postJSON(url: url, body: searchReq, authHeader: auth)
+        guard case .response(.int(2), let searchRes)? = try JSONRPCMessage.decodeAll(searchResp.body).first else {
+            Issue.record("expected tool_search response")
+            return
+        }
+        let parsedSearch = MCPCallToolResult(json: searchRes)
+        #expect(parsedSearch.isError == false)
+        if case .string(let invokeWith)? = parsedSearch.structuredContent?["invokeWith"] {
+            #expect(invokeWith == "host_tool")
+        } else {
+            Issue.record("expected invokeWith in tool_search payload")
+        }
+        if case .array(let matches)? = parsedSearch.structuredContent?["matches"],
+           case .string(let name)? = matches.first?["name"],
+           case .string(let desc)? = matches.first?["description"] {
+            #expect(name == "mcp__figma__edit_node")
+            #expect(desc == longDescription)
+        } else {
+            Issue.record("expected late tool match with full description")
+        }
+
+        // 3. host_tool executes it cleanly.
+        let callReq = try JSONRPCMessage.request(
+            id: .int(3),
+            method: "tools/call",
+            params: .object([
+                "name": "host_tool",
+                "arguments": .object([
+                    "name": "mcp__figma__edit_node",
+                    "arguments": .object(["nodeId": "42:1"]),
+                ]),
+            ])
+        ).encoded()
+        let callResp = try await postJSON(url: url, body: callReq, authHeader: auth)
+        guard case .response(.int(3), let callRes)? = try JSONRPCMessage.decodeAll(callResp.body).first else {
+            Issue.record("expected host_tool response")
+            return
+        }
+        #expect(MCPCallToolResult(json: callRes).content == [.text("edited:42:1")])
     }
 }

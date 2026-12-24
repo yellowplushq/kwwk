@@ -121,15 +121,20 @@ public struct RuntimeToolPolicy: Sendable, Hashable {
     public var lane: MCPToolExecutionLane
     public var priority: Int
     public var pinDirect: Bool
+    /// When `true`, keep this tool behind `tool_search` + `host_tool` on
+    /// external loopback servers instead of exposing it directly in `tools/list`.
+    public var deferToProxy: Bool
 
     public init(
         lane: MCPToolExecutionLane = .concurrent,
         priority: Int = 0,
-        pinDirect: Bool = false
+        pinDirect: Bool = false,
+        deferToProxy: Bool = false
     ) {
         self.lane = lane
         self.priority = priority
         self.pinDirect = pinDirect
+        self.deferToProxy = deferToProxy
     }
 }
 
@@ -160,6 +165,13 @@ public struct RuntimeSessionConfig: Sendable {
     ///   `sendPrompt(_:options:)` and `steer(_:)` invocation.
     public var onTurnStart: (@Sendable () async -> Void)?
     public var mcpBudget: MCPToolBudgetConfig?
+    /// Optional hook invoked before `tool_search` (and on `host_tool` misses)
+    /// on external loopback servers so dynamic MCP servers finish connecting
+    /// and update registered tools before returning results.
+    public var prepareTools: MCPLoopbackPrepareToolsHandler?
+    /// Optional provider reporting unavailable dynamic tool sources for
+    /// `tool_search` / `host_tool` diagnostics on external loopback servers.
+    public var unavailableToolSources: MCPLoopbackUnavailableSourcesProvider?
     public var environment: [String: String]
     public var skillDirectories: [String]
     public var extraArgs: [String]
@@ -179,6 +191,8 @@ public struct RuntimeSessionConfig: Sendable {
         toolCallInterceptor: MCPToolCallInterceptor? = nil,
         onTurnStart: (@Sendable () async -> Void)? = nil,
         mcpBudget: MCPToolBudgetConfig? = MCPToolBudgetConfig(),
+        prepareTools: MCPLoopbackPrepareToolsHandler? = nil,
+        unavailableToolSources: MCPLoopbackUnavailableSourcesProvider? = nil,
         environment: [String: String] = [:],
         skillDirectories: [String] = [],
         extraArgs: [String] = [],
@@ -197,6 +211,8 @@ public struct RuntimeSessionConfig: Sendable {
         self.toolCallInterceptor = toolCallInterceptor
         self.onTurnStart = onTurnStart
         self.mcpBudget = mcpBudget
+        self.prepareTools = prepareTools
+        self.unavailableToolSources = unavailableToolSources
         self.environment = environment
         self.skillDirectories = skillDirectories
         self.extraArgs = extraArgs

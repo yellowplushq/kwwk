@@ -143,6 +143,7 @@ public actor MCPClient {
             }
             let text = result["instructions"]?.mcpString?.trimmingCharacters(in: .whitespacesAndNewlines)
             instructions = (text?.isEmpty ?? true) ? nil : text
+            await transport.didNegotiateProtocolVersion(version)
             try await notify(method: "notifications/initialized")
             await transport.didInitialize(protocolVersion: version)
             isConnected = true

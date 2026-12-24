@@ -22,6 +22,11 @@ public struct MCPToolBudgetConfig: Sendable, Hashable {
     public var hostToolName: String
     /// Name of the auto-injected meta-tool that searches hidden/overflow tools.
     public var toolSearchName: String
+    /// When `true`, always expose `hostToolName` and `toolSearchName` in
+    /// `tools/list` even when all current tools fit directly (so dynamic MCP
+    /// tools added mid-session remain discoverable and callable without
+    /// changing `tools/list`).
+    public var alwaysExposeMetaTools: Bool
 
     public init(
         rawLimit: Int = 22_000,
@@ -30,7 +35,8 @@ public struct MCPToolBudgetConfig: Sendable, Hashable {
         maxDescriptionBytes: Int = 384,
         maxPropertyDescriptionBytes: Int = 140,
         hostToolName: String = "host_tool",
-        toolSearchName: String = "tool_search"
+        toolSearchName: String = "tool_search",
+        alwaysExposeMetaTools: Bool = false
     ) {
         self.rawLimit = max(0, rawLimit)
         self.wrappedLimit = max(0, wrappedLimit)
@@ -39,6 +45,7 @@ public struct MCPToolBudgetConfig: Sendable, Hashable {
         self.maxPropertyDescriptionBytes = max(24, maxPropertyDescriptionBytes)
         self.hostToolName = hostToolName
         self.toolSearchName = toolSearchName
+        self.alwaysExposeMetaTools = alwaysExposeMetaTools
     }
 }
 
@@ -49,11 +56,16 @@ public struct MCPToolBudgetCandidate: Sendable, Hashable {
     public var priority: Int
     /// Strongly prefers direct exposure ahead of non-pinned candidates.
     public var pinDirect: Bool
+    /// When `true`, always place this tool into `overflowTools` behind
+    /// `tool_search` + `host_tool` instead of exposing it directly in
+    /// `tools/list` (keeping `tools/list` stable across dynamic MCP reconnects).
+    public var deferToProxy: Bool
 
-    public init(tool: MCPTool, priority: Int = 0, pinDirect: Bool = false) {
+    public init(tool: MCPTool, priority: Int = 0, pinDirect: Bool = false, deferToProxy: Bool = false) {
         self.tool = tool
         self.priority = priority
         self.pinDirect = pinDirect
+        self.deferToProxy = deferToProxy
     }
 }
 
@@ -104,52 +116,73 @@ public struct MCPToolBudgetFitter: Sendable {
     /// Fit candidate tools into the configured raw and wrapped byte budgets.
     public func fit(_ rawCandidates: [MCPToolBudgetCandidate]) -> MCPToolBudgetFitResult {
         let candidates = Self.deduplicate(rawCandidates)
+        let forceMetaTools = config.alwaysExposeMetaTools || candidates.contains { $0.deferToProxy }
+
         guard !candidates.isEmpty else {
+            guard forceMetaTools else {
+                return MCPToolBudgetFitResult(
+                    exposedTools: [],
+                    overflowTools: [],
+                    totalRawBytes: 0,
+                    totalWrappedBytes: 0,
+                    usedOverflowMetaTools: false
+                )
+            }
+            let standardMeta = makeMetaTools(ultraCompact: false, excluding: [])
+            let standardRaw = standardMeta.reduce(0) { $0 + encodedByteCount(of: $1) }
+            let standardWrapped = standardRaw + standardMeta.count * config.perToolWrapperOverhead
+            let meta = (standardRaw <= config.rawLimit && standardWrapped <= config.wrappedLimit)
+                ? standardMeta
+                : makeMetaTools(ultraCompact: true, excluding: [])
+            let raw = meta.reduce(0) { $0 + encodedByteCount(of: $1) }
+            let wrapped = raw + meta.count * config.perToolWrapperOverhead
             return MCPToolBudgetFitResult(
-                exposedTools: [],
+                exposedTools: meta,
                 overflowTools: [],
-                totalRawBytes: 0,
-                totalWrappedBytes: 0,
-                usedOverflowMetaTools: false
+                totalRawBytes: raw,
+                totalWrappedBytes: wrapped,
+                usedOverflowMetaTools: !meta.isEmpty
             )
         }
 
         // Fast path 1: all tools fit verbatim without compaction or meta-tools.
-        let rawVerbatim = candidates.reduce(0) { $0 + encodedByteCount(of: $1.tool) }
-        let wrappedVerbatim = rawVerbatim + candidates.count * config.perToolWrapperOverhead
-        if rawVerbatim <= config.rawLimit && wrappedVerbatim <= config.wrappedLimit {
-            return MCPToolBudgetFitResult(
-                exposedTools: candidates.map(\.tool),
-                overflowTools: [],
-                totalRawBytes: rawVerbatim,
-                totalWrappedBytes: wrappedVerbatim,
-                usedOverflowMetaTools: false
-            )
-        }
+        if !forceMetaTools {
+            let rawVerbatim = candidates.reduce(0) { $0 + encodedByteCount(of: $1.tool) }
+            let wrappedVerbatim = rawVerbatim + candidates.count * config.perToolWrapperOverhead
+            if rawVerbatim <= config.rawLimit && wrappedVerbatim <= config.wrappedLimit {
+                return MCPToolBudgetFitResult(
+                    exposedTools: candidates.map(\.tool),
+                    overflowTools: [],
+                    totalRawBytes: rawVerbatim,
+                    totalWrappedBytes: wrappedVerbatim,
+                    usedOverflowMetaTools: false
+                )
+            }
 
-        let hasPinned = candidates.contains { $0.pinDirect }
-        let hasUnpinned = candidates.contains { !$0.pinDirect }
+            let hasPinned = candidates.contains { $0.pinDirect }
+            let hasUnpinned = candidates.contains { !$0.pinDirect }
 
-        // Fast path 2a/2b: when both pinned and unpinned tools are present,
-        // compact ONLY non-pinned tools first so `pinDirect` tools keep their
-        // full tool and property descriptions intact.
-        if hasPinned && hasUnpinned {
-            for aggressiveUnpinned in [false, true] {
-                let mixed = candidates.map { candidate in
-                    candidate.pinDirect
-                        ? stripAuxiliaryMetadata(candidate.tool)
-                        : compactTool(candidate.tool, aggressive: aggressiveUnpinned)
-                }
-                let rawMixed = mixed.reduce(0) { $0 + encodedByteCount(of: $1) }
-                let wrappedMixed = rawMixed + mixed.count * config.perToolWrapperOverhead
-                if rawMixed <= config.rawLimit && wrappedMixed <= config.wrappedLimit {
-                    return MCPToolBudgetFitResult(
-                        exposedTools: mixed,
-                        overflowTools: [],
-                        totalRawBytes: rawMixed,
-                        totalWrappedBytes: wrappedMixed,
-                        usedOverflowMetaTools: false
-                    )
+            // Fast path 2a/2b: when both pinned and unpinned tools are present,
+            // compact ONLY non-pinned tools first so `pinDirect` tools keep their
+            // full tool and property descriptions intact.
+            if hasPinned && hasUnpinned {
+                for aggressiveUnpinned in [false, true] {
+                    let mixed = candidates.map { candidate in
+                        candidate.pinDirect
+                            ? stripAuxiliaryMetadata(candidate.tool)
+                            : compactTool(candidate.tool, aggressive: aggressiveUnpinned)
+                    }
+                    let rawMixed = mixed.reduce(0) { $0 + encodedByteCount(of: $1) }
+                    let wrappedMixed = rawMixed + mixed.count * config.perToolWrapperOverhead
+                    if rawMixed <= config.rawLimit && wrappedMixed <= config.wrappedLimit {
+                        return MCPToolBudgetFitResult(
+                            exposedTools: mixed,
+                            overflowTools: [],
+                            totalRawBytes: rawMixed,
+                            totalWrappedBytes: wrappedMixed,
+                            usedOverflowMetaTools: false
+                        )
+                    }
                 }
             }
         }
@@ -175,9 +208,33 @@ public struct MCPToolBudgetFitter: Sendable {
             metaWrapped = metaRaw + ultraMeta.count * config.perToolWrapperOverhead
         }
 
-        // Partition pinned vs non-pinned, keeping deterministic (priority desc, originalIndex asc) ordering.
+        // Partition proxy-deferred tools out first so they stay behind
+        // `tool_search` + `host_tool` without shifting `tools/list`.
         let indexedAll = candidates.enumerated().map { (offset: $0.offset, element: $0.element) }
-        let pinned = indexedAll
+        let deferred = indexedAll.filter { $0.element.deferToProxy }
+        let directEligible = indexedAll.filter { !$0.element.deferToProxy }
+
+        // Fast path when meta-tools are forced and all direct-eligible tools fit verbatim alongside them.
+        if forceMetaTools {
+            let directRaw = directEligible.reduce(0) { $0 + encodedByteCount(of: $1.element.tool) }
+            let directWrapped = directRaw + directEligible.count * config.perToolWrapperOverhead
+            if metaRaw + directRaw <= config.rawLimit && metaWrapped + directWrapped <= config.wrappedLimit {
+                var exposed = directEligible.map(\.element.tool)
+                exposed.append(contentsOf: metaTools)
+                let overflow = deferred.map { stripAuxiliaryMetadata($0.element.tool) }
+                let finalRaw = exposed.reduce(0) { $0 + encodedByteCount(of: $1) }
+                let finalWrapped = finalRaw + exposed.count * config.perToolWrapperOverhead
+                return MCPToolBudgetFitResult(
+                    exposedTools: exposed,
+                    overflowTools: overflow,
+                    totalRawBytes: finalRaw,
+                    totalWrappedBytes: finalWrapped,
+                    usedOverflowMetaTools: !metaTools.isEmpty
+                )
+            }
+        }
+
+        let pinned = directEligible
             .filter { $0.element.pinDirect }
             .sorted { lhs, rhs in
                 if lhs.element.priority != rhs.element.priority {
@@ -185,7 +242,7 @@ public struct MCPToolBudgetFitter: Sendable {
                 }
                 return lhs.offset < rhs.offset
             }
-        let unpinned = indexedAll
+        let unpinned = directEligible
             .filter { !$0.element.pinDirect }
             .sorted { lhs, rhs in
                 if lhs.element.priority != rhs.element.priority {
@@ -205,7 +262,7 @@ public struct MCPToolBudgetFitter: Sendable {
         // When there are no pinned tools (or pinned tools alone cannot fit
         // untruncated even if unpinned tools overflow), try compacting all
         // tools directly to avoid overflow meta-tools.
-        if !canPreserveAllPinnedDescriptions {
+        if !forceMetaTools, !canPreserveAllPinnedDescriptions {
             // Fast path 2: standard compaction lets every tool fit directly without overflow.
             let compactedAll = candidates.map { compactTool($0.tool, aggressive: false) }
             let rawCompacted = compactedAll.reduce(0) { $0 + encodedByteCount(of: $1) }
@@ -236,7 +293,9 @@ public struct MCPToolBudgetFitter: Sendable {
         }
 
         var selectedWithOrder: [(index: Int, tool: MCPTool)] = []
-        var overflowWithOrder: [(index: Int, tool: MCPTool)] = []
+        var overflowWithOrder: [(index: Int, tool: MCPTool)] = deferred.map {
+            ($0.offset, stripAuxiliaryMetadata($0.element.tool))
+        }
         var usedRaw = metaRaw
         var usedWrapped = metaWrapped
 
@@ -310,7 +369,8 @@ public struct MCPToolBudgetFitter: Sendable {
         var exposed = selectedWithOrder.sorted { $0.index < $1.index }.map(\.tool)
         let overflow = overflowWithOrder.sorted { $0.index < $1.index }.map(\.tool)
 
-        if !overflow.isEmpty {
+        let includeMetaTools = forceMetaTools || !overflow.isEmpty
+        if includeMetaTools {
             exposed.append(contentsOf: metaTools)
         }
 
@@ -321,7 +381,7 @@ public struct MCPToolBudgetFitter: Sendable {
             overflowTools: overflow,
             totalRawBytes: finalRaw,
             totalWrappedBytes: finalWrapped,
-            usedOverflowMetaTools: !overflow.isEmpty
+            usedOverflowMetaTools: includeMetaTools && !metaTools.isEmpty
         )
     }
 
@@ -476,13 +536,17 @@ public struct MCPToolBudgetFitter: Sendable {
         }
 
         let documents = overflowTools.map { tool in
-            let textParts = [
+            var textParts = [
                 tool.name,
                 tool.name.replacingOccurrences(of: "_", with: " "),
                 tool.description ?? "",
-                tool.inputSchema.mcpJSONText(pretty: false),
             ]
-            return ToolSearchDocument(name: tool.name, text: textParts.joined(separator: " "))
+            Self.appendSchemaSearchText(tool.inputSchema, to: &textParts)
+            return ToolSearchDocument(
+                name: tool.name,
+                text: textParts.filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+                    .joined(separator: " ")
+            )
         }
         let ranker = ToolSearchRanker()
         let matches = ranker.rank(query: trimmed, documents: documents, limit: limit)
@@ -544,12 +608,29 @@ public struct MCPToolBudgetFitter: Sendable {
             result.append(MCPTool(
                 name: config.toolSearchName,
                 description: ultraCompact
-                    ? "Search hidden tools."
-                    : "Search hidden host tools by keyword and return matching names, descriptions, and compact schemas.",
+                    ? "Search hidden tools; invoke matches via \(config.hostToolName)."
+                    : "Search hidden/MCP tools by keyword and return matching names, descriptions, and schemas. Invoke any match via `\(config.hostToolName)` with `{\"name\": \"<tool_name>\", \"arguments\": {...}}`.",
                 inputSchema: searchSchema
             ))
         }
         return result
+    }
+
+    private static func appendSchemaSearchText(_ schema: JSONValue, to parts: inout [String]) {
+        guard case .object(let object) = schema else { return }
+        if case .string(let description)? = object["description"] { parts.append(description) }
+        if case .object(let properties)? = object["properties"] {
+            for name in properties.keys.sorted() {
+                parts.append(name)
+                if let property = properties[name] { appendSchemaSearchText(property, to: &parts) }
+            }
+        }
+        if let items = object["items"] { appendSchemaSearchText(items, to: &parts) }
+        for key in ["anyOf", "oneOf", "allOf"] {
+            if case .array(let variants)? = object[key] {
+                for variant in variants { appendSchemaSearchText(variant, to: &parts) }
+            }
+        }
     }
 
     /// Deduplicate candidate tools by name, keeping the latest registration in

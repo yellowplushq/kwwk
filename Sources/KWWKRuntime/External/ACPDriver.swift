@@ -182,6 +182,7 @@ public final class ACPRuntimeSession: RuntimeSession {
 
     private let driverConfig: ACPDriverConfig
     private let sessionConfig: RuntimeSessionConfig
+    private let extraRegisteredTools: [MCPRegisteredTool]
     private let eventHub = RuntimeEventHub()
     private let state: NIOLockedValueBox<State>
     private let onBeforeConnect: (@Sendable (MCPLoopbackServer) async throws -> [String: String])?
@@ -265,6 +266,7 @@ public final class ACPRuntimeSession: RuntimeSession {
         self.runtimeId = driverConfig.runtimeId
         self.driverConfig = driverConfig
         self.sessionConfig = sessionConfig
+        self.extraRegisteredTools = extraRegisteredTools
         self.stopHookGraceSeconds = max(0, stopHookGraceSeconds)
         self.stopHookBusyTimeoutSeconds = max(0, stopHookBusyTimeoutSeconds)
         self.onBeforeConnect = onBeforeConnect
@@ -273,7 +275,9 @@ public final class ACPRuntimeSession: RuntimeSession {
         let server = MCPLoopbackServer(
             serverInfo: MCPServerInfo(name: "kwwk-runtime-\(driverConfig.runtimeId.rawValue)", version: "1.0.0"),
             budgetConfig: sessionConfig.mcpBudget,
-            interceptor: sessionConfig.toolCallInterceptor
+            interceptor: sessionConfig.toolCallInterceptor,
+            prepareTools: sessionConfig.prepareTools,
+            unavailableSources: sessionConfig.unavailableToolSources
         )
         let bridgedTools = driverConfig.filterBuiltinCodingTools
             ? RuntimeToolBridge.filterForExternalRuntime(sessionConfig.tools)
@@ -305,6 +309,18 @@ public final class ACPRuntimeSession: RuntimeSession {
 
     public var events: AsyncThrowingStream<RuntimeEvent, Error> {
         eventHub.makeStream()
+    }
+
+    public func updateTools(_ tools: [AgentTool], policies: [String: RuntimeToolPolicy]) async {
+        let bridgedTools = driverConfig.filterBuiltinCodingTools
+            ? RuntimeToolBridge.filterForExternalRuntime(tools)
+            : tools
+        RuntimeToolBridge.registerTools(
+            bridgedTools,
+            policies: policies,
+            extraRegisteredTools: extraRegisteredTools,
+            on: loopbackServer
+        )
     }
 
     @discardableResult

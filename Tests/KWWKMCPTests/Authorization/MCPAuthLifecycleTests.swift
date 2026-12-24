@@ -452,4 +452,96 @@ struct MCPAuthLifecycleTests {
         #expect(try String(contentsOfFile: paths[0], encoding: .utf8) == "full")
         #expect(paths[1].hasSuffix(".png"))
     }
+
+    @Test("prepareForSearch cancels sleeping reconnect backoff and reports state transitions")
+    func prepareForSearchCancelsBackoffAndReportsStateTransitions() async throws {
+        let attempts = Collector<Int>()
+        let states = Collector<MCPServerState>()
+        let server = FakeHTTPMCPServer()
+        let url = url
+        let manager = MCPManager(
+            configs: [MCPServerConfig(name: "flaky", transport: .http(url: url), startupTimeoutSeconds: startupBound)],
+            // Long backoff (30s): prepareForSearch must cancel it instead of waiting or returning empty.
+            reconnectPolicy: MCPReconnectPolicy(maxAttempts: 5, initialDelaySeconds: 30, maxDelaySeconds: 60),
+            transportFactory: { _, _ in
+                attempts.append(1)
+                if attempts.values.count == 1 { throw MCPError.spawnFailed("transient outage") }
+                return MCPStreamableHTTPTransport(url: url, httpClient: server)
+            },
+            onServerStateChange: { _, state in
+                states.append(state)
+            }
+        )
+        await manager.waitForStartup(timeout: 5)
+        #expect(attempts.values.count == 1)
+        guard case .failed? = await manager.statuses().first?.state else {
+            Issue.record("expected failed state before prepareForSearch")
+            return
+        }
+
+        let settled = await manager.prepareForSearch(timeout: 5)
+        #expect(settled)
+        #expect(attempts.values.count == 2)
+        #expect(await manager.statuses().first?.state == .connected)
+        #expect(await manager.tools().count == 2)
+        #expect(states.values.contains { if case .failed = $0 { return true }; return false })
+        #expect(states.values.contains(.connected))
+        await manager.shutdown()
+    }
+
+    @Test("updateServer with same auth provider still reconnects a failed server instead of taking metadata fast path")
+    func updateServerReconnectsFailedServerWithSameAuth() async throws {
+        let attempts = Collector<Int>()
+        let server = FakeHTTPMCPServer()
+        let url = url
+        let authProvider = StubAuthProvider(token: "tok-1")
+        let initialConfig = MCPServerConfig(
+            name: "figma",
+            transport: .http(url: url),
+            startupTimeoutSeconds: startupBound,
+            description: "Figma"
+        )
+        let manager = MCPManager(
+            configs: [initialConfig],
+            auth: ["figma": .provider(authProvider)],
+            transportFactory: { _, _ in
+                attempts.append(1)
+                if attempts.values.count == 1 { throw MCPError.spawnFailed("initial outage") }
+                return MCPStreamableHTTPTransport(url: url, httpClient: server)
+            }
+        )
+        await manager.waitForStartup(timeout: 5)
+        #expect(attempts.values.count == 1)
+        let beforeStatuses = await manager.statuses()
+        guard case .failed? = beforeStatuses.first?.state else {
+            Issue.record("expected failed state")
+            return
+        }
+
+        // Updating metadata with the SAME auth provider on a failed server must NOT
+        // take the metadata-only fast path; it must kick off a reconnect.
+        let updatedConfig = MCPServerConfig(
+            name: "figma",
+            transport: .http(url: url),
+            startupTimeoutSeconds: startupBound,
+            description: "Work · Figma",
+            serverLabel: "Work"
+        )
+        try await manager.updateServer(updatedConfig, auth: .provider(authProvider))
+        await manager.waitForStartup(timeout: 5)
+        #expect(attempts.values.count == 2)
+        let afterStatuses = await manager.statuses()
+        #expect(afterStatuses.first?.state == .connected)
+        #expect(await manager.tools().count == 2)
+        await manager.shutdown()
+    }
+}
+
+private actor StubAuthProvider: MCPAuthProvider {
+    let fixedToken: String?
+    init(token: String?) { self.fixedToken = token }
+    func token() async throws -> String? { fixedToken }
+    func onUnauthorized(_ context: MCPUnauthorizedContext) async throws {
+        throw MCPAuthError.unauthorized(nil)
+    }
 }
