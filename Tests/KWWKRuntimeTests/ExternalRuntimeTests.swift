@@ -2809,6 +2809,52 @@ struct ExternalRuntimeTests {
         #expect(usage.totalTokens == 17903)
     }
 
+    @Test("PROOF: a turn whose subagent works silently for longer than the stall limit")
+    func silentSubagentProof() async throws {
+        guard let python = Self.pythonPath else { return }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kwwk-agy-silent-\(UUID().uuidString.lowercased())", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let prompts = tmp.appendingPathComponent("prompts")
+        // The updates agy 1.6.2 sent around a subagent that only read files.
+        let fakeAgy = try writeExecutableScript("""
+        #!\(python)
+        import json, sys, time
+        def send(o): print(json.dumps({"jsonrpc": "2.0", **o}), flush=True)
+        def update(**u): send({"method": "session/update", "params": {"sessionId": "s", "update": u}})
+        for line in sys.stdin:
+            msg = json.loads(line)
+            method, result = msg.get("method"), {}
+            if method == "initialize": result = {"protocolVersion": 1}
+            elif method in ("session/new", "session/resume"): result = {"sessionId": "s"}
+            elif method == "session/prompt":
+                open(\(String(reflecting: prompts.path)), "a").write("prompt\\n")
+                update(sessionUpdate="tool_call", toolCallId="t1", title="invoke_subagent", kind="other", status="in_progress")
+                update(sessionUpdate="tool_call_update", toolCallId="t1", kind="other", status="completed")
+                update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "Started."})
+                update(sessionUpdate="usage_update", used=1, size=2)
+                time.sleep(3)  # the subagent works; agy says nothing
+                update(sessionUpdate="agent_message_chunk", content={"type": "text", "text": "DONE"})
+                result = {"stopReason": "end_turn"}
+            if "id" in msg: send({"id": msg["id"], "result": result})
+        """, name: "fake-agy-silent", in: tmp)
+        for limit in [6_000, 1_000] {
+            let driver = AgyDriver(config: AgyDriverConfig(
+                binary: fakeAgy.path, defaultStallTimeoutMs: limit, wireStopHook: false, materializeSkills: false
+            ))
+            let session = try await driver.openSession(RuntimeSessionConfig(cwd: tmp.path, model: "gemini-4-neon-high"))
+            do {
+                try await session.sendPrompt("hello")
+                print("PROOF limit \(limit) ms: finished")
+            } catch {
+                print("PROOF limit \(limit) ms: \(error)")
+                Issue.record("The working session was closed: \(error)")
+            }
+            await session.close()
+        }
+    }
+
     @Test("AgyDriver defaults to concurrentPrompt steer: never sends session/cancel, preserves active background tools across rapid steers, and emits one merged turnEnd")
     func agyConcurrentPromptSteerPreservesBackgroundToolsAndNeverSendsCancel() async throws {
         guard let python = Self.pythonPath else { return }
