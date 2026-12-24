@@ -58,10 +58,18 @@ public struct OAuthUsageSnapshot: Codable, Sendable, Equatable, Hashable {
     public var windows: [OAuthUsageWindow]
     /// Unix milliseconds when this snapshot was observed or fetched.
     public var fetchedAt: Int64
+    /// Available limit resets when reported by the provider's usage endpoint
+    /// (nil when omitted or when produced by a passive header reading).
+    public var resets: [OAuthQuotaReset]?
 
-    public init(windows: [OAuthUsageWindow], fetchedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000)) {
+    public init(
+        windows: [OAuthUsageWindow],
+        fetchedAt: Int64 = Int64(Date().timeIntervalSince1970 * 1000),
+        resets: [OAuthQuotaReset]? = nil
+    ) {
         self.windows = windows
         self.fetchedAt = fetchedAt
+        self.resets = resets
     }
 
     public func ageSeconds(now: Date = Date()) -> TimeInterval {
@@ -113,7 +121,8 @@ public struct OAuthUsageSnapshot: Codable, Sendable, Equatable, Hashable {
         }
         return OAuthUsageSnapshot(
             windows: merged,
-            fetchedAt: max(fetchedAt, incoming.fetchedAt)
+            fetchedAt: max(fetchedAt, incoming.fetchedAt),
+            resets: incoming.resets ?? resets
         )
     }
 }
@@ -171,6 +180,14 @@ public enum OAuthUsageError: Error, LocalizedError, Sendable, Equatable {
 public protocol OAuthUsageReader: Sendable {
     var providerId: String { get }
     func usage(_ credentials: OAuthCredentials, using client: HTTPClient) async throws -> [OAuthUsageWindow]
+    /// Full usage reading including any available limit resets.
+    func reading(_ credentials: OAuthCredentials, using client: HTTPClient) async throws -> OAuthUsageReading
+}
+
+public extension OAuthUsageReader {
+    func reading(_ credentials: OAuthCredentials, using client: HTTPClient) async throws -> OAuthUsageReading {
+        OAuthUsageReading(windows: try await usage(credentials, using: client))
+    }
 }
 
 public enum OAuthUsage {
@@ -189,6 +206,14 @@ public enum OAuthUsage {
             CursorUsageReader(),
             XaiUsageReader(),
         ] as [any OAuthUsageReader]).map { ($0.providerId, $0) }
+    )
+
+    /// The providers whose subscriptions support redeeming limit resets.
+    public static let resetters: [String: any OAuthQuotaResetter] = Dictionary(
+        uniqueKeysWithValues: ([
+            AnthropicQuotaResetter(),
+            OpenAICodexQuotaResetter(),
+        ] as [any OAuthQuotaResetter]).map { ($0.providerId, $0) }
     )
 
     /// Seconds to wait from a `Retry-After` value: delta-seconds or an HTTP
@@ -261,25 +286,20 @@ public enum OAuthUsage {
 public struct OpenAICodexUsageReader: OAuthUsageReader {
     public let providerId = "openai-codex"
     public let url: URL
+    public let resetCreditsURL: URL
 
-    public init(url: URL = URL(string: "https://chatgpt.com/backend-api/wham/usage")!) {
+    public init(
+        url: URL = URL(string: "https://chatgpt.com/backend-api/wham/usage")!,
+        resetCreditsURL: URL? = nil
+    ) {
         self.url = url
+        self.resetCreditsURL = resetCreditsURL
+            ?? url.deletingLastPathComponent().appendingPathComponent("rate-limit-reset-credits")
     }
 
     public func usage(_ credentials: OAuthCredentials, using client: HTTPClient) async throws -> [OAuthUsageWindow] {
-        let accountId: String
-        if case .string(let stored)? = credentials.extras["accountId"], !stored.isEmpty {
-            accountId = stored
-        } else if let claimed = OpenAICodexOAuthProvider.extractAccountId(fromJWT: credentials.access) {
-            accountId = claimed
-        } else {
-            throw OAuthUsageError.unavailable(
-                providerId: providerId,
-                status: nil,
-                detail: "the stored login carries no ChatGPT account id"
-            )
-        }
-        let (response, body) = try await OAuthUsage.get(
+        let accountId = try OpenAICodexQuotaResetter.resolveAccountID(from: credentials)
+        let (_, body) = try await OAuthUsage.get(
             url,
             headers: [
                 "Authorization": "Bearer \(credentials.access)",
@@ -290,13 +310,46 @@ public struct OpenAICodexUsageReader: OAuthUsageReader {
             provider: providerId,
             client: client
         )
+        return try decodeWindows(from: body, status: 200)
+    }
+
+    public func reading(_ credentials: OAuthCredentials, using client: HTTPClient) async throws -> OAuthUsageReading {
+        let accountId = try OpenAICodexQuotaResetter.resolveAccountID(from: credentials)
+        let headers = OpenAICodexQuotaResetter.headers(access: credentials.access, accountId: accountId)
+        let (_, body) = try await OAuthUsage.get(
+            url,
+            headers: headers,
+            provider: providerId,
+            client: client
+        )
+        let windows = try decodeWindows(from: body, status: 200)
+        var resets = OpenAICodexQuotaResetter.resets(fromUsageJSON: body)
+        if let credit = resets.first,
+           credit.left > (credit.expiries?.count ?? 0)
+        {
+            // The summary usage endpoint usually reports only `available_count`;
+            // fetch individual credit expiries best-effort and keep the summary on failure.
+            if let (_, detailBody) = try? await OAuthUsage.get(
+                resetCreditsURL,
+                headers: headers,
+                provider: providerId,
+                timeoutSeconds: 5,
+                client: client
+            ) {
+                resets = OpenAICodexQuotaResetter.resets(fromUsageJSON: body, detailJSON: detailBody)
+            }
+        }
+        return OAuthUsageReading(windows: windows, resets: resets)
+    }
+
+    private func decodeWindows(from body: Data, status: Int) throws -> [OAuthUsageWindow] {
         let payload: Payload
         do {
             payload = try JSONDecoder().decode(Payload.self, from: body)
         } catch {
             throw OAuthUsageError.unavailable(
                 providerId: providerId,
-                status: response.statusCode,
+                status: status,
                 detail: "undecodable body: \(error.displayDescription)"
             )
         }

@@ -20,12 +20,7 @@ public struct AnthropicUsageReader: OAuthUsageReader {
     public func usage(_ credentials: OAuthCredentials, using client: HTTPClient) async throws -> [OAuthUsageWindow] {
         let (response, body) = try await OAuthUsage.get(
             url,
-            headers: [
-                "Authorization": "Bearer \(credentials.access)",
-                "anthropic-beta": "oauth-2025-04-20",
-                "User-Agent": Self.userAgent,
-                "Accept": "application/json",
-            ],
+            headers: AnthropicQuotaResetter.headers(access: credentials.access),
             provider: providerId,
             client: client
         )
@@ -38,6 +33,34 @@ public struct AnthropicUsageReader: OAuthUsageReader {
                 detail: "undecodable body: \(error.displayDescription)"
             )
         }
+    }
+
+    /// Reads both rate windows and any available limit resets (`?at_wall=1`).
+    public func reading(_ credentials: OAuthCredentials, using client: HTTPClient) async throws -> OAuthUsageReading {
+        let (response, body) = try await OAuthUsage.get(
+            AnthropicQuotaResetter.withAtWallQuery(url),
+            headers: AnthropicQuotaResetter.headers(access: credentials.access),
+            provider: providerId,
+            client: client
+        )
+        do {
+            return try Self.reading(fromJSON: body)
+        } catch {
+            throw OAuthUsageError.unavailable(
+                providerId: providerId,
+                status: response.statusCode,
+                detail: "undecodable body: \(error.displayDescription)"
+            )
+        }
+    }
+
+    /// Parses both windows and limit resets from a single `/api/oauth/usage?at_wall=1` body.
+    public static func reading(fromJSON body: Data) throws -> OAuthUsageReading {
+        let windows = try windows(fromJSON: body)
+        let scopedModels = windows.compactMap { $0.limitID != nil ? $0.limitName : nil }
+        let scopedModelName = scopedModels.count == 1 ? scopedModels[0] : nil
+        let resets = (try? AnthropicQuotaResetter.resets(fromJSON: body, scopedModelName: scopedModelName)) ?? []
+        return OAuthUsageReading(windows: windows, resets: resets)
     }
 
     /// Normalizes shared and model-specific windows without touching credentials.
