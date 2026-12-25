@@ -126,10 +126,12 @@ final class LinuxNIOHTTPTransport: Sendable {
     ) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>, @Sendable () -> Void) {
         let endpoint = try Endpoint(url: url)
 
-        // Attempt once on a pooled keep-alive connection (if available). If a
-        // pooled socket closes before any response head arrives, retry once on
-        // a fresh connection — standard HTTP/1.1 keep-alive race handling.
+        // Attempt once on a pooled keep-alive connection (if available). Retry
+        // on a fresh connection ONLY when the pooled socket dropped with
+        // `URLError.networkConnectionLost` (never `.timedOut`) AND either the
+        // HTTP method is idempotent or no request bytes were written yet.
         if let pooled = pool.checkout(for: endpoint) {
+            let requestBytesWritten = NIOLockedValueBox(false)
             do {
                 return try await executeOnChannel(
                     pooled,
@@ -140,13 +142,22 @@ final class LinuxNIOHTTPTransport: Sendable {
                     body: body,
                     cancellation: cancellation,
                     timeoutSeconds: timeoutSeconds,
-                    allowKeepAlive: true
+                    allowKeepAlive: true,
+                    requestBytesWritten: requestBytesWritten
                 )
             } catch {
                 if error is CancellationError { throw error }
                 try Task.checkCancellation()
                 if cancellation?.isCancelled == true {
                     throw Self.urlError(NSURLErrorCancelled, "cancelled")
+                }
+                let wroteBytes = requestBytesWritten.withLockedValue { $0 }
+                guard Self.shouldRetryPooledFailure(
+                    error,
+                    method: method,
+                    requestBytesWritten: wroteBytes
+                ) else {
+                    throw error
                 }
                 // Fall through to open a fresh connection.
             }
@@ -246,7 +257,8 @@ final class LinuxNIOHTTPTransport: Sendable {
         body: Data?,
         cancellation: CancellationHandle?,
         timeoutSeconds: TimeInterval,
-        allowKeepAlive: Bool
+        allowKeepAlive: Bool,
+        requestBytesWritten: NIOLockedValueBox<Bool>? = nil
     ) async throws -> (HTTPURLResponse, AsyncThrowingStream<Data, Error>, @Sendable () -> Void) {
         let pool = self.pool
         let state = RequestState(
@@ -302,6 +314,7 @@ final class LinuxNIOHTTPTransport: Sendable {
             }
 
             state.armIdleTimerOnEventLoop()
+            requestBytesWritten?.withLockedValue { $0 = true }
             channel.write(HTTPClientRequestPart.head(head), promise: nil)
             if let body, !body.isEmpty {
                 var buffer = channel.allocator.buffer(capacity: body.count)
@@ -456,6 +469,32 @@ final class LinuxNIOHTTPTransport: Sendable {
         let stripped = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
         if inet_pton(AF_INET6, stripped, &ipv6) == 1 { return true }
         return false
+    }
+
+    static func isIdempotentMethod(_ method: String) -> Bool {
+        switch method.uppercased() {
+        case "GET", "HEAD", "OPTIONS", "PUT", "DELETE":
+            return true
+        default:
+            return false
+        }
+    }
+
+    static func shouldRetryPooledFailure(
+        _ error: Error,
+        method: String,
+        requestBytesWritten: Bool
+    ) -> Bool {
+        let isConnectionLost: Bool
+        if let urlError = error as? URLError {
+            isConnectionLost = urlError.code == .networkConnectionLost
+        } else {
+            let nsError = error as NSError
+            isConnectionLost = nsError.domain == NSURLErrorDomain
+                && nsError.code == NSURLErrorNetworkConnectionLost
+        }
+        guard isConnectionLost else { return false }
+        return !requestBytesWritten || isIdempotentMethod(method)
     }
 
     static func urlError(_ code: Int, _ message: String, underlying: Error? = nil) -> NSError {
@@ -927,13 +966,23 @@ private final class IdlePoolChannelHandler: ChannelInboundHandler, RemovableChan
 
 private final class ConnectionPool: @unchecked Sendable {
     private final class Entry: @unchecked Sendable {
-        let id = UUID()
+        let id: UUID
         let channel: Channel
-        var idleHandler: IdlePoolChannelHandler?
-        var expiryTask: Scheduled<Void>?
+        // Set once on `channel.eventLoop` before publishing into `entries`;
+        // cancelled/removed only on `channel.eventLoop`.
+        let idleHandler: IdlePoolChannelHandler
+        let expiryTask: Scheduled<Void>
 
-        init(channel: Channel) {
+        init(
+            id: UUID,
+            channel: Channel,
+            idleHandler: IdlePoolChannelHandler,
+            expiryTask: Scheduled<Void>
+        ) {
+            self.id = id
             self.channel = channel
+            self.idleHandler = idleHandler
+            self.expiryTask = expiryTask
         }
     }
 
@@ -956,69 +1005,89 @@ private final class ConnectionPool: @unchecked Sendable {
                 return entry
             }
             guard let entry = candidate else { return nil }
-            entry.expiryTask?.cancel()
-            entry.expiryTask = nil
-            if let handler = entry.idleHandler {
-                entry.idleHandler = nil
-                let channel = entry.channel
-                channel.eventLoop.execute {
-                    _ = channel.pipeline.removeHandler(handler)
-                }
-            }
             if entry.channel.isActive {
+                Self.teardownOnEventLoop(entry, closeChannel: false)
                 return entry.channel
             }
-            entry.channel.close(promise: nil)
+            Self.teardownOnEventLoop(entry, closeChannel: true)
         }
     }
 
     func checkin(_ channel: Channel, for endpoint: LinuxNIOHTTPTransport.Endpoint) {
-        let entry = Entry(channel: channel)
-        let evict: @Sendable () -> Void = { [weak self, id = entry.id] in
-            self?.remove(id: id, for: endpoint)
-        }
-        let idleHandler = IdlePoolChannelHandler(onEvict: evict)
-        entry.idleHandler = idleHandler
-
-        let evictedOld: Entry? = entries.withLockedValue { map in
-            var list = map[endpoint] ?? []
-            list.append(entry)
-            let dropped = list.count > maxPerKey ? list.removeFirst() : nil
-            map[endpoint] = list
-            return dropped
-        }
-        if let evictedOld {
-            evictedOld.expiryTask?.cancel()
-            evictedOld.channel.close(promise: nil)
-        }
-
         let ttl = TimeAmount.nanoseconds(Int64(idleTTLSeconds * 1_000_000_000))
-        channel.eventLoop.execute {
-            guard channel.isActive else {
-                evict()
+        channel.eventLoop.execute { [weak self] in
+            guard let self else {
+                channel.close(promise: nil)
                 return
             }
+            guard channel.isActive else {
+                channel.close(promise: nil)
+                return
+            }
+            let entryId = UUID()
+            let evict: @Sendable () -> Void = { [weak self] in
+                _ = self?.remove(id: entryId, for: endpoint)
+            }
+            let idleHandler = IdlePoolChannelHandler(onEvict: evict)
             do {
                 try channel.pipeline.syncOperations.addHandler(idleHandler)
-                entry.expiryTask = channel.eventLoop.scheduleTask(in: ttl) {
-                    evict()
+            } catch {
+                channel.close(promise: nil)
+                return
+            }
+            let expiryTask = channel.eventLoop.scheduleTask(in: ttl) { [weak self] in
+                // Only close if this entry was still idle in the pool; a
+                // concurrent `checkout` may have already claimed the channel.
+                if self?.remove(id: entryId, for: endpoint) == true {
                     channel.close(promise: nil)
                 }
-            } catch {
-                evict()
-                channel.close(promise: nil)
+            }
+            let entry = Entry(
+                id: entryId,
+                channel: channel,
+                idleHandler: idleHandler,
+                expiryTask: expiryTask
+            )
+            let evictedOld: Entry? = self.entries.withLockedValue { map in
+                var list = map[endpoint] ?? []
+                list.append(entry)
+                let dropped = list.count > self.maxPerKey ? list.removeFirst() : nil
+                map[endpoint] = list
+                return dropped
+            }
+            if let evictedOld {
+                Self.teardownOnEventLoop(evictedOld, closeChannel: true)
             }
         }
     }
 
-    private func remove(id: UUID, for endpoint: LinuxNIOHTTPTransport.Endpoint) {
+    private static func teardownOnEventLoop(_ entry: Entry, closeChannel: Bool) {
+        entry.channel.eventLoop.execute {
+            entry.expiryTask.cancel()
+            _ = entry.channel.pipeline.removeHandler(entry.idleHandler)
+            if closeChannel {
+                entry.channel.close(promise: nil)
+            }
+        }
+    }
+
+    @discardableResult
+    private func remove(id: UUID, for endpoint: LinuxNIOHTTPTransport.Endpoint) -> Bool {
         let removed: Entry? = entries.withLockedValue { map in
             guard var list = map[endpoint], let idx = list.firstIndex(where: { $0.id == id }) else { return nil }
             let entry = list.remove(at: idx)
             if list.isEmpty { map[endpoint] = nil } else { map[endpoint] = list }
             return entry
         }
-        removed?.expiryTask?.cancel()
+        guard let removed else { return false }
+        if removed.channel.eventLoop.inEventLoop {
+            removed.expiryTask.cancel()
+        } else {
+            removed.channel.eventLoop.execute {
+                removed.expiryTask.cancel()
+            }
+        }
+        return true
     }
 }
 

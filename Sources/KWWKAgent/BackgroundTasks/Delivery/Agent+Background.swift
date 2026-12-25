@@ -186,7 +186,7 @@ extension Agent {
     }
 }
 
-private func backgroundSubagentLifecycleEvent(
+func backgroundSubagentLifecycleEvent(
     _ notification: BackgroundTaskNotification
 ) -> SubagentLifecycleEvent? {
     guard notification.kind == "agent", !notification.stalled,
@@ -223,7 +223,7 @@ private func jsonString(_ value: JSONValue?) -> String? {
 private func jsonInt(_ value: JSONValue?) -> Int? {
     switch value ?? .null {
     case .int(let int): return int
-    case .double(let double): return Int(double)
+    case .double(let double): return clampedToolInt(double)
     default: return nil
     }
 }

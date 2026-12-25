@@ -98,6 +98,42 @@ struct QuotaResetTests {
         #expect(try AnthropicQuotaResetter.claim(fromJSON: held, idempotencyKey: "k1") == .noneUsableNow)
     }
 
+    @Test("Claude claim returns noCredit for juniper_tide control arm or spent reset, and noneUsableNow only for held cedar_ember grants")
+    func claudeClaimJuniperTideEdgeCases() throws {
+        // Control arm with eligible: true and available: true carries no credit.
+        let controlArm = Data(#"""
+        {
+          "juniper_tide": {"eligible": true, "arm": "control", "available": true},
+          "cedar_ember": {"eligible": false, "grants": []}
+        }
+        """#.utf8)
+        #expect(try AnthropicQuotaResetter.claim(fromJSON: controlArm, idempotencyKey: "k1") == .noCredit)
+        #expect(try AnthropicQuotaResetter.claim(fromJSON: controlArm, idempotencyKey: "k1", kind: .session) == .noCredit)
+
+        // Reset arm already spent (available: false) with no cedar_ember grants -> noCredit.
+        let spent = Data(#"""
+        {
+          "juniper_tide": {"eligible": true, "arm": "reset", "available": false},
+          "cedar_ember": {"eligible": true, "grants": []}
+        }
+        """#.utf8)
+        #expect(try AnthropicQuotaResetter.claim(fromJSON: spent, idempotencyKey: "k1") == .noCredit)
+        #expect(try AnthropicQuotaResetter.claim(fromJSON: spent, idempotencyKey: "k1", kind: .session) == .noCredit)
+
+        // Reset arm spent (available: false) + unusable cedar_ember grant -> noneUsableNow.
+        let spentWithHeldGrant = Data(#"""
+        {
+          "juniper_tide": {"eligible": true, "arm": "reset", "available": false},
+          "cedar_ember": {
+            "eligible": true,
+            "grants": [{"id": "g-held", "resets_left": 1, "usable_now": false, "clears": ["five_hour"]}]
+          }
+        }
+        """#.utf8)
+        #expect(try AnthropicQuotaResetter.claim(fromJSON: spentWithHeldGrant, idempotencyKey: "k1") == .noneUsableNow)
+        #expect(try AnthropicQuotaResetter.claim(fromJSON: spentWithHeldGrant, idempotencyKey: "k1", kind: .session) == .noneUsableNow)
+    }
+
     @Test("Anthropic reading asks /api/oauth/usage?at_wall=1 and returns both windows and resets")
     func anthropicReading() async throws {
         let client = QueuedHTTPClient([

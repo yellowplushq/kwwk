@@ -1589,6 +1589,123 @@ struct OpenAIResponsesTests {
         #expect(ws.connectCount == 3)
     }
 
+    @Test("WebSocket session closes cached connection and drops previous_response_id when auth account or headers change")
+    func webSocketIdentityMismatchClosesCachedConnectionAndResetsIncrementalState() async throws {
+        let connA = StubWebSocketConnection(batches: [
+            Self.webSocketMessages(from: Self.textSSE),
+            Self.webSocketMessages(from: Self.textSSE),
+        ])
+        let connB = StubWebSocketConnection(batches: [
+            Self.webSocketMessages(from: Self.textSSE),
+        ])
+        let connC = StubWebSocketConnection(batches: [
+            Self.webSocketMessages(from: Self.textSSE),
+        ])
+        let ws = StubWebSocketClient(connections: [connA, connB, connC])
+        let http = StubSSEClient(body: Self.textSSE)
+        let provider = OpenAIResponsesProvider(
+            client: http,
+            webSocketClient: ws,
+            defaultAPIKey: "fallback-key",
+            webSocketEndpoints: OpenAIResponsesWebSocketEndpoints()
+        )
+        let sessionId = "ws-account-switch"
+        let authA = ResolvedProviderAuth(
+            token: "token-a",
+            scheme: .bearer,
+            headers: ["X-Tenant-Id": "tenant-a"],
+            accountId: "acct-a"
+        )
+        let authB = ResolvedProviderAuth(
+            token: "token-b",
+            scheme: .bearer,
+            headers: ["X-Tenant-Id": "tenant-a"],
+            accountId: "acct-b"
+        )
+        let authC = ResolvedProviderAuth(
+            token: "token-b",
+            scheme: .bearer,
+            headers: ["X-Tenant-Id": "tenant-c"],
+            accountId: "acct-b"
+        )
+
+        // Turn 1 on Account A connects fresh.
+        let turn1Context = Context(messages: [.user(UserMessage(text: "hello"))])
+        let s1 = provider.stream(
+            model: Self.model,
+            context: turn1Context,
+            options: StreamOptions(sessionId: sessionId, resolvedAuth: authA)
+        )
+        for await _ in s1 {}
+        let r1 = await s1.result()
+        #expect(r1.responseId == "resp_1")
+        #expect(ws.connectCount == 1)
+        #expect(!connA.closed)
+
+        // Turn 2 on Account A (same identity) reuses connA and sends previous_response_id.
+        let turn2Context = Context(messages: [
+            .user(UserMessage(text: "hello")),
+            .assistant(r1),
+            .user(UserMessage(text: "follow up on A")),
+        ])
+        let s2 = provider.stream(
+            model: Self.model,
+            context: turn2Context,
+            options: StreamOptions(sessionId: sessionId, resolvedAuth: authA)
+        )
+        for await _ in s2 {}
+        let r2 = await s2.result()
+        #expect(r2.responseId == "resp_1")
+        #expect(ws.connectCount == 1)
+        #expect(connA.sentTexts.count == 2)
+        let payload2 = try Self.jsonObject(connA.sentTexts[1])
+        #expect(payload2["previous_response_id"] as? String == "resp_1")
+
+        // Turn 3 switches to Account B on the same sessionId: connA must be
+        // closed, connB must be opened fresh, and Account A's previous_response_id
+        // must NOT be sent to Account B.
+        let turn3Context = Context(messages: [
+            .user(UserMessage(text: "hello")),
+            .assistant(r1),
+            .user(UserMessage(text: "follow up on A")),
+            .assistant(r2),
+            .user(UserMessage(text: "now on account B")),
+        ])
+        let s3 = provider.stream(
+            model: Self.model,
+            context: turn3Context,
+            options: StreamOptions(sessionId: sessionId, resolvedAuth: authB)
+        )
+        for await _ in s3 {}
+        let r3 = await s3.result()
+        #expect(r3.responseId == "resp_1")
+        #expect(connA.closed)
+        #expect(ws.connectCount == 2)
+        #expect(connB.sentTexts.count == 1)
+        let payload3 = try Self.jsonObject(connB.sentTexts[0])
+        #expect(payload3["previous_response_id"] == nil)
+
+        // Turn 4 changes custom resolvedAuth header (X-Tenant-Id) for the same
+        // accountId/token: connB must also close and connC opens fresh without
+        // previous_response_id.
+        let turn4Context = Context(messages: turn3Context.messages + [
+            .assistant(r3),
+            .user(UserMessage(text: "now tenant C")),
+        ])
+        let s4 = provider.stream(
+            model: Self.model,
+            context: turn4Context,
+            options: StreamOptions(sessionId: sessionId, resolvedAuth: authC)
+        )
+        for await _ in s4 {}
+        #expect(connB.closed)
+        #expect(ws.connectCount == 3)
+        #expect(connC.sentTexts.count == 1)
+        let payload4 = try Self.jsonObject(connC.sentTexts[0])
+        #expect(payload4["previous_response_id"] == nil)
+        #expect(http.lastRequest == nil)
+    }
+
     private static func webSocketMessages(from sse: String) -> [String] {
         sse.components(separatedBy: "\n\n").compactMap { block in
             let dataLines = block.split(separator: "\n").compactMap { line -> String? in

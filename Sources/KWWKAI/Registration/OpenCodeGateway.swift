@@ -123,6 +123,7 @@ struct OpenCodeRequestProvider: APIProvider, APIProviderSessionLifecycle, Native
     let plan: OpenCodePlan
 
     var api: String { base.api }
+    var wrappedProvider: (any APIProvider)? { base }
 
     /// Whether `provider` or `url` targets OpenCode's model gateway (`opencode.ai`).
     static func isOpenCode(provider: String, url: URL?) -> Bool {

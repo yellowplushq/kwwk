@@ -334,13 +334,22 @@ enum ContextCompactionPipeline {
     /// Whether `model` speaks the Anthropic Messages protocol — either via the
     /// standard `"anthropic-messages"` API identifier (including tests that
     /// inject a custom `stream` closure without registry setup) or via a
-    /// suffixed API identifier registered with `AnthropicProvider`.
+    /// suffixed API identifier registered with `AnthropicProvider` (directly or
+    /// through request-wrapping providers).
     static func isAnthropicMessagesModel(
         _ model: Model,
         registry: APIRegistry = .shared
     ) async -> Bool {
         if model.api == "anthropic-messages" { return true }
-        return await registry.provider(scope: model.provider, api: model.api) is AnthropicProvider
+        var current = await registry.provider(scope: model.provider, api: model.api)
+        for _ in 0...16 {
+            guard let provider = current else { return false }
+            if provider is AnthropicProvider || provider.api == "anthropic-messages" {
+                return true
+            }
+            current = provider.wrappedProvider
+        }
+        return false
     }
 
     /// Cache-safe forked compaction for warm Anthropic sessions (modeled after

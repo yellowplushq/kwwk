@@ -1341,6 +1341,87 @@ struct SubagentToolTests {
         }
         #expect(closed)
     }
+
+    @Test("parseForegroundTimeout and background lifecycle jsonInt clamp huge doubles and reject non-finite values without trapping")
+    func numericDoubleClampingDoesNotTrap() throws {
+        let limits = SubagentLimits(
+            foregroundTimeoutSeconds: 30,
+            maxForegroundTimeoutSeconds: 120
+        )
+
+        #expect(try parseForegroundTimeout(["timeout": .double(1e20)], limits: limits, tool: "agent") == 120)
+        #expect(try parseForegroundTimeout(["timeout": .double(-1e20)], limits: limits, tool: "agent") == 1)
+
+        for nonFinite in [Double.nan, Double.infinity, -Double.infinity] {
+            #expect(throws: CodingToolError.self) {
+                _ = try parseForegroundTimeout(["timeout": .double(nonFinite)], limits: limits, tool: "agent")
+            }
+        }
+
+        func makeNotification(
+            turns: JSONValue,
+            durationMs: JSONValue,
+            usageInput: JSONValue
+        ) -> BackgroundTaskNotification {
+            BackgroundTaskNotification(
+                taskId: "bg_num",
+                sessionId: "s1",
+                kind: "agent",
+                label: "mini",
+                description: "test",
+                status: .completed,
+                outcome: BackgroundTaskOutcome(
+                    success: true,
+                    summary: "done",
+                    details: .object([
+                        "subagent_type": .string("mini"),
+                        "child_session_id": .string("child-1"),
+                        "turns": turns,
+                        "duration_ms": durationMs,
+                        "usage": .object([
+                            "input": usageInput,
+                            "output": .double(-1e20),
+                            "cache_read": .double(.nan),
+                            "cache_write": .double(.infinity),
+                            "total_tokens": .double(1e20),
+                        ]),
+                    ])
+                ),
+                outputTail: "",
+                outputFile: nil,
+                durationMs: 42,
+                stalled: false
+            )
+        }
+
+        let saturated = try #require(backgroundSubagentLifecycleEvent(
+            makeNotification(
+                turns: .double(1e20),
+                durationMs: .double(-1e20),
+                usageInput: .double(1e20)
+            )
+        ))
+        #expect(saturated.turns == Int.max)
+        #expect(saturated.durationMs == Int.min)
+        #expect(saturated.usage?.input == Int.max)
+        #expect(saturated.usage?.output == Int.min)
+        #expect(saturated.usage?.cacheRead == 0)
+        #expect(saturated.usage?.cacheWrite == 0)
+        #expect(saturated.usage?.totalTokens == Int.max)
+
+        for nonFinite in [Double.nan, Double.infinity, -Double.infinity] {
+            let event = try #require(backgroundSubagentLifecycleEvent(
+                makeNotification(
+                    turns: .double(nonFinite),
+                    durationMs: .double(nonFinite),
+                    usageInput: .double(nonFinite)
+                )
+            ))
+            #expect(event.turns == nil)
+            #expect(event.durationMs == 42)
+            #expect(event.usage?.input == 0)
+        }
+    }
 }
 
 private func minimalSubagent(

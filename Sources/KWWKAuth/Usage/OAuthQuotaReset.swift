@@ -477,8 +477,7 @@ public struct AnthropicQuotaResetter: OAuthQuotaResetter {
             let requestID = digest.map { String(format: "%02x", $0) }.joined()
             return .claim(ClaimBody(program: "cedar_ember", grantId: grantID, requestId: requestID))
         }
-        let tideEligible = (kind == nil || kind == .session) && payload.juniperTide?.eligible == true
-        return (!matchingGrants.isEmpty || tideEligible) ? .noneUsableNow : .noCredit
+        return matchingGrants.isEmpty ? .noCredit : .noneUsableNow
     }
 
     private static func isValidOrganizationUUID(_ value: String) -> Bool {

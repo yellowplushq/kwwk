@@ -74,6 +74,60 @@ struct FuzzyEditTests {
         // The edited line changed.
         #expect(lines[1].contains("\"$0.00\""))
     }
+
+    @Test("NFC/NFD mismatches at EOF, mid-line, and replaceAll splice exact UTF-8 byte ranges")
+    func nfcNfdEditsAreUTF8Safe() throws {
+        let nfc = "caf\u{00E9}" // 5 UTF-8 bytes
+        let nfd = "cafe\u{0301}" // 6 UTF-8 bytes
+        #expect(nfc.utf8.count == 5)
+        #expect(nfd.utf8.count == 6)
+
+        // 1. EOF: NFD needle against NFC file (previously crashed out of bounds)
+        //    and NFC needle against NFD file (previously left orphan UTF-8 byte).
+        let eofNFC = try EditDiff.applyEdits(
+            to: "title\n\(nfc)",
+            edits: [EditDiff.Edit(oldText: nfd, newText: "tea")],
+            path: "eof-nfc.txt"
+        )
+        #expect(eofNFC.newContent == "title\ntea")
+
+        let eofNFD = try EditDiff.applyEdits(
+            to: "title\n\(nfd)",
+            edits: [EditDiff.Edit(oldText: nfc, newText: "tea")],
+            path: "eof-nfd.txt"
+        )
+        #expect(eofNFD.newContent == "title\ntea")
+
+        // 2. Mid-line: both directions preserve surrounding text cleanly.
+        let midNFC = try EditDiff.applyEdits(
+            to: "visit \(nfc) today\n",
+            edits: [EditDiff.Edit(oldText: nfd, newText: "bistro")],
+            path: "mid-nfc.txt"
+        )
+        #expect(midNFC.newContent == "visit bistro today\n")
+
+        let midNFD = try EditDiff.applyEdits(
+            to: "visit \(nfd) today\n",
+            edits: [EditDiff.Edit(oldText: nfc, newText: "bistro")],
+            path: "mid-nfd.txt"
+        )
+        #expect(midNFD.newContent == "visit bistro today\n")
+
+        // 3. replaceAll: replaces every occurrence without byte drift.
+        let allNFC = try EditDiff.applyEdits(
+            to: "first \(nfc)\nsecond \(nfc)",
+            edits: [EditDiff.Edit(oldText: nfd, newText: "tea", replaceAll: true)],
+            path: "all-nfc.txt"
+        )
+        #expect(allNFC.newContent == "first tea\nsecond tea")
+
+        let allNFD = try EditDiff.applyEdits(
+            to: "first \(nfd)\nsecond \(nfd)",
+            edits: [EditDiff.Edit(oldText: nfc, newText: "tea", replaceAll: true)],
+            path: "all-nfd.txt"
+        )
+        #expect(allNFD.newContent == "first tea\nsecond tea")
+    }
 }
 
 @Suite("Edit recovery paths")

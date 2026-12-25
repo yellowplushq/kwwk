@@ -1358,7 +1358,7 @@ private func parseRunInBackground(_ obj: [String: JSONValue], tool: String) thro
     return parsed
 }
 
-private func parseForegroundTimeout(
+func parseForegroundTimeout(
     _ obj: [String: JSONValue],
     limits: SubagentLimits,
     tool: String
@@ -1370,7 +1370,10 @@ private func parseForegroundTimeout(
     case .int(let raw):
         return min(max(raw, 1), limits.maxForegroundTimeoutSeconds)
     case .double(let raw):
-        return min(max(Int(raw), 1), limits.maxForegroundTimeoutSeconds)
+        guard let clamped = clampedToolInt(raw) else {
+            throw CodingToolError.invalidArgument("\(tool): `timeout` must be a finite number when provided")
+        }
+        return min(max(clamped, 1), limits.maxForegroundTimeoutSeconds)
     default:
         throw CodingToolError.invalidArgument("\(tool): `timeout` must be a number when provided")
     }

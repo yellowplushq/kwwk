@@ -321,29 +321,29 @@ public enum EditDiff {
     /// Returned offsets/lengths are in the UTF-8 representation of the content
     /// the caller should splice against (either original or fuzzy-normalized).
     public static func fuzzyFindText(_ needle: String, in haystack: String) -> FuzzyFind {
-        if let range = haystack.range(of: needle) {
-            let offset = haystack.utf8.distance(
-                from: haystack.utf8.startIndex,
-                to: range.lowerBound.samePosition(in: haystack.utf8) ?? haystack.utf8.startIndex
-            )
+        if let range = haystack.range(of: needle, options: .literal) {
+            let lower = range.lowerBound.samePosition(in: haystack.utf8) ?? haystack.utf8.startIndex
+            let upper = range.upperBound.samePosition(in: haystack.utf8) ?? lower
+            let offset = haystack.utf8.distance(from: haystack.utf8.startIndex, to: lower)
+            let length = haystack.utf8.distance(from: lower, to: upper)
             return FuzzyFind(
                 found: true,
                 utf8Offset: offset,
-                matchUTF8Length: needle.utf8.count,
+                matchUTF8Length: length,
                 usedFuzzyMatch: false
             )
         }
         let fuzzyContent = normalizeForFuzzyMatch(haystack)
         let fuzzyNeedle = normalizeForFuzzyMatch(needle)
-        if let r = fuzzyContent.range(of: fuzzyNeedle) {
-            let offset = fuzzyContent.utf8.distance(
-                from: fuzzyContent.utf8.startIndex,
-                to: r.lowerBound.samePosition(in: fuzzyContent.utf8) ?? fuzzyContent.utf8.startIndex
-            )
+        if let r = fuzzyContent.range(of: fuzzyNeedle, options: .literal) {
+            let lower = r.lowerBound.samePosition(in: fuzzyContent.utf8) ?? fuzzyContent.utf8.startIndex
+            let upper = r.upperBound.samePosition(in: fuzzyContent.utf8) ?? lower
+            let offset = fuzzyContent.utf8.distance(from: fuzzyContent.utf8.startIndex, to: lower)
+            let length = fuzzyContent.utf8.distance(from: lower, to: upper)
             return FuzzyFind(
                 found: true,
                 utf8Offset: offset,
-                matchUTF8Length: fuzzyNeedle.utf8.count,
+                matchUTF8Length: length,
                 usedFuzzyMatch: true
             )
         }
@@ -365,13 +365,16 @@ public enum EditDiff {
         guard !needle.isEmpty else { return [] }
         var results: [(Int, Int)] = []
         var searchStart = haystack.startIndex
-        let needleLength = needle.utf8.count
-        while let range = haystack.range(of: needle, range: searchStart..<haystack.endIndex) {
-            let offset = haystack.utf8.distance(
-                from: haystack.utf8.startIndex,
-                to: range.lowerBound.samePosition(in: haystack.utf8) ?? haystack.utf8.startIndex
-            )
-            results.append((offset, needleLength))
+        while let range = haystack.range(
+            of: needle,
+            options: .literal,
+            range: searchStart..<haystack.endIndex
+        ) {
+            let lower = range.lowerBound.samePosition(in: haystack.utf8) ?? haystack.utf8.startIndex
+            let upper = range.upperBound.samePosition(in: haystack.utf8) ?? lower
+            let offset = haystack.utf8.distance(from: haystack.utf8.startIndex, to: lower)
+            let length = haystack.utf8.distance(from: lower, to: upper)
+            results.append((offset, length))
             searchStart = range.upperBound
         }
         return results
@@ -393,7 +396,7 @@ public enum EditDiff {
         guard let anchor, !anchor.isEmpty else { return nil }
 
         let fuzzyContent = normalizeForFuzzyMatch(normalizedContent)
-        guard let range = fuzzyContent.range(of: anchor) else { return nil }
+        guard let range = fuzzyContent.range(of: anchor, options: .literal) else { return nil }
         let lineIndex = fuzzyContent[..<range.lowerBound]
             .components(separatedBy: "\n").count - 1
 

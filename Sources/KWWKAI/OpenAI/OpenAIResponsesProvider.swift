@@ -503,13 +503,18 @@ public final class OpenAIResponsesProvider:
         }
         defer { session.endWebSocketRun() }
 
+        let connectionIdentity = Self.webSocketConnectionIdentity(
+            url: url,
+            headers: headers,
+            options: options
+        )
         var connection: (any WebSocketConnection)?
         var cancellationRegistration: CancellationRegistration?
         defer { cancellationRegistration?.cancel() }
         let state = OpenAIResponsesState(api: api, provider: model.provider, modelId: model.id)
         state.signal = options?.cancellation
         do {
-            if let existing = session.takeConnection() {
+            if let existing = session.takeConnection(matching: connectionIdentity) {
                 connection = existing
                 await options?.emitVerbose(
                     source: verboseSource,
@@ -528,7 +533,7 @@ public final class OpenAIResponsesProvider:
                 )
             }
             if let connection {
-                session.storeConnection(connection)
+                session.storeConnection(connection, identity: connectionIdentity)
                 cancellationRegistration = options?.cancellation?.onCancel { _ in connection.close() }
             }
             let payload = try session.prepareWebSocketPayload(from: request)
@@ -617,7 +622,7 @@ public final class OpenAIResponsesProvider:
                     responseId: responseId,
                     itemsAdded: Self.encodeAssistantOutputItems(result.message, model: model)
                 )
-                session.storeConnection(connection)
+                session.storeConnection(connection, identity: connectionIdentity)
                 await options?.emitVerbose(
                     source: verboseSource,
                     message: "WebSocket response completed; failure count reset",
@@ -832,6 +837,46 @@ public final class OpenAIResponsesProvider:
             mergeHeader(&headers, name: k, value: v, append: false)
         }
         return headers
+    }
+
+    private static func webSocketConnectionIdentity(
+        url: URL,
+        headers: [String: String],
+        options: StreamOptions?
+    ) -> String {
+        var authKeys: Set<String> = [
+            "authorization",
+            "x-api-key",
+            "api-key",
+            "chatgpt-account-id",
+        ]
+        if let resolvedHeaders = options?.resolvedAuth?.headers {
+            for key in resolvedHeaders.keys {
+                authKeys.insert(key.lowercased())
+            }
+        }
+        var authHeaders: [String: String] = [:]
+        for (key, value) in headers {
+            let lower = key.lowercased()
+            if authKeys.contains(lower) {
+                authHeaders[lower] = value
+            }
+        }
+        var hasher = SHA256()
+        func feed(_ label: String, _ value: String) {
+            hasher.update(data: Data(label.utf8))
+            hasher.update(data: Data([0]))
+            hasher.update(data: Data(value.utf8))
+            hasher.update(data: Data([0]))
+        }
+        feed("url", url.absoluteString)
+        feed("account_id", options?.resolvedAuth?.accountId ?? "")
+        for key in authKeys.sorted() {
+            if let value = authHeaders[key] {
+                feed("header:\(key)", value)
+            }
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - xAI
@@ -2510,6 +2555,7 @@ private final class OpenAIResponsesSessionStore: Sendable {
 private final class OpenAIResponsesSessionState: Sendable {
     private struct State {
         var connection: (any WebSocketConnection)?
+        var connectionIdentity: String?
         var lastRequest: OpenAIResponsesRequest?
         var lastResponse: OpenAIResponsesLastResponse?
         var webSocketFailureCount = 0
@@ -2549,18 +2595,34 @@ private final class OpenAIResponsesSessionState: Sendable {
         state.withLockedValue { $0.webSocketInFlight = false }
     }
 
-    func takeConnection() -> (any WebSocketConnection)? {
-        state.withLockedValue { state in
-            let existing = state.connection
+    func takeConnection(matching identity: String) -> (any WebSocketConnection)? {
+        let result = state.withLockedValue { state -> (reusable: (any WebSocketConnection)?, stale: (any WebSocketConnection)?) in
+            guard let existing = state.connection else {
+                if let priorIdentity = state.connectionIdentity, priorIdentity != identity {
+                    state.connectionIdentity = nil
+                    state.lastRequest = nil
+                    state.lastResponse = nil
+                }
+                return (nil, nil)
+            }
             state.connection = nil
-            return existing
+            if state.connectionIdentity == identity {
+                return (existing, nil)
+            }
+            state.connectionIdentity = nil
+            state.lastRequest = nil
+            state.lastResponse = nil
+            return (nil, existing)
         }
+        result.stale?.close()
+        return result.reusable
     }
 
-    func storeConnection(_ next: any WebSocketConnection) {
+    func storeConnection(_ next: any WebSocketConnection, identity: String) {
         let shouldClose = state.withLockedValue { state -> Bool in
             guard !state.closed else { return true }
             state.connection = next
+            state.connectionIdentity = identity
             return false
         }
         if shouldClose {
@@ -2577,6 +2639,7 @@ private final class OpenAIResponsesSessionState: Sendable {
             }
             let old = state.connection
             state.connection = nil
+            state.connectionIdentity = nil
             state.lastRequest = nil
             state.lastResponse = nil
             return (
@@ -2597,6 +2660,7 @@ private final class OpenAIResponsesSessionState: Sendable {
             if resetFailureCount { state.webSocketFailureCount = 0 }
             let old = state.connection
             state.connection = nil
+            state.connectionIdentity = nil
             state.lastRequest = nil
             state.lastResponse = nil
             return old
@@ -2611,6 +2675,7 @@ private final class OpenAIResponsesSessionState: Sendable {
             state.webSocketInFlight = false
             let old = state.connection
             state.connection = nil
+            state.connectionIdentity = nil
             state.lastRequest = nil
             state.lastResponse = nil
             return old

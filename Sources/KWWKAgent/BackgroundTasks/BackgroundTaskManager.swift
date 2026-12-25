@@ -1080,21 +1080,34 @@ public actor BackgroundTaskManager {
         let candidate = readBytes(url, offset: offset, count: candidateCount)
         let requestedEnd = min(desiredCount, candidate.count)
 
-        if requestedEnd > 0 {
-            for count in stride(from: requestedEnd, through: 1, by: -1) {
-                let bytes = Data(candidate.prefix(count))
-                if let text = String(data: bytes, encoding: .utf8) {
-                    return (bytes, text, .utf8)
-                }
+        var validEnd = 0
+        while validEnd < requestedEnd,
+              let scalarLen = Self.validUTF8ScalarLength(
+                  in: candidate,
+                  at: validEnd,
+                  limit: requestedEnd
+              ) {
+            validEnd += scalarLen
+        }
+
+        if validEnd > 0 {
+            let bytes = Data(candidate.prefix(validEnd))
+            if let text = String(data: bytes, encoding: .utf8) {
+                return (bytes, text, .utf8)
             }
         }
 
-        if candidate.count > requestedEnd {
-            for count in (requestedEnd + 1)...candidate.count {
-                let bytes = Data(candidate.prefix(count))
-                if let text = String(data: bytes, encoding: .utf8) {
-                    return (bytes, text, .utf8)
-                }
+        if validEnd == 0,
+           requestedEnd > 0,
+           candidate.count > requestedEnd,
+           let scalarLen = Self.validUTF8ScalarLength(
+               in: candidate,
+               at: 0,
+               limit: candidate.count
+           ) {
+            let bytes = Data(candidate.prefix(scalarLen))
+            if let text = String(data: bytes, encoding: .utf8) {
+                return (bytes, text, .utf8)
             }
         }
 
@@ -1104,6 +1117,53 @@ public actor BackgroundTaskManager {
         let bytes = Data(candidate.prefix(requestedEnd))
         let base64 = bytes.base64EncodedString()
         return (bytes, base64, .base64)
+    }
+
+    /// Returns the byte length (1...4) of the RFC 3629 UTF-8 scalar starting at
+    /// `index` within `bytes[..<limit]`, or `nil` if invalid or truncated.
+    private static func validUTF8ScalarLength(
+        in bytes: Data,
+        at index: Int,
+        limit: Int
+    ) -> Int? {
+        guard index < limit else { return nil }
+        let base = bytes.startIndex + index
+        let b0 = bytes[base]
+        if b0 <= 0x7F {
+            return 1
+        } else if b0 >= 0xC2 && b0 <= 0xDF {
+            guard index + 1 < limit else { return nil }
+            let b1 = bytes[base + 1]
+            return (b1 & 0xC0) == 0x80 ? 2 : nil
+        } else if b0 >= 0xE0 && b0 <= 0xEF {
+            guard index + 2 < limit else { return nil }
+            let b1 = bytes[base + 1]
+            let b2 = bytes[base + 2]
+            let b1Valid: Bool
+            if b0 == 0xE0 {
+                b1Valid = b1 >= 0xA0 && b1 <= 0xBF
+            } else if b0 == 0xED {
+                b1Valid = b1 >= 0x80 && b1 <= 0x9F
+            } else {
+                b1Valid = (b1 & 0xC0) == 0x80
+            }
+            return (b1Valid && (b2 & 0xC0) == 0x80) ? 3 : nil
+        } else if b0 >= 0xF0 && b0 <= 0xF4 {
+            guard index + 3 < limit else { return nil }
+            let b1 = bytes[base + 1]
+            let b2 = bytes[base + 2]
+            let b3 = bytes[base + 3]
+            let b1Valid: Bool
+            if b0 == 0xF0 {
+                b1Valid = b1 >= 0x90 && b1 <= 0xBF
+            } else if b0 == 0xF4 {
+                b1Valid = b1 >= 0x80 && b1 <= 0x8F
+            } else {
+                b1Valid = (b1 & 0xC0) == 0x80
+            }
+            return (b1Valid && (b2 & 0xC0) == 0x80 && (b3 & 0xC0) == 0x80) ? 4 : nil
+        }
+        return nil
     }
 
     /// Locate the first runner-owned terminal section at a line boundary. The

@@ -624,6 +624,68 @@ struct BackgroundTaskManagerTests {
         #expect(reconstructedBytes == invalid)
     }
 
+    @Test("output pagination validates 32 KiB binary and mixed buffers in linear time")
+    func outputPaginationLargeBinaryAndMixedBuffers() async throws {
+        let outputDir = makeOutputDir()
+        defer { try? FileManager.default.removeItem(at: outputDir) }
+        let manager = BackgroundTaskManager(outputDir: outputDir)
+        let (taskId, outputFile) = await manager.spawn(
+            runner: ForeverRunner(label: "binary paged"),
+            sessionId: "binary-page"
+        )
+        defer { Task { try? await manager.kill(taskId) } }
+
+        // 32,768-byte binary buffer starting with 0xFF must return base64
+        // immediately without O(N^2) scanning.
+        var binary = Data(repeating: 0x41, count: 32_768)
+        binary[0] = 0xFF
+        try binary.write(to: outputFile)
+
+        let binaryPage = try await manager.readOutput(
+            taskId: taskId,
+            sessionId: "binary-page",
+            offset: 0,
+            limit: 32_768
+        )
+        #expect(binaryPage.encoding == .base64)
+        #expect(binaryPage.nextOffset == 32_768)
+        #expect(binaryPage.eof)
+        #expect(Data(base64Encoded: binaryPage.bytesBase64) == binary)
+
+        // Mixed valid UTF-8 prefix (including multi-byte scalars) followed by
+        // invalid binary bytes: first page returns the longest valid UTF-8
+        // prefix, second page returns the invalid binary tail as base64.
+        let validPrefix = Data("Hello 世界 🙂 ".utf8)
+        var invalidTail = Data([0xFF, 0xFE, 0x80, 0xC0, 0xAF, 0xED, 0xA0, 0x80])
+        invalidTail.append(Data(repeating: 0x5A, count: 4_096))
+        var mixed = Data()
+        mixed.append(validPrefix)
+        mixed.append(invalidTail)
+        try mixed.write(to: outputFile)
+
+        let firstPage = try await manager.readOutput(
+            taskId: taskId,
+            sessionId: "binary-page",
+            offset: 0,
+            limit: 32_768
+        )
+        #expect(firstPage.encoding == .utf8)
+        #expect(firstPage.text == "Hello 世界 🙂 ")
+        #expect(firstPage.nextOffset == validPrefix.count)
+        #expect(!firstPage.eof)
+
+        let secondPage = try await manager.readOutput(
+            taskId: taskId,
+            sessionId: "binary-page",
+            offset: firstPage.nextOffset,
+            limit: 32_768
+        )
+        #expect(secondPage.encoding == .base64)
+        #expect(secondPage.nextOffset == mixed.count)
+        #expect(secondPage.eof)
+        #expect(Data(base64Encoded: secondPage.bytesBase64) == invalidTail)
+    }
+
     @Test("stall watchdog fires when output stops growing and tail looks like a prompt")
     func stallWatchdog() async {
         let outputDir = makeOutputDir()
