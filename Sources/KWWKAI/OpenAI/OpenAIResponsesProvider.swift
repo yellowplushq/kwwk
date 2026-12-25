@@ -101,14 +101,22 @@ public final class OpenAIResponsesProvider:
         sessions.closeSession(sessionId: sessionId)
     }
 
+    public func supportsNativeCompaction(for model: Model, baseURL _: String?) -> Bool {
+        Self.supportsNativeCompaction(model: model)
+    }
+
+    static func supportsNativeCompaction(model: Model) -> Bool {
+        model.compat?.supportsServerCompaction != false
+            && (model.api == "chatgpt-codex" || model.compat?.supportsServerCompaction == true)
+    }
+
     public func compact(
         model: Model,
         context: Context,
         instructions: String,
         options: StreamOptions?
     ) async throws -> NativeCompactionResult? {
-        guard model.compat?.supportsServerCompaction != false,
-              model.api == "chatgpt-codex" || model.compat?.supportsServerCompaction == true else { return nil }
+        guard Self.supportsNativeCompaction(model: model) else { return nil }
         let codex = model.api == "chatgpt-codex"
         let responsesURL = urlBuilder(model, options, defaultBaseURL)
         let url = codex ? responsesURL : responsesURL.appendingPathComponent("compact")

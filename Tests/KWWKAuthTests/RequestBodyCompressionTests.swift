@@ -197,6 +197,52 @@ struct RequestBodyCompressionTests {
             body: largeJSON
         ).compressed)
 
+        // GCS resumable PUT with Content-Range: untouched so wire byte range
+        // and x-upload-content-length stay exact (otherwise GCS rejects with HTTP 400).
+        let gcsResumable = RequestBodyCompression.prepare(
+            url: URL(string: "https://storage.googleapis.com/bucket/chat-attachments/file.json?upload_id=abc")!,
+            method: "PUT",
+            headers: [
+                "Content-Type": "application/json",
+                "Content-Length": String(largeJSON.count),
+                "Content-Range": "bytes 0-\(largeJSON.count - 1)/\(largeJSON.count)",
+            ],
+            body: largeJSON
+        )
+        #expect(!gcsResumable.compressed)
+        #expect(gcsResumable.body == largeJSON)
+        #expect(gcsResumable.headers["Content-Encoding"] == nil)
+        #expect(gcsResumable.headers["Content-Length"] == String(largeJSON.count))
+
+        // Google SigV4 and Content-MD5 body-signed/hashed requests: untouched.
+        #expect(!RequestBodyCompression.prepare(
+            url: URL(string: "https://storage.googleapis.com/bucket/object.json")!,
+            method: "POST",
+            headers: [
+                "Content-Type": "application/json",
+                "Authorization": "GOOG4-HMAC-SHA256 Credential=abc",
+            ],
+            body: largeJSON
+        ).compressed)
+        #expect(!RequestBodyCompression.prepare(
+            url: URL(string: "https://storage.googleapis.com/bucket/object.json")!,
+            method: "PUT",
+            headers: [
+                "Content-Type": "application/json",
+                "X-Goog-Content-Sha256": "deadbeef",
+            ],
+            body: largeJSON
+        ).compressed)
+        #expect(!RequestBodyCompression.prepare(
+            url: url,
+            method: "PUT",
+            headers: [
+                "Content-Type": "application/json",
+                "Content-MD5": "1B2M2Y8AsgTpgAmY7PhCfg==",
+            ],
+            body: largeJSON
+        ).compressed)
+
         // Retry / negative-cache decision rules for 415/501/400/422.
         #expect(RequestBodyCompression.shouldRetryUncompressed(statusCode: 415, cachedSupport: .supported))
         #expect(RequestBodyCompression.shouldRetryUncompressed(statusCode: 501, cachedSupport: .supported))

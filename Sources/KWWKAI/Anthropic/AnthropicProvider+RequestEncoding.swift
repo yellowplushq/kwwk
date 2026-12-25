@@ -510,9 +510,26 @@ extension AnthropicProvider {
             if let native = u.nativeCompaction, native.api == "anthropic-messages" {
                 var blocks = native.items.compactMap { anyFromJSONValue($0) as? [String: Any] }
                 // The host recap also carries current background-task/fact
-                // ledgers, which are not part of the provider's summary.
+                // ledgers, which are not part of the provider's summary. Strip
+                // `<history>` and the `<kwwk-compaction>` wrapper when the
+                // native compaction block already carries the summary so we do
+                // not pay duplicate input tokens on every turn or echo wrapper
+                // tags into future compactions.
+                let hasNativeBlock = !blocks.isEmpty
+                let nativeSummary = native.textSummary
                 for case .text(let text) in u.content {
-                    blocks.append(["type": "text", "text": text.text])
+                    let emitted: String?
+                    if hasNativeBlock {
+                        emitted = Self.nativeCompactionSupplementalText(
+                            from: text.text,
+                            nativeSummary: nativeSummary
+                        )
+                    } else {
+                        emitted = text.text
+                    }
+                    if let emitted {
+                        blocks.append(["type": "text", "text": emitted])
+                    }
                 }
                 return ["role": "assistant", "content": blocks]
             }
@@ -646,6 +663,64 @@ extension AnthropicProvider {
             if tr.isError { entry["is_error"] = true }
             return ["role": "user", "content": [entry]]
         }
+    }
+
+    /// Extracts only non-summary host ledgers from a compaction recap when
+    /// Anthropic's native `compaction` block already carries the provider
+    /// summary. Avoids re-sending `<history>` (duplicate tokens on every turn)
+    /// and unwraps `<kwwk-compaction>` so future native compactions do not
+    /// echo the internal XML envelope.
+    static func nativeCompactionSupplementalText(
+        from text: String,
+        nativeSummary: String?
+    ) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if trimmed.contains("<kwwk-compaction") {
+            let withoutHistory = stripXMLSection(named: "history", from: trimmed)
+            let supplementalTags = [
+                "current-turn-prefix",
+                "file-operations",
+                "running-background-tasks",
+            ]
+            let sections = supplementalTags.compactMap { extractXMLSection(named: $0, from: withoutHistory) }
+            guard !sections.isEmpty else { return nil }
+            return sections.joined(separator: "\n\n")
+        }
+
+        if let nativeSummary,
+           trimmed == nativeSummary.trimmingCharacters(in: .whitespacesAndNewlines)
+        {
+            return nil
+        }
+        return text
+    }
+
+    private static func stripXMLSection(named tag: String, from text: String) -> String {
+        let openTag = "<\(tag)>"
+        let closeTag = "</\(tag)>"
+        guard let openRange = text.range(of: openTag),
+              let closeRange = text.range(of: closeTag, range: openRange.upperBound..<text.endIndex)
+        else {
+            return text
+        }
+        var copy = text
+        copy.removeSubrange(openRange.lowerBound..<closeRange.upperBound)
+        return copy
+    }
+
+    private static func extractXMLSection(named tag: String, from text: String) -> String? {
+        let openTag = "<\(tag)>"
+        let closeTag = "</\(tag)>"
+        guard let openRange = text.range(of: openTag),
+              let closeRange = text.range(of: closeTag, range: openRange.upperBound..<text.endIndex)
+        else {
+            return nil
+        }
+        let section = String(text[openRange.lowerBound..<closeRange.upperBound])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return section.isEmpty ? nil : section
     }
 }
 

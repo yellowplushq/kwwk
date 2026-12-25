@@ -49,12 +49,27 @@ public struct NativeCompactionResult: Sendable {
 /// Return nil when the route does not support native compaction. Errors from
 /// an available route remain errors so authentication and outages stay visible.
 public protocol NativeCompactionProvider: APIProvider {
+    /// Whether this provider will actually attempt native compaction for `model`
+    /// (rather than returning `nil` immediately). Lets callers and diagnostics
+    /// distinguish real capability from protocol conformance.
+    func supportsNativeCompaction(for model: Model, baseURL: String?) -> Bool
+
     func compact(
         model: Model,
         context: Context,
         instructions: String,
         options: StreamOptions?
     ) async throws -> NativeCompactionResult?
+}
+
+public extension NativeCompactionProvider {
+    func supportsNativeCompaction(for model: Model, baseURL: String?) -> Bool {
+        true
+    }
+
+    func supportsNativeCompaction(for model: Model) -> Bool {
+        supportsNativeCompaction(for: model, baseURL: nil)
+    }
 }
 
 public typealias NativeCompactionFn = @Sendable (

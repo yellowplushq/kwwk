@@ -200,6 +200,12 @@ public final class AnthropicProvider: APIProvider, NativeCompactionProvider, @un
         return total
     }
 
+    public func supportsNativeCompaction(for model: Model, baseURL: String?) -> Bool {
+        let effective = effectiveModel(model)
+        let base = baseURL ?? (effective.baseURL.isEmpty ? defaultBaseURL.absoluteString : effective.baseURL)
+        return Self.supportsNativeCompaction(model: effective, baseURL: base)
+    }
+
     static func supportsNativeCompaction(model: Model, baseURL: String? = nil) -> Bool {
         if let explicit = model.compat?.supportsServerCompaction { return explicit }
         let base = baseURL ?? (model.baseURL.isEmpty ? "https://api.anthropic.com" : model.baseURL)

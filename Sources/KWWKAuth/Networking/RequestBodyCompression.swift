@@ -154,16 +154,29 @@ public enum RequestBodyCompression {
             if lower == "content-encoding" {
                 return false
             }
+            // Byte-range uploads (such as GCS resumable PUTs) and integrity-
+            // hashed bodies bind the exact wire byte length/digest; gzipping
+            // changes the wire payload and causes HTTP 400 mismatches.
+            if lower == "content-range" || lower == "content-md5" {
+                return false
+            }
             // Body-signed protocols invalidate their signature if the body
             // bytes change after signing:
             // - AWS SigV4 (e.g. Bedrock) signs the request body SHA-256.
+            // - Google SigV4 (GCS XML API) signs `x-goog-content-sha256`.
             // - Qoder COSY signs an MD5 over the wire body.
-            if lower == "x-amz-date" || lower == "x-amz-content-sha256" || lower == "cosy-key" {
+            if lower == "x-amz-date"
+                || lower == "x-amz-content-sha256"
+                || lower == "x-goog-date"
+                || lower == "x-goog-content-sha256"
+                || lower == "cosy-key"
+            {
                 return false
             }
             if lower == "authorization" {
                 let trimmed = value.trimmingCharacters(in: .whitespaces)
                 if trimmed.uppercased().hasPrefix("AWS4-HMAC-SHA256")
+                    || trimmed.uppercased().hasPrefix("GOOG4-HMAC-SHA256")
                     || trimmed.hasPrefix("Bearer COSY.") {
                     return false
                 }

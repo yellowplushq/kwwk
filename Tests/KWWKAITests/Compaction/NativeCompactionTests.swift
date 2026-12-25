@@ -572,11 +572,107 @@ struct NativeCompactionTests {
         let bodyString = String(decoding: try #require(request.body), as: UTF8.self)
         #expect(!bodyString.contains("cache_control"))
     }
+
+    @Test("Anthropic native compaction replay omits duplicate <history> and wrapper while preserving ledgers")
+    func anthropicNativeCompactionReplayOmitsDuplicateHistory() throws {
+        let nativeText = "Detailed native provider summary of earlier work."
+        let recapWithLedgers = """
+        <previous-session-summary>
+        <kwwk-compaction version="2">
+        <history>
+        Detailed native provider summary of earlier work.
+        </history>
+        <file-operations>
+        read: Sources/App.swift
+        </file-operations>
+        </kwwk-compaction>
+        </previous-session-summary>
+
+        <running-background-tasks>
+        - task-1: building app
+        </running-background-tasks>
+        """
+        var withLedgers = UserMessage(text: recapWithLedgers, source: .compaction)
+        withLedgers.nativeCompaction = NativeCompactionPayload(
+            model: Self.claude,
+            items: [["type": "compaction", "content": .string(nativeText), "encrypted_content": "signed"]]
+        )
+
+        let encodedWithLedgers = try AnthropicProvider.encodeBody(
+            model: Self.claude,
+            context: Context(messages: [.user(withLedgers), .user(UserMessage(text: "continue"))]),
+            options: nil
+        )
+        let bodyWithLedgers = try JSONDecoder().decode([String: JSONValue].self, from: encodedWithLedgers)
+        let firstMsg = try #require(bodyWithLedgers["messages"]?.arrayValue?.first)
+        let blocks = try #require(firstMsg["content"]?.arrayValue)
+        #expect(blocks.count == 2)
+        #expect(blocks[0]["type"] == .string("compaction"))
+        #expect(blocks[0]["content"] == .string(nativeText))
+        let supplemental = try #require(blocks[1]["text"]?.stringValue)
+        #expect(supplemental.contains("<file-operations>"))
+        #expect(supplemental.contains("read: Sources/App.swift"))
+        #expect(supplemental.contains("<running-background-tasks>"))
+        #expect(supplemental.contains("task-1: building app"))
+        #expect(!supplemental.contains("<history>"))
+        #expect(!supplemental.contains("<kwwk-compaction"))
+        #expect(!supplemental.contains(nativeText))
+
+        // History-only canonical envelope emits only the native compaction block (no duplicate text block).
+        let historyOnlyRecap = """
+        <previous-session-summary>
+        <kwwk-compaction version="2">
+        <history>
+        Detailed native provider summary of earlier work.
+        </history>
+        </kwwk-compaction>
+        </previous-session-summary>
+        """
+        var historyOnly = UserMessage(text: historyOnlyRecap, source: .compaction)
+        historyOnly.nativeCompaction = withLedgers.nativeCompaction
+        let encodedHistoryOnly = try AnthropicProvider.encodeBody(
+            model: Self.claude,
+            context: Context(messages: [.user(historyOnly), .user(UserMessage(text: "continue"))]),
+            options: nil
+        )
+        let bodyHistoryOnly = try JSONDecoder().decode([String: JSONValue].self, from: encodedHistoryOnly)
+        let historyOnlyBlocks = try #require(bodyHistoryOnly["messages"]?.arrayValue?.first?["content"]?.arrayValue)
+        #expect(historyOnlyBlocks.count == 1)
+        #expect(historyOnlyBlocks[0]["type"] == .string("compaction"))
+    }
+
+    @Test("NativeCompactionProvider.supportsNativeCompaction reflects actual host and model capability")
+    func supportsNativeCompactionReportsActualCapability() {
+        let anthropic = AnthropicProvider(client: StubSSEClient(body: "{}"))
+        #expect(anthropic.supportsNativeCompaction(for: Self.claude))
+        let kimi = Model(
+            id: "kimi-for-coding",
+            api: "anthropic-messages",
+            provider: "kimi-coding",
+            baseURL: "https://api.kimi.com/coding"
+        )
+        #expect(!anthropic.supportsNativeCompaction(for: kimi))
+
+        let responses = OpenAIResponsesProvider(client: StubSSEClient(body: "{}"))
+        #expect(responses.supportsNativeCompaction(for: Self.codex))
+        let fireworks = Model(
+            id: "deepseek-v4p1-flash",
+            api: "openai-responses",
+            provider: "custom",
+            baseURL: "https://api.fireworks.ai/inference/v1"
+        )
+        #expect(!responses.supportsNativeCompaction(for: fireworks))
+    }
 }
 
 private extension JSONValue {
     var arrayValue: [JSONValue]? {
         if case .array(let values) = self { return values }
+        return nil
+    }
+
+    var stringValue: String? {
+        if case .string(let value) = self { return value }
         return nil
     }
 }
