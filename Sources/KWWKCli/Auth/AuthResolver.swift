@@ -229,6 +229,16 @@ func resolveEnvAuth(
             )
         }
         guard let key = EnvAPIKeys.apiKey(for: provider, env: environment), !key.isEmpty else { continue }
+        // Nexus's two wires have different bases, which a `/model` pick
+        // between them would mix up on the flat env providers below.
+        if provider == FireworksNexus.providerId {
+            let resolved = await registerFireworksNexus(apiKey: key, modelOverride: forcedId)
+            return ResolvedAuth(
+                model: resolved.model,
+                modelLabel: resolved.modelLabel + " (env)",
+                authResolver: resolved.authResolver
+            )
+        }
         guard let model = pickEnvModel(provider: provider, id: forcedId) else { continue }
         guard await registerEnvProviders(for: provider, apiKey: key) else { continue }
         let label = "\(model.id) · \(EnvAPIKeys.displayName(for: provider)) (env)"

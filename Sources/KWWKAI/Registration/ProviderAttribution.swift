@@ -35,6 +35,7 @@ public enum ProviderAttribution {
         "deepseek": "DeepSeek",
         "devin": "Devin",
         "fireworks": "Fireworks",
+        "fireworks-nexus": "Fireworks Nexus",
         "github-copilot": "GitHub Copilot",
         "google": "Google Gemini",
         "google-ai-ultra": "Google AI Ultra plan",

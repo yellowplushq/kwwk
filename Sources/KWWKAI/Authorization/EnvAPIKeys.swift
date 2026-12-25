@@ -38,6 +38,7 @@ public enum EnvAPIKeys {
         "moonshotai-cn": ["MOONSHOT_API_KEY"],
         "huggingface": ["HF_TOKEN"],
         "fireworks": ["FIREWORKS_API_KEY"],
+        "fireworks-nexus": ["FIREWORKS_NEXUS_API_KEY"],
         "together": ["TOGETHER_API_KEY"],
         "opencode": ["OPENCODE_API_KEY"],
         "opencode-go": ["OPENCODE_API_KEY"],
@@ -61,7 +62,7 @@ public enum EnvAPIKeys {
     public static let scanPriority: [String] = [
         "anthropic", "openai", "google",
         "openrouter", "deepseek", "groq", "xai", "cerebras", "together",
-        "fireworks", "moonshotai", "kimi-coding", "zai", "mistral",
+        "fireworks-nexus", "fireworks", "moonshotai", "kimi-coding", "zai", "mistral",
         "minimax", "nvidia", "huggingface", "vercel-ai-gateway",
         "opencode", "ant-ling",
     ]

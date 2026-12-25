@@ -167,6 +167,12 @@ public func registerStored(
         return try await registerOpenAICompatible(manager: manager, creds: creds, modelOverride: modelOverride)
     case "google-api-key":
         return await registerGoogleAPIKey(manager: manager, creds: creds, modelOverride: modelOverride)
+    case FireworksNexus.providerId:
+        return await registerFireworksNexus(
+            modelOverride: modelOverride,
+            defaultModel: stringExtra(creds, "defaultModel"),
+            authResolver: manager.apiKeyResolver(for: FireworksNexus.providerId, scheme: .bearer)
+        )
     case "openrouter":
         return await registerOpenRouter(manager: manager, creds: creds, modelOverride: modelOverride)
     case "github-copilot":

@@ -20,6 +20,7 @@ struct ProviderDirectoryTests {
         ("openai-compatible", "openai-compatible", "openai-compatible", "OpenAI-compatible", "OpenAI-compatible endpoint"),
         ("google-api-key", "google", "google", "Google AI Studio", "Google AI Studio API key"),
         ("openrouter", "openrouter", "openrouter", "OpenRouter", "OpenRouter API key"),
+        ("fireworks-nexus", "fireworks-nexus", "fireworks-nexus", "Fireworks Nexus", "Fireworks Nexus API key"),
         ("github-copilot", "github-copilot", "github-copilot", "GitHub Copilot", nil),
         ("cursor", "cursor", "cursor", "Cursor", nil),
         ("devin", "devin", "devin", "Devin", nil),

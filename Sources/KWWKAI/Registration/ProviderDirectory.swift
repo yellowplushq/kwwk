@@ -115,6 +115,13 @@ package let builtInProviderDirectory: [ProviderDescriptor] = [
         formTitle: "OpenRouter API key"
     ),
     ProviderDescriptor(
+        storeId: FireworksNexus.providerId,
+        scope: FireworksNexus.providerId,
+        catalogKey: FireworksNexus.providerId,
+        displayName: FireworksNexus.displayName,
+        formTitle: "Fireworks Nexus API key"
+    ),
+    ProviderDescriptor(
         storeId: "github-copilot",
         scope: "github-copilot",
         catalogKey: "github-copilot",

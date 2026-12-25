@@ -220,6 +220,29 @@ let loginProviders: [LoginEntry] = [
         )
     ),
     LoginEntry(
+        id: FireworksNexus.providerId,
+        display: "Fireworks Nexus API key (fireworks.ai Nexus subscription)",
+        flow: .apiKey(
+            fields: [
+                APIKeyFormField(
+                    key: "apiKey",
+                    label: "API key",
+                    hint: "from nexus.fireworks.ai/settings/api-keys",
+                    placeholder: "fw_…",
+                    required: true
+                ),
+                APIKeyFormField(
+                    key: "defaultModel",
+                    label: "Default model id",
+                    hint: "(optional)",
+                    placeholder: FireworksNexus.defaultModelId,
+                    required: false
+                ),
+            ],
+            extrasKeys: ["defaultModel"]
+        )
+    ),
+    LoginEntry(
         id: "opencode-go",
         display: "OpenCode Go API key (opencode.ai Go subscription)",
         flow: .apiKey(

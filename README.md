@@ -769,6 +769,12 @@ key never changes a running session's. An exported `OPENCODE_API_KEY` serves
 both plans and is read as Zen unless the model names the plan:
 `kwwk --model opencode-go/glm-5.3`.
 
+Fireworks Nexus (`fireworks-nexus`), the coding subscription, takes a key of
+its own from nexus.fireworks.ai: log in with `/login` or export
+`FIREWORKS_NEXUS_API_KEY`. It starts on `auto`, which picks a model for each
+turn, and serves the same open models as `fireworks`, by full or short id:
+`kwwk --model fireworks-nexus/glm-5p3`.
+
 ### Updating the model catalog
 
 There are three bundled catalogs, and a sync should regenerate ALL of
