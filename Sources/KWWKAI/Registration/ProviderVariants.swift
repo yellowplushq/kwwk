@@ -468,7 +468,6 @@ struct CopilotRequestHeadersProvider: APIProvider, APIProviderSessionLifecycle, 
     let base: any APIProvider
 
     var api: String { base.api }
-    var wrappedProvider: (any APIProvider)? { base }
 
     func stream(model: Model, context: Context, options: StreamOptions?) -> AssistantMessageStream {
         var stamped = options ?? StreamOptions()

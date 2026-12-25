@@ -5,12 +5,7 @@ import Foundation
 /// errors via stream events (never via thrown errors).
 public protocol APIProvider: Sendable {
     var api: String { get }
-    var wrappedProvider: (any APIProvider)? { get }
     func stream(model: Model, context: Context, options: StreamOptions?) -> AssistantMessageStream
-}
-
-public extension APIProvider {
-    var wrappedProvider: (any APIProvider)? { nil }
 }
 
 /// Optional provider lifecycle hook for resources keyed by

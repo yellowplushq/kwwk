@@ -1,4 +1,3 @@
-import Foundation
 import KWWKAI
 import Testing
 @testable import KWWKAgent
@@ -1596,83 +1595,6 @@ struct AgentContextCompactorTests {
             #expect(!userTexts.contains(where: { $0.contains("redacted goal continuation") }))
         }
         await APIRegistry.shared.unregisterScope(customModel.provider)
-    }
-
-    @Test("isAnthropicMessagesModel unwraps 1-deep, 2-deep, non-Anthropic, and cyclic wrappers and Agent skips compactNative")
-    func wrappedAnthropicProviderDetection() async throws {
-        struct ForwardingProvider: APIProvider {
-            let api: String
-            let inner: any APIProvider
-            var wrappedProvider: (any APIProvider)? { inner }
-            func stream(model: Model, context: Context, options: StreamOptions?) -> AssistantMessageStream {
-                inner.stream(model: model, context: context, options: options)
-            }
-        }
-        final class CyclicProvider: APIProvider, @unchecked Sendable {
-            let api: String
-            var next: (any APIProvider)?
-            init(api: String) { self.api = api }
-            var wrappedProvider: (any APIProvider)? { next }
-            func stream(model: Model, context: Context, options: StreamOptions?) -> AssistantMessageStream {
-                fatalError("unused in detection test")
-            }
-        }
-
-        let registry = APIRegistry()
-        let baseAnthropic = AnthropicProvider(api: "anthropic-messages-custom", defaultAPIKey: "k")
-        let oneDeep = ForwardingProvider(api: "anthropic-messages-one", inner: baseAnthropic)
-        let twoDeep = ForwardingProvider(api: "anthropic-messages-two", inner: oneDeep)
-        let nonAnthropic = ForwardingProvider(
-            api: "openai-custom",
-            inner: OpenAICompletionsProvider(api: "openai-custom", defaultAPIKey: "k")
-        )
-        let cycleA = CyclicProvider(api: "cyclic-api")
-        let cycleB = CyclicProvider(api: "cyclic-api")
-        cycleA.next = cycleB
-        cycleB.next = cycleA
-
-        await registry.register(oneDeep, scope: "wrap-1")
-        await registry.register(twoDeep, scope: "wrap-2")
-        await registry.register(nonAnthropic, scope: "wrap-non")
-        await registry.register(cycleA, scope: "wrap-cycle")
-
-        let model1 = Model(id: "claude-opus-5-6", api: "anthropic-messages-one", provider: "wrap-1")
-        let model2 = Model(id: "claude-opus-5-6", api: "anthropic-messages-two", provider: "wrap-2")
-        let modelNon = Model(id: "gpt-5", api: "openai-custom", provider: "wrap-non")
-        let modelCycle = Model(id: "cycle", api: "cyclic-api", provider: "wrap-cycle")
-
-        #expect(await ContextCompactionPipeline.isAnthropicMessagesModel(model1, registry: registry))
-        #expect(await ContextCompactionPipeline.isAnthropicMessagesModel(model2, registry: registry))
-        #expect(!(await ContextCompactionPipeline.isAnthropicMessagesModel(modelNon, registry: registry)))
-        #expect(!(await ContextCompactionPipeline.isAnthropicMessagesModel(modelCycle, registry: registry)))
-
-        // Built-in request wrappers (OpenCode / Copilot) expose wrappedProvider.
-        let openCodeAnthropic = ProviderVariants.openCodeProviders(plan: .zen, apiKey: "k")
-            .first(where: { $0.api == "anthropic-messages" })
-        #expect(openCodeAnthropic?.wrappedProvider is AnthropicProvider)
-        let copilotAnthropic = ProviderVariants.githubCopilotProviders()
-            .first(where: { $0.api == "anthropic-messages" })
-        #expect(copilotAnthropic?.wrappedProvider is AnthropicProvider)
-
-        // Agent.resolvedCompactionConfig must not inject compactNative on a
-        // wrapped suffixed AnthropicProvider registered in APIRegistry.shared.
-        let sharedScope = "wrapped-anthropic-agent-\(UUID().uuidString)"
-        let suffixedAPI = "anthropic-messages-wrapped-\(UUID().uuidString)"
-        let sharedWrapped = ForwardingProvider(
-            api: suffixedAPI,
-            inner: AnthropicProvider(api: suffixedAPI, defaultAPIKey: "k")
-        )
-        let sharedModel = Model(id: "claude-opus-5-6", api: suffixedAPI, provider: sharedScope)
-        await APIRegistry.shared.register(sharedWrapped, scope: sharedScope)
-        let agent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(model: sharedModel)
-        ))
-        let resolvedConfig = await agent.resolvedCompactionConfig(
-            AgentContextCompactionConfig(),
-            for: sharedModel
-        )
-        await APIRegistry.shared.unregisterScope(sharedScope)
-        #expect(resolvedConfig.nativeCompaction == nil)
     }
 
     private func text(from message: Message?) -> String {
