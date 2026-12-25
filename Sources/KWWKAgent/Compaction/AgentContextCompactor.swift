@@ -198,18 +198,16 @@ public enum AgentContextCompactor {
     ) async -> AgentContextCompactionAttempt {
         // Deferred tools loaded but not called since the previous compaction
         // leave with the history that loaded them; `tool_search` finds them
-        // again. Do NOT mutate `context.tools` or append `toolsRemoved` before
-        // compaction runs: warm-cache compaction must keep the live tool list
-        // byte-identical to preserve the provider prompt cache. Instead, pass
-        // `unload` so only the post-compaction re-declared tool set drops them,
-        // and unload from the catalog once the compaction is applied.
+        // again. Pass `unload` so only the post-compaction re-declared tool
+        // set drops them without mutating the pre-compaction context, and
+        // unload them from the catalog once the compaction is applied.
         let catalog = agent.state.toolCatalog
         let unload = catalog?.unusedLoadedTools(in: context.messages) ?? []
         var onVerbose: (@Sendable (VerboseEvent) async -> Void)?
         if agent.state.verboseEnabled { onVerbose = { @Sendable event in await agent.emitVerbose(event) } }
         let usageCollector = CompactionUsageCollector(onVerbose: onVerbose)
         defer { agent.noteCompactionUsage(usageCollector.usage) }
-        let baseConfig = await agent.resolvedCompactionConfig(config, for: model)
+        let baseConfig = agent.resolvedCompactionConfig(config)
         var primaryConfig = baseConfig
         if let maxTokensOverride = agent.compaction?.summaryMaxTokens, maxTokensOverride > 0 {
             primaryConfig.summaryMaxTokens = maxTokensOverride
@@ -229,10 +227,6 @@ public enum AgentContextCompactor {
                 respectMinimumMessages: respectMinimumMessages,
                 summaryReasoning: agent.summaryReasoning(for: summaryModel),
                 toolsToUnload: unload,
-                thinkingBudgets: agent.thinkingBudgets,
-                serviceTier: agent.state.serviceTier,
-                toolChoice: agent.toolChoice,
-                parallelToolCalls: agent.parallelToolCalls,
                 authResolver: agent.authResolver,
                 transformContext: agent.transformContext,
                 convertToLlm: agent.convertToLlm,
@@ -270,10 +264,6 @@ public enum AgentContextCompactor {
                 respectMinimumMessages: respectMinimumMessages,
                 summaryReasoning: agent.summaryReasoning(for: model, policy: .inherit),
                 toolsToUnload: unload,
-                thinkingBudgets: agent.thinkingBudgets,
-                serviceTier: agent.state.serviceTier,
-                toolChoice: agent.toolChoice,
-                parallelToolCalls: agent.parallelToolCalls,
                 authResolver: agent.authResolver,
                 transformContext: agent.transformContext,
                 convertToLlm: agent.convertToLlm,
@@ -461,10 +451,6 @@ public enum AgentContextCompactor {
         respectMinimumMessages: Bool = true,
         summaryReasoning: ReasoningLevel? = nil,
         toolsToUnload: Set<String> = [],
-        thinkingBudgets: ThinkingBudgets? = nil,
-        serviceTier: ServiceTier? = nil,
-        toolChoice: ToolChoice? = nil,
-        parallelToolCalls: Bool? = nil,
         authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)? = nil,
         transformContext: TransformContextHook? = nil,
         convertToLlm: ConvertToLlmHook? = nil,
@@ -497,10 +483,6 @@ public enum AgentContextCompactor {
                     targetTokens: targetTokens,
                     summaryReasoning: summaryReasoning,
                     toolsToUnload: toolsToUnload,
-                    thinkingBudgets: thinkingBudgets,
-                    serviceTier: serviceTier,
-                    toolChoice: toolChoice,
-                    parallelToolCalls: parallelToolCalls,
                     authResolver: authResolver,
                     transformContext: transformContext,
                     convertToLlm: convertToLlm,

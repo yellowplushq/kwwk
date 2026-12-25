@@ -4,9 +4,7 @@ import KWWKAI
 struct ContextCompactionPipelineRequest: Sendable {
     let context: AgentContext
     /// Unmodified live context (including inline `SystemMessage` tool
-    /// declarations and the live tool list) for cache-safe forked compaction
-    /// and Anthropic native compaction so the request prefix matches the
-    /// preceding live turn byte-for-byte.
+    /// declarations and the live tool list) for Anthropic native compaction.
     let liveContext: AgentContext
     let reservedMessages: [Message]
     /// Live conversation model. Retention and post-compaction measurements
@@ -22,12 +20,8 @@ struct ContextCompactionPipelineRequest: Sendable {
     /// `CompactionSummaryRequest.reasoning`.
     let summaryReasoning: ReasoningLevel?
     /// Unused deferred tools to drop from the post-compaction tool declaration
-    /// without mutating the pre-compaction request's cached tool prefix.
+    /// without mutating the pre-compaction context.
     let toolsToUnload: Set<String>
-    let thinkingBudgets: ThinkingBudgets?
-    let serviceTier: ServiceTier?
-    let toolChoice: ToolChoice?
-    let parallelToolCalls: Bool?
     let authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?
     let transformContext: TransformContextHook?
     let convertToLlm: ConvertToLlmHook?
@@ -46,10 +40,6 @@ struct ContextCompactionPipelineRequest: Sendable {
         targetTokens: Int?,
         summaryReasoning: ReasoningLevel?,
         toolsToUnload: Set<String> = [],
-        thinkingBudgets: ThinkingBudgets? = nil,
-        serviceTier: ServiceTier? = nil,
-        toolChoice: ToolChoice? = nil,
-        parallelToolCalls: Bool? = nil,
         authResolver: (@Sendable (Model, String?) async throws -> ResolvedProviderAuth?)?,
         transformContext: TransformContextHook?,
         convertToLlm: ConvertToLlmHook?,
@@ -67,10 +57,6 @@ struct ContextCompactionPipelineRequest: Sendable {
         self.targetTokens = targetTokens
         self.summaryReasoning = summaryReasoning
         self.toolsToUnload = toolsToUnload
-        self.thinkingBudgets = thinkingBudgets
-        self.serviceTier = serviceTier
-        self.toolChoice = toolChoice
-        self.parallelToolCalls = parallelToolCalls
         self.authResolver = authResolver
         self.transformContext = transformContext
         self.convertToLlm = convertToLlm
@@ -109,10 +95,6 @@ enum ContextCompactionPipeline {
             targetTokens: request.targetTokens,
             summaryReasoning: request.summaryReasoning,
             toolsToUnload: request.toolsToUnload,
-            thinkingBudgets: request.thinkingBudgets,
-            serviceTier: request.serviceTier,
-            toolChoice: request.toolChoice,
-            parallelToolCalls: request.parallelToolCalls,
             authResolver: request.authResolver,
             transformContext: request.transformContext,
             convertToLlm: request.convertToLlm,
@@ -202,13 +184,6 @@ enum ContextCompactionPipeline {
             previousCut = plan.firstKeptMessageIndex
 
             do {
-                if !nativeFailed, let forked = try await forkedAnthropicReplacement(
-                    plan: plan,
-                    request: request,
-                    recapTokenBudget: recapTokenBudget
-                ) {
-                    return forked
-                }
                 if !nativeFailed, let native = try await nativeReplacement(plan: plan, request: request,
                                                                            recapTokenBudget: recapTokenBudget) {
                     return native
@@ -341,160 +316,6 @@ enum ContextCompactionPipeline {
     ) async -> Bool {
         if model.api == "anthropic-messages" { return true }
         return await registry.provider(scope: model.provider, api: model.api) is AnthropicProvider
-    }
-
-    /// Cache-safe forked compaction for warm Anthropic sessions (modeled after
-    /// Claude Code's `runForkedAgent` / `CacheSafeParams` and `omp` cache-key
-    /// reuse).
-    ///
-    /// Anthropic's server-side `compact_20260112` pass alters the system layer
-    /// and strips prior thinking blocks, missing the 200k–300k live message
-    /// cache and billing a full `cache_creation` write on discarded history.
-    /// Instead, when the prompt cache is warm (`useNativeCompaction == true`)
-    /// and no custom `nativeCompaction` hook was injected, send a normal turn
-    /// sharing the byte-identical live `tools`, `systemPrompt`, `SystemMessage`
-    /// tool declarations, `messages` prefix, and thinking/tool options, with a
-    /// single appended user instruction and `cache_control` anchored on the
-    /// preceding user turn (`cacheControlOnPriorUserTurn = true`).
-    private static func forkedAnthropicReplacement(
-        plan: CompactionPlan,
-        request: ContextCompactionPipelineRequest,
-        recapTokenBudget: Int
-    ) async throws -> AgentContextCompactionResult? {
-        guard request.config.useNativeCompaction,
-              request.config.nativeCompaction == nil,
-              request.contextModel.id == request.summaryModel.id,
-              request.contextModel.api == request.summaryModel.api,
-              request.contextModel.provider == request.summaryModel.provider,
-              !request.liveContext.messages.isEmpty,
-              await isAnthropicMessagesModel(request.contextModel) else {
-            return nil
-        }
-
-        let promptMessage = Message.user(UserMessage(
-            text: forkedCompactionPrompt(
-                recentTailCount: plan.recentTail.count,
-                config: request.config
-            ),
-            timestamp: Timestamp.now()
-        ))
-
-        let outputReserve = CompactionSummaryGenerator.outputTokenReserve(
-            model: request.contextModel,
-            config: request.config
-        )
-        let projectedInput = measuredTokens(
-            context: request.liveContext,
-            appending: [promptMessage],
-            model: request.contextModel
-        )
-        guard projectedInput + outputReserve <= request.contextModel.contextWindow else {
-            // Already near/over the context window (e.g. overflow recovery):
-            // let the pruned chunked local summarizer reduce it instead.
-            return nil
-        }
-
-        var model = request.contextModel
-        let auth = try await request.authResolver?(model, request.sessionId)
-        if let base = auth?.baseURL, !base.isEmpty { model.baseURL = base }
-
-        var messages = request.liveContext.messages
-        if let transform = request.transformContext {
-            messages = await transform(messages, request.cancellation)
-        }
-        if let convert = request.convertToLlm {
-            messages = await convert(messages)
-        }
-        messages.append(promptMessage)
-
-        let declaredTools = TranscriptTools.hasSystemMessages(messages)
-            ? TranscriptTools.currentTools(in: messages)
-            : request.liveContext.tools.map { $0.toKWWKAITool() }
-        let context = Context(
-            systemPrompt: request.liveContext.systemPrompt,
-            messages: messages,
-            tools: declaredTools
-        )
-
-        let maxTokens: Int? = request.config.summaryMaxTokens > 0
-            ? min(recapTokenBudget, outputReserve)
-            : nil
-        var options = StreamOptions(
-            maxTokens: maxTokens,
-            apiKey: auth?.token,
-            cacheRetention: nil,
-            sessionId: request.sessionId,
-            metadata: auth?.metadata.isEmpty == false ? auth?.metadata : nil,
-            resolvedAuth: auth,
-            reasoning: request.summaryReasoning,
-            thinkingBudgets: request.thinkingBudgets,
-            cancellation: request.cancellation,
-            serviceTier: request.serviceTier,
-            toolChoice: request.toolChoice,
-            parallelToolCalls: request.parallelToolCalls
-        )
-        options.cacheControlOnPriorUserTurn = true
-
-        let streamRequest = request.stream ?? { model, context, options in
-            try await stream(model: model, context: context, options: options)
-        }
-        let result = try await request.config.summaryRetryPolicy.complete(
-            cancellation: request.cancellation
-        ) {
-            let response = try await streamRequest(model, context, options)
-            let message = await response.result()
-            CompactionUsageCollector.current?.add(message.usage)
-            return message
-        }
-        try checkCompactionCancellation(request.cancellation)
-        let summary = try CompactionSummaryGenerator.summaryText(from: result)
-
-        let replacement = await makeReplacement(
-            plan: plan,
-            historySummary: summary,
-            turnPrefixSummary: nil,
-            recapTokenBudget: recapTokenBudget,
-            request: request
-        )
-        let compacted = makeResult(
-            replacement: replacement.messages,
-            plan: plan,
-            hasRunningTasksLedger: replacement.hasRunningTasksLedger,
-            request: request
-        )
-        if let target = request.targetTokens, let after = compacted.tokensAfter, after > target {
-            return nil
-        }
-        return compacted
-    }
-
-    private static func forkedCompactionPrompt(
-        recentTailCount: Int,
-        config: AgentContextCompactionConfig
-    ) -> String {
-        """
-        [Context Compaction Request]
-        Stop the current task and write a durable working-state summary of the conversation above for continuation.
-        Do not continue the task, answer the user, or call any tools. Output ONLY the summary.
-        The final \(recentTailCount) transcript records will be retained verbatim after this summary; summarize only the history preceding that retained tail.
-
-        Use exactly these sections:
-        ## Goal
-        ## Constraints & Preferences
-        ## Progress
-        ### Done
-        ### In Progress
-        ### Blocked
-        ## Key Decisions
-        ## Next Steps
-        ## Critical Context
-        ## Additional Notes
-
-        Preserve exact paths, symbols, commands, errors, test outcomes, branch/worktree state,
-        user corrections, unresolved questions, and promises that still constrain the work.
-        Prefer current state and decisions over narration or hidden reasoning.
-        Target under \(max(1, config.summaryWordTarget)) words without dropping load-bearing facts.
-        """
     }
 
     private static func nativeReplacement(

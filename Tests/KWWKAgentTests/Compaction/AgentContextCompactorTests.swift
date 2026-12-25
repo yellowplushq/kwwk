@@ -1256,8 +1256,8 @@ struct AgentContextCompactorTests {
         #expect(text(from: fallbackAgent.state.messages.first).contains("Fallback summary succeeded"))
     }
 
-    @Test("Anthropic warm-cache compaction forks the live context byte-identically, defers tool unloading, and falls back on toolUse")
-    func anthropicForkedCacheSafeCompaction() async throws {
+    @Test("Anthropic models use native compact_20260112 (not forked compaction), defer tool unloading, and fall back to standard summarizer below 55k tokens")
+    func anthropicUsesNativeCompactionAndNeverForks() async throws {
         var compat = ModelCompat()
         compat.supportsMidConvoSystemMessages = true
         compat.supportsMidConvoToolChanges = true
@@ -1272,231 +1272,38 @@ struct AgentContextCompactorTests {
             compat: compat
         )
 
-        let coreTool = AgentTool(
-            name: "read",
-            label: "Read",
-            description: "Read a file",
-            parameters: ["type": "object", "properties": [:]],
-            execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
-        )
-        let unusedDeferredTool = AgentTool(
-            name: "mcp__extra__unused",
-            label: "Unused",
-            description: "Unused deferred tool",
-            parameters: ["type": "object", "properties": [:]],
-            execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
-        )
-
-        let catalog = ToolCatalog(owns: { $0.hasPrefix("mcp__") }, prepare: { _ in })
-        catalog.setTools([unusedDeferredTool])
-
-        let initialMessages: [Message] = [
-            .system(SystemMessage(toolsAdded: [coreTool.toKWWKAITool(), unusedDeferredTool.toKWWKAITool()])),
-            .user(UserMessage(text: "Investigate cache miss " + String(repeating: "context ", count: 200))),
-            .assistant(AssistantMessage(
-                content: [.toolCall(ToolCall(id: "c1", name: "read", arguments: [:]))],
-                api: claude.api,
-                provider: claude.provider,
-                model: claude.id,
-                stopReason: .toolUse
-            )),
-            .toolResult(ToolResultMessage(toolCallId: "c1", toolName: "read", content: [.text(TextContent(text: "file body"))])),
-            .assistant(AssistantMessage(
-                content: [.text(TextContent(text: "Analyzed the file."))],
-                api: claude.api,
-                provider: claude.provider,
-                model: claude.id
-            )),
-            .user(UserMessage(text: "Continue")),
-        ]
-
-        actor ForkCapture {
-            struct Call {
-                let systemPrompt: String?
-                let toolNames: [String]
-                let hasSystemToolDeclaration: Bool
-                let lastUserText: String?
-                let reasoning: ReasoningLevel?
-                let toolChoice: ToolChoice?
-                let parallelToolCalls: Bool?
-                let priorUserCacheAnchor: Bool
-                let cacheRetention: CacheRetention?
-            }
-            var calls: [Call] = []
-            func record(_ call: Call) { calls.append(call) }
-            func all() -> [Call] { calls }
-        }
-
-        // 1. Happy path: forked request preserves live systemPrompt, live tools (including unused deferred tool),
-        //    inline SystemMessage declarations, reasoning/toolChoice/parallelToolCalls, and sets cacheControlOnPriorUserTurn.
-        let capture = ForkCapture()
-        let agent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(
-                systemPrompt: "Live system prompt",
-                model: claude,
-                thinkingLevel: .high,
-                tools: [coreTool, unusedDeferredTool],
-                messages: initialMessages
-            ),
-            streamFn: { model, context, options in
-                let lastUserText: String? = {
-                    guard case .user(let u)? = context.messages.last,
-                          case .text(let t)? = u.content.first else { return nil }
-                    return t.text
-                }()
-                await capture.record(.init(
-                    systemPrompt: context.systemPrompt,
-                    toolNames: (context.tools ?? []).map(\.name),
-                    hasSystemToolDeclaration: context.messages.contains {
-                        if case .system = $0 { return true }
-                        return false
-                    },
-                    lastUserText: lastUserText,
-                    reasoning: options?.reasoning,
-                    toolChoice: options?.toolChoice,
-                    parallelToolCalls: options?.parallelToolCalls,
-                    priorUserCacheAnchor: options?.cacheControlOnPriorUserTurn == true,
-                    cacheRetention: options?.cacheRetention
-                ))
-                let pair = AssistantMessageStream.makeStream()
-                pair.continuation.end(AssistantMessage(
-                    content: [.text(TextContent(text: "## Goal\nCached summary"))],
-                    api: model.api,
-                    provider: model.provider,
-                    model: model.id,
-                    usage: Usage(input: 120, output: 80, cacheRead: 250_000, cacheWrite: 0, totalTokens: 250_200)
-                ))
-                return pair.stream
-            },
-            toolChoice: .auto,
-            parallelToolCalls: false
+        // 1. resolvedCompactionConfig attaches compactNative for standard Anthropic models
+        //    and suffixed AnthropicProvider routes when no custom stream was supplied.
+        let nonCustomStreamAgent = Agent(options: AgentOptions(
+            initialState: AgentInitialState(model: claude)
         ))
-        catalog.bind(to: agent)
-        catalog.restore(from: initialMessages)
+        let resolvedStandard = nonCustomStreamAgent.resolvedCompactionConfig(AgentContextCompactionConfig())
+        #expect(resolvedStandard.nativeCompaction != nil)
 
-        let outcome = await AgentContextCompactor.compactAgent(
-            agent: agent,
-            sessionId: "forked-anthropic-happy",
-            config: AgentContextCompactionConfig(keepRecentTokens: 40)
-        )
-        guard case .compacted = outcome else {
-            Issue.record("expected forked compaction to succeed: \(outcome)")
-            return
-        }
-        let calls = await capture.all()
-        #expect(calls.count == 1)
-        #expect(calls[0].systemPrompt == "Live system prompt")
-        #expect(calls[0].toolNames.contains("read"))
-        #expect(calls[0].toolNames.contains("mcp__extra__unused"))
-        #expect(calls[0].hasSystemToolDeclaration)
-        #expect(calls[0].lastUserText?.contains("[Context Compaction Request]") == true)
-        #expect(calls[0].lastUserText?.contains("Active Working Set") == false)
-        #expect(calls[0].reasoning == .high)
-        #expect(calls[0].toolChoice == .auto)
-        #expect(calls[0].parallelToolCalls == false)
-        #expect(calls[0].priorUserCacheAnchor)
-        #expect(calls[0].cacheRetention == nil)
-
-        // Post-compaction tool declaration drops the unused deferred tool while keeping core tools.
-        #expect(TranscriptTools.currentTools(in: agent.state.messages).map(\.name) == ["read"])
-        #expect(agent.takeCompactionUsage()?.cacheRead == 250_000)
-
-        // 2. Fallback path: if the forked turn attempts a tool call, fall back cleanly to local uncached summary.
-        let fallbackCapture = ForkCapture()
-        let fallbackAgent = Agent(options: AgentOptions(
-            initialState: AgentInitialState(
-                systemPrompt: "Live system prompt",
-                model: claude,
-                thinkingLevel: .high,
-                tools: [coreTool],
-                messages: initialMessages
-            ),
-            streamFn: { model, context, options in
-                let isForked = options?.cacheControlOnPriorUserTurn == true
-                await fallbackCapture.record(.init(
-                    systemPrompt: context.systemPrompt,
-                    toolNames: (context.tools ?? []).map(\.name),
-                    hasSystemToolDeclaration: false,
-                    lastUserText: nil,
-                    reasoning: options?.reasoning,
-                    toolChoice: options?.toolChoice,
-                    parallelToolCalls: options?.parallelToolCalls,
-                    priorUserCacheAnchor: isForked,
-                    cacheRetention: options?.cacheRetention
-                ))
-                let pair = AssistantMessageStream.makeStream()
-                if isForked {
-                    pair.continuation.end(AssistantMessage(
-                        content: [.toolCall(ToolCall(id: "bad_call", name: "read", arguments: [:]))],
-                        api: model.api,
-                        provider: model.provider,
-                        model: model.id,
-                        stopReason: .toolUse
-                    ))
-                } else {
-                    pair.continuation.end(AssistantMessage(
-                        content: [.text(TextContent(text: "## Goal\nLocal fallback summary"))],
-                        api: model.api,
-                        provider: model.provider,
-                        model: model.id
-                    ))
-                }
-                return pair.stream
-            }
-        ))
-
-        let fallbackOutcome = await AgentContextCompactor.compactAgent(
-            agent: fallbackAgent,
-            sessionId: "forked-anthropic-fallback",
-            config: AgentContextCompactionConfig(
-                keepRecentTokens: 40,
-                summaryRetryPolicy: .init(maxAttempts: 1, baseDelayMs: 0)
-            )
-        )
-        guard case .compacted = fallbackOutcome else {
-            Issue.record("expected fallback compaction to succeed: \(fallbackOutcome)")
-            return
-        }
-        let fbCalls = await fallbackCapture.all()
-        #expect(fbCalls.count == 2)
-        #expect(fbCalls[0].priorUserCacheAnchor)
-        #expect(!fbCalls[1].priorUserCacheAnchor)
-        #expect(fbCalls[1].cacheRetention == CacheRetention.none)
-    }
-
-    @Test("Anthropic forked compaction handles suffixed APIs, keeps goal continuations unredacted, and preserves declared tool set")
-    func anthropicForkedCompactionEdgeCases() async throws {
-        let customAPI = "airbuild-custom-forked-compaction-test"
+        let customAPI = "airbuild-custom-native-compaction-test"
         let customModel = Model(
             id: "claude-opus-5-6",
             name: "Claude Opus 5.6",
             api: customAPI,
-            provider: "airbuild-custom-forked-test",
+            provider: "airbuild-custom-native-test",
             reasoning: true,
             contextWindow: 400_000,
             maxTokens: 64_000,
-            compat: {
-                var c = ModelCompat()
-                c.supportsMidConvoSystemMessages = true
-                c.supportsMidConvoToolChanges = true
-                return c
-            }()
+            compat: compat
         )
-
         let registeredProvider = AnthropicProvider(api: customAPI, defaultAPIKey: "test-key")
         await APIRegistry.shared.register(registeredProvider, scope: customModel.provider)
         do {
-            // Verify Agent.resolvedCompactionConfig recognizes the suffixed AnthropicProvider
-            // and does not override nativeCompaction with compactNative.
-            let nonCustomStreamAgent = Agent(options: AgentOptions(
+            let suffixedAgent = Agent(options: AgentOptions(
                 initialState: AgentInitialState(model: customModel)
             ))
-            let resolvedConfig = await nonCustomStreamAgent.resolvedCompactionConfig(
-                AgentContextCompactionConfig(),
-                for: customModel
-            )
-            #expect(resolvedConfig.nativeCompaction == nil)
+            #expect(suffixedAgent.resolvedCompactionConfig(AgentContextCompactionConfig()).nativeCompaction != nil)
+            #expect(await ContextCompactionPipeline.isAnthropicMessagesModel(customModel))
 
+            // 2. Above the 55k token floor, Anthropic (including suffixed AnthropicProvider)
+            //    runs nativeReplacement (`compact_20260112`), never calls the live stream for
+            //    a forked turn, and defers unloading unused deferred tools until post-compaction
+            //    re-declaration.
             let coreTool = AgentTool(
                 name: "read",
                 label: "Read",
@@ -1504,71 +1311,62 @@ struct AgentContextCompactorTests {
                 parameters: ["type": "object", "properties": [:]],
                 execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
             )
-            let undeclaredLoadedTool = AgentTool(
-                name: "mcp__fresh__tool",
-                label: "Fresh",
-                description: "Loaded in live tools before SystemMessage declaration",
+            let unusedDeferredTool = AgentTool(
+                name: "mcp__extra__unused",
+                label: "Unused",
+                description: "Unused deferred tool",
                 parameters: ["type": "object", "properties": [:]],
                 execute: { _, _, _, _ in AgentToolResult(content: [.text(TextContent(text: "ok"))]) }
             )
-            let goalContinuationText = "\(goalContinuationMarker)\nContinue toward objective: ship release"
-            let messages: [Message] = [
-                .system(SystemMessage(toolsAdded: [coreTool.toKWWKAITool()])),
-                .user(UserMessage(text: "Initial task " + String(repeating: "detail ", count: 200))),
+            let catalog = ToolCatalog(owns: { $0.hasPrefix("mcp__") }, prepare: { _ in })
+            catalog.setTools([unusedDeferredTool])
+
+            let largeMessages: [Message] = [
+                .system(SystemMessage(toolsAdded: [coreTool.toKWWKAITool(), unusedDeferredTool.toKWWKAITool()])),
+                .user(UserMessage(text: String(repeating: "A", count: 240_000))),
                 .assistant(AssistantMessage(
-                    content: [.text(TextContent(text: "Step 1 done."))],
+                    content: [.toolCall(ToolCall(id: "c1", name: "read", arguments: [:]))],
+                    api: customModel.api,
+                    provider: customModel.provider,
+                    model: customModel.id,
+                    stopReason: .toolUse
+                )),
+                .toolResult(ToolResultMessage(toolCallId: "c1", toolName: "read", content: [.text(TextContent(text: "file body"))])),
+                .assistant(AssistantMessage(
+                    content: [.text(TextContent(text: "Analyzed the file."))],
                     api: customModel.api,
                     provider: customModel.provider,
                     model: customModel.id
                 )),
-                .user(UserMessage(text: goalContinuationText)),
-                .assistant(AssistantMessage(
-                    content: [.text(TextContent(text: "Step 2 done."))],
-                    api: customModel.api,
-                    provider: customModel.provider,
-                    model: customModel.id
-                )),
+                .user(UserMessage(text: "Continue")),
             ]
 
-            actor Capture {
-                var priorUserAnchor = false
-                var toolNames: [String] = []
-                var userTexts: [String] = []
-                var anchorsChanges = false
-                func record(context: Context, options: StreamOptions?) {
-                    priorUserAnchor = options?.cacheControlOnPriorUserTurn == true
-                    toolNames = (context.tools ?? []).map(\.name)
-                    userTexts = context.messages.compactMap { msg -> String? in
-                        guard case .user(let u) = msg,
-                              case .text(let t)? = u.content.first else { return nil }
-                        return t.text
-                    }
-                    anchorsChanges = TranscriptTools.resolve(
-                        messages: context.messages,
-                        tools: context.tools,
-                        supportsChanges: true,
-                        allowsNonAdditive: true
-                    ).anchorsChanges
+            actor NativeCapture {
+                var nativeCalls = 0
+                var streamCalls = 0
+                var receivedToolNames: [String] = []
+                func recordNative(tools: [Tool]?) {
+                    nativeCalls += 1
+                    receivedToolNames = (tools ?? []).map(\.name)
                 }
-                func snapshot() -> (Bool, [String], [String], Bool) {
-                    (priorUserAnchor, toolNames, userTexts, anchorsChanges)
-                }
+                func recordStream() { streamCalls += 1 }
+                func snapshot() -> (Int, Int, [String]) { (nativeCalls, streamCalls, receivedToolNames) }
             }
-            let capture = Capture()
+            let nativeCapture = NativeCapture()
 
-            let agent = Agent(options: AgentOptions(
+            let nativeAgent = Agent(options: AgentOptions(
                 initialState: AgentInitialState(
                     systemPrompt: "Live system prompt",
                     model: customModel,
                     thinkingLevel: .high,
-                    tools: [coreTool, undeclaredLoadedTool],
-                    messages: messages
+                    tools: [coreTool, unusedDeferredTool],
+                    messages: largeMessages
                 ),
-                streamFn: { model, context, options in
-                    await capture.record(context: context, options: options)
+                streamFn: { model, _, _ in
+                    await nativeCapture.recordStream()
                     let pair = AssistantMessageStream.makeStream()
                     pair.continuation.end(AssistantMessage(
-                        content: [.text(TextContent(text: "## Goal\nCached suffixed summary"))],
+                        content: [.text(TextContent(text: "## Goal\nUnexpected stream summary"))],
                         api: model.api,
                         provider: model.provider,
                         model: model.id
@@ -1576,23 +1374,130 @@ struct AgentContextCompactorTests {
                     return pair.stream
                 }
             ))
+            catalog.bind(to: nativeAgent)
+            catalog.restore(from: largeMessages)
 
-            let outcome = await AgentContextCompactor.compactAgent(
-                agent: agent,
-                sessionId: "forked-suffixed-anthropic",
-                config: AgentContextCompactionConfig(keepRecentTokens: 20)
+            let nativeConfig = AgentContextCompactionConfig(
+                keepRecentTokens: 40,
+                nativeCompaction: { model, context, _, _ in
+                    await nativeCapture.recordNative(tools: context.tools)
+                    return NativeCompactionResult(
+                        summary: "## Goal\nServer compact_20260112 summary",
+                        payload: NativeCompactionPayload(
+                            model: model,
+                            items: [["type": "compaction", "content": "## Goal\nServer compact_20260112 summary"]]
+                        ),
+                        usage: Usage(input: 60_000, output: 120, totalTokens: 60_120)
+                    )
+                }
             )
-            guard case .compacted = outcome else {
+            let nativeOutcome = await AgentContextCompactor.compactAgent(
+                agent: nativeAgent,
+                sessionId: "anthropic-native-happy",
+                config: nativeConfig
+            )
+            guard case .compacted = nativeOutcome else {
                 await APIRegistry.shared.unregisterScope(customModel.provider)
-                Issue.record("expected forked compaction for suffixed AnthropicProvider to succeed: \(outcome)")
+                Issue.record("expected native compaction to succeed: \(nativeOutcome)")
                 return
             }
-            let (priorUserAnchor, toolNames, userTexts, anchorsChanges) = await capture.snapshot()
-            #expect(priorUserAnchor)
-            #expect(toolNames == ["read"])
-            #expect(anchorsChanges)
-            #expect(userTexts.contains(goalContinuationText))
-            #expect(!userTexts.contains(where: { $0.contains("redacted goal continuation") }))
+            let (nativeCalls, streamCalls, receivedToolNames) = await nativeCapture.snapshot()
+            #expect(nativeCalls == 1)
+            #expect(streamCalls == 0)
+            #expect(receivedToolNames.contains("read"))
+            #expect(receivedToolNames.contains("mcp__extra__unused"))
+            // Post-compaction tool declaration drops the unused deferred tool while keeping core tools.
+            #expect(TranscriptTools.currentTools(in: nativeAgent.state.messages).map(\.name) == ["read"])
+            guard case .user(let recap)? = nativeAgent.state.messages.first else {
+                await APIRegistry.shared.unregisterScope(customModel.provider)
+                Issue.record("expected compaction recap")
+                return
+            }
+            #expect(recap.nativeCompaction != nil)
+            #expect(nativeAgent.takeCompactionUsage()?.input == 60_000)
+
+            // 3. Below the 55k token floor, Anthropic skips native compaction and uses
+            //    the standard uncached CompactionSummaryGenerator (never a forked live-context turn).
+            let smallMessages: [Message] = [
+                .user(UserMessage(text: "Short conversation " + String(repeating: "context ", count: 100))),
+                .assistant(AssistantMessage(
+                    content: [.text(TextContent(text: "Short answer 1."))],
+                    api: claude.api,
+                    provider: claude.provider,
+                    model: claude.id
+                )),
+                .user(UserMessage(text: "Follow up " + String(repeating: "detail ", count: 50))),
+                .assistant(AssistantMessage(
+                    content: [.text(TextContent(text: "Short answer 2."))],
+                    api: claude.api,
+                    provider: claude.provider,
+                    model: claude.id
+                )),
+                .user(UserMessage(text: "Continue")),
+            ]
+            actor SummaryCapture {
+                struct Call {
+                    let systemPrompt: String?
+                    let toolCount: Int
+                    let toolChoice: ToolChoice?
+                    let parallelToolCalls: Bool?
+                    let cacheRetention: CacheRetention?
+                }
+                var calls: [Call] = []
+                func record(_ call: Call) { calls.append(call) }
+                func all() -> [Call] { calls }
+            }
+            let summaryCapture = SummaryCapture()
+            let fallbackAgent = Agent(options: AgentOptions(
+                initialState: AgentInitialState(
+                    systemPrompt: "Live system prompt",
+                    model: claude,
+                    thinkingLevel: .high,
+                    tools: [coreTool],
+                    messages: smallMessages
+                ),
+                streamFn: { model, context, options in
+                    await summaryCapture.record(.init(
+                        systemPrompt: context.systemPrompt,
+                        toolCount: context.tools?.count ?? 0,
+                        toolChoice: options?.toolChoice,
+                        parallelToolCalls: options?.parallelToolCalls,
+                        cacheRetention: options?.cacheRetention
+                    ))
+                    let pair = AssistantMessageStream.makeStream()
+                    pair.continuation.end(AssistantMessage(
+                        content: [.text(TextContent(text: "## Goal\nStandard summarizer fallback"))],
+                        api: model.api,
+                        provider: model.provider,
+                        model: model.id
+                    ))
+                    return pair.stream
+                }
+            ))
+            let fallbackOutcome = await AgentContextCompactor.compactAgent(
+                agent: fallbackAgent,
+                sessionId: "anthropic-below-floor-summary",
+                config: AgentContextCompactionConfig(
+                    keepRecentTokens: 20,
+                    nativeCompaction: { _, _, _, _ in
+                        Issue.record("Native compaction must not run below 55k token floor")
+                        return nil
+                    }
+                )
+            )
+            guard case .compacted = fallbackOutcome else {
+                await APIRegistry.shared.unregisterScope(customModel.provider)
+                Issue.record("expected standard summarizer fallback to succeed: \(fallbackOutcome)")
+                return
+            }
+            let summaryCalls = await summaryCapture.all()
+            #expect(summaryCalls.count == 1)
+            #expect(summaryCalls[0].systemPrompt != "Live system prompt")
+            #expect(summaryCalls[0].systemPrompt?.contains("durable working-state summary") == true)
+            #expect(summaryCalls[0].toolCount == 0)
+            #expect(summaryCalls[0].toolChoice == ToolChoice.none)
+            #expect(summaryCalls[0].parallelToolCalls == false)
+            #expect(summaryCalls[0].cacheRetention == CacheRetention.none)
         }
         await APIRegistry.shared.unregisterScope(customModel.provider)
     }

@@ -1268,8 +1268,8 @@ struct SessionStoreTests {
                     model: initialModel,
                     messages: [userMsg("seed"), assistantMsg("reply")]
                 ),
-                streamFn: { model, _, options in
-                    let isCompaction = options?.cacheControlOnPriorUserTurn == true
+                streamFn: { model, context, _ in
+                    let isCompaction = context.systemPrompt?.contains("durable working-state summary") == true
                     let message = isCompaction
                         ? AssistantMessage(
                             content: [.text(TextContent(text: "## Goal\nSwitched model summary"))],

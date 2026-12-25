@@ -279,24 +279,7 @@ extension AnthropicProvider {
             messages = DeepSeekToolTurnReasoning.anthropicMessages(messages)
         }
         if let cc = cacheControl, !messages.isEmpty {
-            if options?.cacheControlOnPriorUserTurn == true {
-                // Forked cache-safe turns (e.g. warm-cache compaction) append an
-                // ephemeral user turn after the cached conversation prefix. Anchor
-                // the message breakpoint on the preceding user or system tool-change
-                // turn strictly before the final user turn — matching the live turn's
-                // exact breakpoint — so trailing `role: "system"` tool-change blocks
-                // do not shift the marker onto the ephemeral compaction prompt, and
-                // prior `role: "system"` breakpoints are preserved.
-                if let lastUserIndex = messages.lastIndex(where: { ($0["role"] as? String) == "user" }),
-                   let priorTurnIndex = messages[..<lastUserIndex].lastIndex(where: {
-                       let role = $0["role"] as? String
-                       return role == "user" || role == "system"
-                   }) {
-                    applyCacheControl(cc, toLastBlockOf: &messages[priorTurnIndex])
-                }
-            } else {
-                applyCacheControl(cc, toLastBlockOf: &messages[messages.count - 1])
-            }
+            applyCacheControl(cc, toLastBlockOf: &messages[messages.count - 1])
         }
         root["messages"] = messages
         return (try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys, .withoutEscapingSlashes]), sentSignatures)
