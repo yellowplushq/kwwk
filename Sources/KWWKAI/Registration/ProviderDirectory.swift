@@ -115,6 +115,13 @@ package let builtInProviderDirectory: [ProviderDescriptor] = [
         formTitle: "OpenRouter API key"
     ),
     ProviderDescriptor(
+        storeId: TrustedRouter.providerId,
+        scope: TrustedRouter.providerId,
+        catalogKey: TrustedRouter.providerId,
+        displayName: TrustedRouter.displayName,
+        formTitle: "TrustedRouter API key"
+    ),
+    ProviderDescriptor(
         storeId: FireworksNexus.providerId,
         scope: FireworksNexus.providerId,
         catalogKey: FireworksNexus.providerId,

@@ -5,8 +5,8 @@ A Swift-native coding agent with two faces:
 - **`kwwk`** — an interactive coding CLI (TUI) that drives your existing
   Anthropic, ChatGPT (Codex), GitHub Copilot, Cursor, Devin, Kimi For
   Coding, xAI Grok, Z.AI GLM Coding Plan, or OpenRouter account — or an API key
-  for Anthropic, OpenAI, Google (Gemini), OpenRouter, OpenCode (Go or Zen), or
-  any OpenAI-compatible endpoint.
+  for Anthropic, OpenAI, Google (Gemini), OpenRouter, TrustedRouter, OpenCode
+  (Go or Zen), or any OpenAI-compatible endpoint.
 - **`KWWKAgent` / `KWWKAI`** — the agent runtime underneath, exposed as
   SwiftPM libraries so you can embed it in your own app, build custom
   tools, or swap the LLM provider.
@@ -61,7 +61,8 @@ neither configured, kwwk starts logged out — launch it and run `/login`
 to sign in to a provider (browser sign-in for ChatGPT Codex, Copilot,
 Claude Code, Cursor, Devin, Kimi For Coding, xAI Grok, the Z.AI GLM Coding Plan,
 or OpenRouter; or an API key for Anthropic, OpenAI, Google (Gemini),
-OpenRouter, OpenCode Go or Zen, or any OpenAI-compatible endpoint).
+OpenRouter, TrustedRouter, OpenCode Go or Zen, or any OpenAI-compatible
+endpoint).
 
 Inside the TUI, `/help` lists slash commands (`/model`, `/thinking`,
 `/clear`, …). The agent ships with Bash, Read, Write, Edit, Grep, Find,
@@ -719,9 +720,9 @@ default, and `nil` means the value the provider name gives.
 
 | `ModelCompat` field | Controls | When `nil` |
 |---|---|---|
-| `maxImagesPerRequest` | Images per request; `stream()` replaces the oldest beyond it with a note | 90 for `anthropic`, `amazon-bedrock`, `openrouter`; 200 for `openai`, `openai-codex`, `chatgpt-codex`, `google`, `google-vertex`; otherwise 5 |
-| `omitsAutomaticOutputLimit` | Send an output-token limit only when `StreamOptions.maxTokens` is set | `true` for OpenRouter, else `false` |
-| `usesSmallAnswerReserve` | With no automatic limit, the agent reserves 15% of the window (at least 16,384 tokens, at most a quarter of a small window) instead of a quarter | `true` for OpenRouter, else `false` |
+| `maxImagesPerRequest` | Images per request; `stream()` replaces the oldest beyond it with a note | 90 for `anthropic`, `amazon-bedrock`, `openrouter`, `trustedrouter`; 200 for `openai`, `openai-codex`, `chatgpt-codex`, `google`, `google-vertex`; otherwise 5 |
+| `omitsAutomaticOutputLimit` | Send an output-token limit only when `StreamOptions.maxTokens` is set | `true` for OpenRouter and TrustedRouter, else `false` |
+| `usesSmallAnswerReserve` | With no automatic limit, the agent reserves 15% of the window (at least 16,384 tokens, at most a quarter of a small window) instead of a quarter | `true` for OpenRouter and TrustedRouter, else `false` |
 | `trustsReportedCost` | Chat completions: `usage.cost` is the turn's billed cost | `true` for OpenRouter, else `false` |
 | `maxToolCallIdLength` | Longest tool-call id sent; longer ones from another model are hashed | 40 for `openai`, else 64 |
 | `sendsPromptCacheKey` | Chat completions: send the session id as `prompt_cache_key` | Sent to `api.openai.com`, or with long cache retention |
@@ -774,6 +775,12 @@ its own from nexus.fireworks.ai: log in with `/login` or export
 `FIREWORKS_NEXUS_API_KEY`. It starts on `auto`, which picks a model for each
 turn, and serves the same open models as `fireworks`, by full or short id:
 `kwwk --model fireworks-nexus/glm-5p3`.
+
+TrustedRouter (`trustedrouter`) takes a key from
+[trustedrouter.com](https://trustedrouter.com/console/api-keys):
+log in with `/login` or export `TRUSTEDROUTER_API_KEY`. Its models are not
+bundled. kwwk reads the gateway's public list, without the key, at launch and
+when `/model` opens: `kwwk --model trustedrouter/anthropic/claude-sonnet-5`.
 
 ### Updating the model catalog
 

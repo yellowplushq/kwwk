@@ -42,6 +42,20 @@ struct ProviderAttributionTests {
         #expect(h?["HTTP-Referer"] == "https://kwwk.dev")
     }
 
+    @Test("TrustedRouter is told the app's name, by provider id or its own host, and nothing else")
+    func trustedRouterHeaders() {
+        #expect(ProviderAttribution.getProviderDisplayName("trustedrouter") == "TrustedRouter")
+        #expect(ProviderAttribution.attributionHeaders(provider: "trustedrouter") == ["X-Title": "kwwk"])
+        #expect(ProviderAttribution.attributionHeaders(
+            provider: "custom",
+            baseURL: "https://api.trustedrouter.com/v1"
+        ) == ["X-Title": "kwwk"])
+        #expect(ProviderAttribution.attributionHeaders(
+            provider: "custom",
+            baseURL: "https://api.trustedrouter.com.example/v1"
+        ) == nil)
+    }
+
     @Test("NVIDIA NIM billing origin header")
     func nvidiaHeaders() {
         let byId = ProviderAttribution.attributionHeaders(provider: "nvidia")

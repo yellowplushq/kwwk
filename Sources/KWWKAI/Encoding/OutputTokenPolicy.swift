@@ -83,18 +83,23 @@ public enum OutputTokenPolicy {
             || model.baseURL.lowercased().contains("openrouter.ai")
     }
 
+    /// OpenRouter, and TrustedRouter, which is planned for the same way.
+    private static func isRouter(_ model: Model) -> Bool {
+        isOpenRouter(model) || model.behaviorProvider == TrustedRouter.providerId
+    }
+
     /// Whether the automatic limit stays off the wire, so only an explicit
     /// `StreamOptions.maxTokens` is sent. `compat.omitsAutomaticOutputLimit`
-    /// when set, else OpenRouter's rule.
+    /// when set, else the routers' rule.
     public static func omitsAutomaticLimit(for model: Model) -> Bool {
-        model.compat?.omitsAutomaticOutputLimit ?? isOpenRouter(model)
+        model.compat?.omitsAutomaticOutputLimit ?? isRouter(model)
     }
 
     /// Whether a route with no automatic limit plans around the smaller
     /// answer reserve (15% of the window) rather than a quarter of it.
-    /// `compat.usesSmallAnswerReserve` when set, else OpenRouter's rule.
+    /// `compat.usesSmallAnswerReserve` when set, else the routers' rule.
     public static func usesSmallAnswerReserve(for model: Model) -> Bool {
-        model.compat?.usesSmallAnswerReserve ?? isOpenRouter(model)
+        model.compat?.usesSmallAnswerReserve ?? isRouter(model)
     }
 
     private static func usesOpenAIOutputPolicy(_ model: Model) -> Bool {

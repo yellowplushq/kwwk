@@ -145,23 +145,26 @@ public struct ModelCompat: Codable, Sendable, Hashable {
     public var behavesLikeProvider: String?
     /// Images one request may carry; `stream()` replaces the oldest beyond it
     /// with a text note. nil ⇒ by provider: 90 for `anthropic`,
-    /// `amazon-bedrock` and `openrouter`, 200 for `openai`, `openai-codex`,
-    /// `chatgpt-codex`, `google` and `google-vertex`, otherwise 5. Set it when
-    /// the endpoint behind an unlisted provider name takes more than 5.
+    /// `amazon-bedrock`, `openrouter` and `trustedrouter`, 200 for `openai`,
+    /// `openai-codex`, `chatgpt-codex`, `google` and `google-vertex`,
+    /// otherwise 5. Set it when the endpoint behind an unlisted provider name
+    /// takes more than 5.
     public var maxImagesPerRequest: Int?
     /// Leave the output-token field off the wire unless the caller passes
     /// `StreamOptions.maxTokens`, instead of sending the model's `maxTokens`
     /// as the automatic limit. nil ⇒ true for OpenRouter (provider
-    /// `openrouter` or an `openrouter.ai` base URL), false otherwise. Set it
-    /// for a relay whose upstreams reject or over-reserve a catalog-sized
-    /// limit. See `OutputTokenPolicy.omitsAutomaticLimit(for:)`.
+    /// `openrouter` or an `openrouter.ai` base URL) and for `trustedrouter`,
+    /// false otherwise. Set it for a relay whose upstreams reject or
+    /// over-reserve a catalog-sized limit. See
+    /// `OutputTokenPolicy.omitsAutomaticLimit(for:)`.
     public var omitsAutomaticOutputLimit: Bool?
     /// With no automatic output limit on the wire, plan the agent's context
     /// budget around a smaller answer reserve: 15% of the window, at least
     /// 16,384 tokens but never more than a quarter of a small window, rather
-    /// than a flat quarter of the window. nil ⇒ true for OpenRouter, false
-    /// otherwise. No effect while an automatic limit is sent: that limit is
-    /// the reserve. See `OutputTokenPolicy.usesSmallAnswerReserve(for:)`.
+    /// than a flat quarter of the window. nil ⇒ true for OpenRouter and
+    /// `trustedrouter`, false otherwise. No effect while an automatic limit is
+    /// sent: that limit is the reserve. See
+    /// `OutputTokenPolicy.usesSmallAnswerReserve(for:)`.
     public var usesSmallAnswerReserve: Bool?
     /// Chat completions: take the response's `usage.cost` (USD) as the billed
     /// cost of the turn, split across input/output/cache in the catalog's

@@ -107,6 +107,46 @@ struct CompactionModelCommandTests {
     }
 
     @MainActor
+    @Test("a TrustedRouter login idle since launch has its models listed when a picker opens",
+          arguments: ["model", "compact-model"])
+    func listsTrustedRouterModels(command: String) async {
+        await withSharedAPIRegistry {
+            defer { ModelsCatalog.unregister(provider: TrustedRouter.providerId) }
+            // A list read moments ago, so that the picker asks nobody.
+            TrustedRouter.listings.keep([TrustedRouter.row(id: "vendor/listed-live", name: "Listed Live")], for: "")
+            #expect(ModelsCatalog.model(provider: TrustedRouter.providerId, id: "vendor/listed-live") == nil)
+            let main = testModel(id: "main", provider: "main-provider")
+            let providers = SessionProviders([
+                ProviderSlot(
+                    storeId: "main-login",
+                    catalogProvider: "test-main-catalog",
+                    displayName: "Main Provider",
+                    template: main
+                ),
+                ProviderSlot(
+                    storeId: TrustedRouter.providerId,
+                    catalogProvider: TrustedRouter.providerId,
+                    displayName: TrustedRouter.displayName,
+                    template: TrustedRouter.model(id: TrustedRouter.defaultModelId)
+                ),
+            ])
+            let (ctx, harness) = makeContext(main: main, providers: providers)
+            let registry = SlashCommandRegistry()
+            registerBuiltinSlashCommands(registry)
+
+            await registry.find(command)?.handler(ctx, "")
+            ctx.modal.routeDown()
+            #expect((harness.modalLines ?? []).joined().contains("vendor/listed-live"))
+            ctx.modal.routeConfirm()
+
+            let picked = command == "model" ? ctx.agent.state.model : ctx.agent.compaction?.summaryModel
+            #expect(picked?.id == "vendor/listed-live")
+            #expect(picked?.provider == TrustedRouter.providerId)
+            #expect(picked?.baseURL == TrustedRouter.baseURL)
+        }
+    }
+
+    @MainActor
     @Test("logged-out picker points to login")
     func loggedOutPicker() async {
         let (ctx, harness) = makeContext(main: loggedOutModel)

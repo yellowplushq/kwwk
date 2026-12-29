@@ -220,6 +220,29 @@ let loginProviders: [LoginEntry] = [
         )
     ),
     LoginEntry(
+        id: TrustedRouter.providerId,
+        display: "TrustedRouter API key (trustedrouter.com)",
+        flow: .apiKey(
+            fields: [
+                APIKeyFormField(
+                    key: "apiKey",
+                    label: "API key",
+                    hint: "from trustedrouter.com/console/api-keys",
+                    placeholder: "sk-tr-…",
+                    required: true
+                ),
+                APIKeyFormField(
+                    key: "defaultModel",
+                    label: "Default model id",
+                    hint: "(optional)",
+                    placeholder: TrustedRouter.defaultModelId,
+                    required: false
+                ),
+            ],
+            extrasKeys: ["defaultModel"]
+        )
+    ),
+    LoginEntry(
         id: FireworksNexus.providerId,
         display: "Fireworks Nexus API key (fireworks.ai Nexus subscription)",
         flow: .apiKey(

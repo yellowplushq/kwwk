@@ -241,6 +241,10 @@ public enum ModelsCatalog {
         if out[RaccoonOAuth.providerId] == nil {
             out[RaccoonOAuth.providerId] = RaccoonModels.seed
         }
+        // TrustedRouter publishes its list; it is read live over this seed.
+        if out[TrustedRouter.providerId] == nil {
+            out[TrustedRouter.providerId] = TrustedRouter.seed
+        }
         // Kimi's two regions share model capabilities. Only the credential
         // scope and coding endpoint differ; keeping the China rows as the
         // source also lets subagents resolve overrides under the global site.

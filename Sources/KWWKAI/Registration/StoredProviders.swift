@@ -175,6 +175,13 @@ public func registerStored(
         )
     case "openrouter":
         return await registerOpenRouter(manager: manager, creds: creds, modelOverride: modelOverride)
+    case TrustedRouter.providerId:
+        return await registerTrustedRouter(
+            modelOverride: modelOverride,
+            defaultModel: stringExtra(creds, "defaultModel"),
+            listModels: primeToken,
+            authResolver: manager.apiKeyResolver(for: TrustedRouter.providerId, scheme: .bearer)
+        )
     case "github-copilot":
         return await registerGitHubCopilot(
             manager: manager,
