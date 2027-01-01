@@ -34,11 +34,11 @@ jobs:
           key: swiftpm-${{ matrix.os }}-${{ hashFiles('Package.resolved') }}
           restore-keys: swiftpm-${{ matrix.os }}-
       - name: swift build
-        run: swift build --product kwwk
+        run: swift build --build-tests
       - name: bundled resource self-test
         run: .build/debug/kwwk --self-test
       - name: swift test
-        run: swift test
+        run: swift test --skip-build
 
   build-linux:
     # 6.1 = the Package.swift tools-version floor; latest mirrors what
@@ -64,11 +64,11 @@ jobs:
       - name: install python3 (fake MCP servers in tests)
         run: apt-get update && apt-get install -y --no-install-recommends python3
       - name: swift build
-        run: swift build --product kwwk
+        run: swift build --build-tests
       - name: bundled resource self-test
         run: .build/debug/kwwk --self-test
       - name: swift test
-        run: swift test
+        run: swift test --skip-build
 
   build-linux-static:
     # The prebuilt Linux CLI: a fully static musl binary plus its resource

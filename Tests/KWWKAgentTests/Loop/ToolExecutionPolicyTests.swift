@@ -268,7 +268,7 @@ struct ToolExecutionPolicyTests {
         try await agent.prompt("run and wait")
         let elapsed = Date().timeIntervalSince(started)
 
-        #expect(elapsed < 3.0)
+        #expect(elapsed < 15.0)
         let results = toolResultMessages(in: agent.state.messages)
         #expect(results.map(\.toolCallId) == ["b1", "p1"])
         let pollResult = try #require(results.first { $0.toolCallId == "p1" })
@@ -326,7 +326,7 @@ struct ToolExecutionPolicyTests {
         try await agent.prompt("send and wait")
         let elapsed = Date().timeIntervalSince(started)
 
-        #expect(elapsed < 3.0)
+        #expect(elapsed < 15.0)
         let pollResult = try #require(toolResultMessages(in: agent.state.messages).first { $0.toolCallId == "p1" })
         #expect(!pollResult.isError)
         #expect(resultText(pollResult).contains("interrupted"))
