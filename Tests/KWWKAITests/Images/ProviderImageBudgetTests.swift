@@ -15,6 +15,7 @@ struct ProviderImageBudgetTests {
             "google": 200,
             "google-vertex": 200,
             "openrouter": 90,
+            "trustedrouter": 90,
         ]
 
         for (provider, expectedLimit) in expectedLimits {

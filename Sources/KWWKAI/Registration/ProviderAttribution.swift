@@ -63,6 +63,7 @@ public enum ProviderAttribution {
         "together": "Together AI",
         "trae": "Trae CN",
         "trae-intl": "Trae",
+        "trustedrouter": "TrustedRouter",
         "vercel-ai-gateway": "Vercel AI Gateway",
         "workbuddy": "WorkBuddy",
         "workbuddy-ai": "WorkBuddy AI",
@@ -86,6 +87,7 @@ public enum ProviderAttribution {
     // MARK: - Attribution headers
 
     private static let openRouterHost = "openrouter.ai"
+    private static let trustedRouterHost = "api.trustedrouter.com"
     private static let nvidiaNimHost = "integrate.api.nvidia.com"
     private static let cloudflareAPIHost = "api.cloudflare.com"
     private static let cloudflareAIGatewayHost = "gateway.ai.cloudflare.com"
@@ -98,6 +100,10 @@ public enum ProviderAttribution {
 
     private static func isOpenRouter(provider: String, baseURL: String) -> Bool {
         provider == "openrouter" || baseURL.contains(openRouterHost)
+    }
+
+    private static func isTrustedRouter(provider: String, baseURL: String) -> Bool {
+        provider == "trustedrouter" || matchesHost(baseURL, trustedRouterHost)
     }
 
     private static func isNvidiaNim(provider: String, baseURL: String) -> Bool {
@@ -131,6 +137,9 @@ public enum ProviderAttribution {
                 "X-OpenRouter-Title": "kwwk",
                 "X-OpenRouter-Categories": "cli-agent",
             ]
+        }
+        if isTrustedRouter(provider: provider, baseURL: baseURL) {
+            return ["X-Title": "kwwk"]
         }
         if isNvidiaNim(provider: provider, baseURL: baseURL) {
             return ["X-BILLING-INVOKE-ORIGIN": "kwwk"]

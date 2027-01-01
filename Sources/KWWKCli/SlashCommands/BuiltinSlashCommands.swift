@@ -186,6 +186,7 @@ private func handleModelCommand(_ ctx: SlashContext, _ args: String) async {
         return
     }
 
+    await refreshListedModels(selected: current, providers: ctx.sessionProviders)
     let choices = modelChoices(selected: current, providers: ctx.sessionProviders)
     if choices.models.isEmpty {
         ctx.notify(Style.error("  /model: no models available for the logged-in providers"))
@@ -272,6 +273,7 @@ private func handleCompactionModelCommand(_ ctx: SlashContext, _ args: String) a
         return
     }
 
+    await refreshListedModels(selected: selected, providers: ctx.sessionProviders)
     let choices = modelChoices(selected: selected, providers: ctx.sessionProviders)
     guard !choices.models.isEmpty else {
         ctx.notify(Style.error(
@@ -320,6 +322,15 @@ private struct ModelChoices {
     let groups: [String]
     let currentIndex: Int?
     let providerCount: Int
+}
+
+/// Read TrustedRouter's list before its models are shown: a login that was not
+/// the active one at launch has not read it yet.
+@MainActor
+private func refreshListedModels(selected: Model, providers: SessionProviders) async {
+    let listed = [selected.provider] + providers.slots.map(\.catalogProvider)
+    guard listed.contains(TrustedRouter.providerId) else { return }
+    await TrustedRouter.refreshCatalog()
 }
 
 /// Build routed model rows shared by `/model` and `/compact-model`. Every

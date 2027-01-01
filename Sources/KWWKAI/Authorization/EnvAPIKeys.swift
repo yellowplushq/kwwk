@@ -28,6 +28,7 @@ public enum EnvAPIKeys {
         "cerebras": ["CEREBRAS_API_KEY"],
         "xai": ["XAI_API_KEY"],
         "openrouter": ["OPENROUTER_API_KEY"],
+        "trustedrouter": ["TRUSTEDROUTER_API_KEY"],
         "vercel-ai-gateway": ["AI_GATEWAY_API_KEY"],
         "zai": ["ZAI_API_KEY"],
         "zai-coding-cn": ["ZAI_CODING_CN_API_KEY"],
@@ -61,7 +62,7 @@ public enum EnvAPIKeys {
     /// alphabetical order.
     public static let scanPriority: [String] = [
         "anthropic", "openai", "google",
-        "openrouter", "deepseek", "groq", "xai", "cerebras", "together",
+        "openrouter", "trustedrouter", "deepseek", "groq", "xai", "cerebras", "together",
         "fireworks-nexus", "fireworks", "moonshotai", "kimi-coding", "zai", "mistral",
         "minimax", "nvidia", "huggingface", "vercel-ai-gateway",
         "opencode", "ant-ling",

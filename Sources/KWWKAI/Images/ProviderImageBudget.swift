@@ -12,6 +12,7 @@ enum ProviderImageBudget {
         "google": 200,
         "google-vertex": 200,
         "openrouter": 90,
+        "trustedrouter": 90,
     ]
 
     private static let imageOmissionText = "[image omitted: provider image limit]"
