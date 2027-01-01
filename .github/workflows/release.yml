@@ -25,6 +25,11 @@ jobs:
       - name: Select Swift 6.1 toolchain
         if: startsWith(matrix.os, 'macos-15')
         run: sudo xcode-select --switch /Applications/Xcode_16.4.app/Contents/Developer
+      - uses: actions/cache@v5
+        with:
+          path: .build
+          key: swiftpm-release-${{ matrix.os }}-${{ hashFiles('Package.resolved') }}
+          restore-keys: swiftpm-release-${{ matrix.os }}-
       - name: Verify release build
         run: swift build -c release --product kwwk
       - name: Verify bundled resources
@@ -42,6 +47,23 @@ jobs:
       options: --dns 1.1.1.1 --dns 8.8.8.8
     steps:
       - uses: actions/checkout@v5
+      - id: toolchain
+        name: Detect Swift toolchain
+        run: |
+          toolchain="$(swift --version 2>&1 | sed -n 's/.*(\(swift-[0-9.]*-RELEASE\)).*/\1/p' | head -n1)"
+          test -n "$toolchain"
+          echo "id=${toolchain}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.swiftpm/swift-sdks
+            /root/.swiftpm/swift-sdks
+          key: swift-static-linux-sdk-${{ steps.toolchain.outputs.id }}-${{ runner.arch }}
+      - uses: actions/cache@v5
+        with:
+          path: .build
+          key: swiftpm-linux-static-${{ hashFiles('Package.resolved') }}
+          restore-keys: swiftpm-linux-static-
       - name: install curl and file (SDK download, static-link check)
         run: apt-get update && apt-get install -y --no-install-recommends curl ca-certificates file
       - name: build static binary
@@ -58,7 +80,7 @@ jobs:
 
   release:
     needs: [verify, linux-static]
-    runs-on: macos-15
+    runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
@@ -69,7 +91,7 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           url="https://github.com/${GITHUB_REPOSITORY}/archive/refs/tags/${tag}.tar.gz"
-          sha=$(curl -fsSL --retry 3 "$url" | shasum -a 256 | awk '{print $1}')
+          sha=$(curl -fsSL --retry 3 "$url" | sha256sum | awk '{print $1}')
           {
             echo "tag=${tag}"
             echo "url=${url}"
