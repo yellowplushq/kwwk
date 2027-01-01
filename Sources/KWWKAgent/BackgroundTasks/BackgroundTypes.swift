@@ -208,12 +208,15 @@ public struct BackgroundTaskNotification: Sendable {
         return lead + "\n" + formatXML()
     }
 
+    private static let maxLabelCharacters = 120
+    private static let completedBashTailCharacters = 400
+
     private func formatXML() -> String {
         var lines: [String] = []
         lines.append("<task-notification>")
         lines.append("  <task-id>\(escape(taskId))</task-id>")
         lines.append("  <kind>\(escape(kind))</kind>")
-        lines.append("  <label>\(escape(label))</label>")
+        lines.append("  <label>\(escape(Self.compactLabel(label)))</label>")
         if let description {
             lines.append("  <description>\(escape(description))</description>")
         }
@@ -230,22 +233,29 @@ public struct BackgroundTaskNotification: Sendable {
                 // compact CLI summary. Never derive sibling XML semantics from
                 // arbitrary runner keys: even a syntactically safe key such as
                 // `instruction` or `status` can spoof trusted structure. The
-                // model-safe object is retained below as escaped JSON data.
+                // model-safe object is retained below as escaped JSON data when
+                // it carries fields beyond the promoted sibling tags.
+                var hasAdditionalDetails = true
                 if case .object(let obj) = details {
+                    var promotedKeys: Set<String> = []
                     if let value = obj["exitCode"],
                        let exitCode = value.asStringForTag() {
                         lines.append("  <exit-code>\(escape(exitCode))</exit-code>")
+                        promotedKeys.insert("exitCode")
                     }
                     // Subagent type remains useful for routing. Internal child
                     // session ids were removed above.
                     if let value = obj["subagent_type"],
                        let subagentType = value.asStringForTag() {
                         lines.append("  <subagent-type>\(escape(subagentType))</subagent-type>")
+                        promotedKeys.insert("subagent_type")
                     }
+                    hasAdditionalDetails = obj.keys.contains { !promotedKeys.contains($0) }
                 }
                 // Preserve nested and non-tag-safe details as escaped data.
                 // Never derive XML syntax from an arbitrary runner key.
-                if let data = try? JSONEncoder().encode(details),
+                if hasAdditionalDetails,
+                   let data = try? JSONEncoder().encode(details),
                    let json = String(data: data, encoding: .utf8) {
                     lines.append("  <details-json>\(escape(json))</details-json>")
                 }
@@ -259,9 +269,18 @@ public struct BackgroundTaskNotification: Sendable {
             lines.append("  <output-file>\(escape(outputFile))</output-file>")
             lines.append("  <hint>Use task_read({\"task_id\":\"\(escape(taskId))\"}) to inspect the complete stdout/stderr artifact.</hint>")
         }
+        var didTruncateOutput = outputTruncated
         if !outputTail.isEmpty {
-            let trimmed = outputTail
+            var trimmed = outputTail
                 .trimmingCharacters(in: CharacterSet(charactersIn: "\n"))
+            if kind == "bash",
+               status == .completed,
+               !stalled,
+               outputFile != nil,
+               trimmed.count > Self.completedBashTailCharacters {
+                trimmed = "…\n" + String(trimmed.suffix(Self.completedBashTailCharacters))
+                didTruncateOutput = true
+            }
             lines.append("  <output-tail>")
             // Background output may contain repository-controlled text or even
             // XML-looking prompt injection. Keep it inside an explicit trust
@@ -272,7 +291,7 @@ public struct BackgroundTaskNotification: Sendable {
             lines.append("    </untrusted-output>")
             lines.append("  </output-tail>")
         }
-        if outputTruncated {
+        if didTruncateOutput {
             lines.append("  <output-truncated>true</output-truncated>")
         }
         if stalled {
@@ -285,6 +304,15 @@ public struct BackgroundTaskNotification: Sendable {
         }
         lines.append("</task-notification>")
         return lines.joined(separator: "\n")
+    }
+
+    private static func compactLabel(_ raw: String) -> String {
+        let singleLine = raw
+            .components(separatedBy: .whitespacesAndNewlines)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        guard singleLine.count > maxLabelCharacters else { return singleLine }
+        return String(singleLine.prefix(maxLabelCharacters - 1)) + "…"
     }
 
     private func escape(_ s: String) -> String {

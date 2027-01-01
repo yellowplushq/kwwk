@@ -38,6 +38,7 @@ public func createSubagentToolset(
     bashEnvironment: [String: String],
     fileAccessPolicy: FileAccessPolicy = .unrestricted,
     contextFiles: [(path: String, content: String)] = [],
+    availableSkills: [Skill] = [],
     allowedModelOverrides: [Model] = [],
     modelOverrideDescription: String? = nil,
     subagentSystemPrompt: String? = nil,
@@ -62,7 +63,7 @@ public func createSubagentToolset(
         fallbackCompaction: nil,
         fallbackAuthResolver: authResolver,
         projectContextFiles: contextFiles,
-        availableSkills: [],
+        availableSkills: availableSkills,
         fallbackFileAccessPolicy: fileAccessPolicy,
         allowedModelOverrides: allowedModelOverrides,
         subagentSystemPrompt: subagentSystemPrompt

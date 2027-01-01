@@ -1343,7 +1343,80 @@ struct BackgroundTaskManagerTests {
         #expect(text.contains("<label>echo hi</label>"))
         #expect(text.contains("<output-file>"))
         #expect(text.contains("<exit-code>0</exit-code>"))
+        #expect(!text.contains("<details-json>"))
         #expect(text.contains("<hint>"))
+    }
+
+    @Test("completed bash notification compacts long labels and caps verbose output tail when outputFile exists")
+    func compactsCompletedBashNotification() {
+        let longLabel = "cd /projects/demo\n" + String(repeating: "echo step; ", count: 25)
+        let longOutput = String(repeating: "line of verbose simulator output\n", count: 40) + "FINAL_MARKER"
+        let completed = BackgroundTaskNotification(
+            taskId: "bg_compact",
+            sessionId: nil,
+            kind: "bash",
+            label: longLabel,
+            description: nil,
+            status: .completed,
+            outcome: BackgroundTaskOutcome(
+                success: true,
+                summary: "exit 0",
+                details: .object(["exitCode": .int(0)])
+            ),
+            outputTail: longOutput,
+            outputFile: "/tmp/bg_compact.log",
+            durationMs: 1200,
+            stalled: false
+        )
+        let text = completed.messageText()
+        #expect(text.contains("<label>cd /projects/demo"))
+        #expect(text.contains("…</label>"))
+        #expect(!text.contains("<details-json>"))
+        #expect(text.contains("FINAL_MARKER"))
+        #expect(text.contains("<output-truncated>true</output-truncated>"))
+        #expect(text.count < 1_200)
+
+        let failed = BackgroundTaskNotification(
+            taskId: "bg_fail",
+            sessionId: nil,
+            kind: "bash",
+            label: "runbuild",
+            description: nil,
+            status: .failed,
+            outcome: BackgroundTaskOutcome(
+                success: false,
+                summary: "exit 1",
+                details: .object(["exitCode": .int(1)])
+            ),
+            outputTail: longOutput,
+            outputFile: "/tmp/bg_fail.log",
+            durationMs: 1200,
+            stalled: false
+        )
+        let failText = failed.messageText()
+        #expect(failText.contains(longOutput.trimmingCharacters(in: .newlines)))
+
+        let nonPrimitiveDetails = BackgroundTaskNotification(
+            taskId: "bg_nonprim",
+            sessionId: nil,
+            kind: "bash",
+            label: "check",
+            description: nil,
+            status: .failed,
+            outcome: BackgroundTaskOutcome(
+                success: false,
+                summary: "failed",
+                details: .object(["exitCode": .object(["code": .int(2)])])
+            ),
+            outputTail: "",
+            outputFile: nil,
+            durationMs: 100,
+            stalled: false
+        )
+        let nonPrimText = nonPrimitiveDetails.messageText()
+        #expect(!nonPrimText.contains("<exit-code>"))
+        #expect(nonPrimText.contains("<details-json>"))
+        #expect(nonPrimText.contains("exitCode"))
     }
 
     @Test("terminal agent notification prioritizes final section and marks truncation")

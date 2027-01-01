@@ -53,4 +53,27 @@ struct SubagentToolsetTests {
             #expect(!agentTool.description.contains(removed), "unexpected removed builtin \(removed)")
         }
     }
+
+    @Test("propagates availableSkills into the parent snapshot for child subagents")
+    func propagatesAvailableSkills() async {
+        let faux = await registerFauxProvider()
+        defer { faux.unregister() }
+        let skill = Skill(
+            name: "ios-verify",
+            description: "Verify iOS builds on simulator",
+            path: "/run/airbuild/skills/ios-verify/SKILL.md",
+            body: "# iOS Verify"
+        )
+        let toolset = createSubagentToolset(
+            cwd: "/tmp/workspace",
+            model: faux.getModel(),
+            bashEnvironment: [:],
+            availableSkills: [skill]
+        )
+
+        let snapshot = toolset.parent.snapshot()
+        #expect(snapshot.availableSkills.count == 1)
+        #expect(snapshot.availableSkills.first?.name == "ios-verify")
+        #expect(snapshot.availableSkills.first?.path == "/run/airbuild/skills/ios-verify/SKILL.md")
+    }
 }
