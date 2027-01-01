@@ -652,31 +652,14 @@ public let defaultToolSearchLimit = 5
 
 /// Description kept static so it never changes as tools are registered,
 /// which would invalidate the prompt cache.
-let toolSearchDescription = """
-Searches deferred tool metadata with BM25 and loads the matching tools for your next call.
-
-Some tools, such as the tools of MCP servers, are not provided to you upfront. Use this tool \
-(`\(toolSearchToolName)`) to find and load the tools you need. For MCP tool discovery, always use \
-`\(toolSearchToolName)`.
-"""
+let toolSearchDescription = "Search deferred tools (including MCP tools) by BM25 query and load matches for your next call."
 
 /// Static-proxy `tool_search` description: keeps top-level `tools` fixed so
 /// prompt caches and tool-keyed relay sessions never invalidate.
-let staticProxyToolSearchDescription = """
-Searches deferred tool metadata with BM25 and returns matching tool names, descriptions, and parameter schemas.
-
-Some tools, such as lower-frequency built-in tools and MCP server tools, are not provided to you upfront. \
-Use `\(toolSearchToolName)` to discover them, then invoke any discovered tool via `\(callDeferredToolName)` \
-with its exact `name` and `arguments`. For MCP tool discovery, always use `\(toolSearchToolName)`.
-"""
+let staticProxyToolSearchDescription = "Search deferred built-in and MCP tools by BM25 query; returns names, descriptions, and schemas to invoke via `\(callDeferredToolName)`."
 
 /// Static-proxy `call_tool` description.
-let callDeferredToolDescription = """
-Executes a deferred tool discovered via `\(toolSearchToolName)` by exact name and JSON arguments.
-
-Use `\(toolSearchToolName)` first to inspect a deferred tool's exact name and parameter schema, then call it \
-here with `name` and `arguments`.
-"""
+let callDeferredToolDescription = "Invoke a deferred tool discovered via `\(toolSearchToolName)` by exact `name` and JSON `arguments`."
 
 /// The `tool_search` tool for a catalog.
 public func makeToolSearchTool(catalog: ToolCatalog) -> AgentTool {

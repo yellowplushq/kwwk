@@ -449,14 +449,14 @@ internal final class SubagentToolContext: @unchecked Sendable {
 
     var foregroundWaitNote: String {
         backgroundManager != nil
-            ? "At that point the subagent moves to the background (it keeps running; you are notified on completion and get a task id)."
-            : "At that point the subagent is cancelled and the call fails with a timeout."
+            ? "moves to background if exceeded"
+            : "cancels on timeout"
     }
 
     var timeoutParameter: JSONValue {
         .object([
             "type": .string("number"),
-            "description": .string("Seconds to wait for the subagent in the foreground before this call returns. \(foregroundWaitNote) Default \(limits.foregroundTimeoutSeconds), max \(limits.maxForegroundTimeoutSeconds) (a larger value is lowered to \(limits.maxForegroundTimeoutSeconds), not rejected)."),
+            "description": .string("Foreground wait limit in seconds (\(foregroundWaitNote); default \(limits.foregroundTimeoutSeconds), max \(limits.maxForegroundTimeoutSeconds))."),
             "minimum": .int(1),
             "maximum": .int(limits.maxForegroundTimeoutSeconds),
         ])
@@ -513,37 +513,37 @@ internal func _createAgentTool(context: SubagentToolContext) -> AgentTool {
         "properties": .object([
             "description": .object([
                 "type": .string("string"),
-                "description": .string("A short 3-5 word description of the task."),
+                "description": .string("Short 3-5 word task label."),
             ]),
             "prompt": .object([
                 "type": .string("string"),
-                "description": .string("Complete task instructions for the subagent. Fresh subagents do not inherit the parent transcript."),
+                "description": .string("Full self-contained instructions (subagent starts fresh without parent transcript)."),
             ]),
             "subagent_type": .object([
                 "type": .string("string"),
                 "enum": .array(registry.names.map { .string($0) }),
-                "description": .string("Required specialized subagent. Choose the narrowest type that matches the task."),
+                "description": .string("Narrowest matching subagent type (`general` for edits/commands)."),
             ]),
             "name": .object([
                 "type": .string("string"),
-                "description": .string("Optional agent_id for this subagent, such as login-fix ([A-Za-z0-9][A-Za-z0-9_-]{0,63}, unique among your subagents). Omit to get <subagent_type>-<n>."),
+                "description": .string("Optional unique agent_id (e.g. \"login-fix\"); omit for auto-generated."),
             ]),
             "model": .object([
                 "type": .string("string"),
                 "description": .string(
                     context.modelOverrideDescription
-                        ?? "Optional model id for this subagent only. Omit unless an explicit override is needed."
+                        ?? "Optional model ID override for this subagent."
                 ),
             ]),
             "thinking_level": .object([
                 "type": .string("string"),
                 "enum": .array(subagentThinkingLevelNames.map { .string($0) }),
-                "description": .string("Optional reasoning effort for this subagent. Omit to inherit your own level; unsupported levels snap to the nearest supported one."),
+                "description": .string("Optional reasoning effort (omit to inherit)."),
             ]),
             "timeout": context.timeoutParameter,
             "run_in_background": .object([
                 "type": .string("boolean"),
-                "description": .string("Run this independent subagent in the background. You will be notified when it completes."),
+                "description": .string("Run in background and notify on completion (omit for subagent default; false to wait)."),
             ]),
         ]),
         "required": .array([
@@ -625,28 +625,23 @@ internal func _createAgentSendTool(context: SubagentToolContext) -> AgentTool {
         "properties": .object([
             "agent_id": .object([
                 "type": .string("string"),
-                "description": .string("The subagent to message, as returned by `agent`."),
+                "description": .string("Subagent ID returned by `agent`."),
             ]),
             "message": .object([
                 "type": .string("string"),
-                "description": .string("What the subagent should do next. It keeps its own transcript, so refer to earlier work directly."),
+                "description": .string("Follow-up instructions (subagent keeps its transcript)."),
             ]),
             "timeout": context.timeoutParameter,
             "run_in_background": .object([
                 "type": .string("boolean"),
-                "description": .string("When the message resumes a stopped subagent: run the resumed work in the background. You will be notified when it completes."),
+                "description": .string("When resuming a stopped subagent, run in background and notify on completion."),
             ]),
         ]),
         "required": .array([.string("agent_id"), .string("message")]),
         "additionalProperties": .bool(false),
     ])
     let description = """
-    Send a message to one of your subagents.
-
-    - A running subagent receives it at its next step, as extra instructions for the task it is on. Its result then arrives as usual.
-    - A stopped subagent (completed, incomplete, failed, or aborted) is resumed: it continues from its own transcript with this message, in a new run with a new task id, and it must deliver a new result.
-    - Subagents live in memory only; one that was dropped to free space, or lost with a restart, cannot be resumed. Launch a new one with `agent`.
-    - `timeout` and `run_in_background` apply only when the message resumes a stopped subagent, the same way they do for `agent`.
+    Message a subagent. Running subagents see it on their next step; stopped ones resume with their transcript intact in a new run (memory-only — evicted or restarted subagents need a new `agent`). `timeout` and `run_in_background` apply only when resuming.
     """
     var tool = AgentTool(
         name: "agent_send",
@@ -1429,31 +1424,16 @@ private enum SubagentPromptBuilder {
             return "- \(name): \(definition.description) (Tools: \(subagentToolsDescription(definition.tools, backgroundTasksAvailable: backgroundTasksAvailable)))"
         }.joined(separator: "\n")
         let waitCapNote = backgroundTasksAvailable
-            ? "\n- `timeout` is how long this call waits, not how long the subagent may run: a foreground subagent still running when `timeout` elapses is moved to the background automatically (its work continues; you get the completion notification and a task id), even if you passed `run_in_background: false`. No call waits longer than \(maxForegroundTimeoutSeconds)s, whatever `timeout` says, so expect anything slower to arrive as a background result."
-            : "\n- `timeout` bounds how long a subagent may run here (at most \(maxForegroundTimeoutSeconds)s, whatever you pass): one still running at that point fails with a timeout, so keep delegated tasks small."
-        let backgroundNotes = backgroundTasksAvailable ? """
-        - Background tasks started by the subagent's own tools are scoped to the subagent and are killed when that subagent ends.
-        - Omit `run_in_background` to use the selected subagent's configured default.
-        - Pass `run_in_background: false` when you must block for the result before continuing.
-        - Use background mode for independent fan-out. You will be notified when work completes. To inspect live progress, call `agent_history` with `{"agent_id":"..."}`. For bounded task status call `task_list` with `{}`; call `task_poll` only when otherwise blocked.
-        """ : ""
-        let finalNotes = (backgroundNotes.isEmpty
-            ? "- Subagents cannot spawn other subagents."
-            : "\(backgroundNotes)\n- Subagents cannot spawn other subagents.") + waitCapNote
+            ? " Foreground runs exceeding `timeout` (max \(maxForegroundTimeoutSeconds)s) move to background automatically with no work lost; inspect via `agent_history`/`task_list` and call `task_poll` only when blocked. A subagent's own background tasks end when it exits."
+            : " Runs time out after `timeout` (max \(maxForegroundTimeoutSeconds)s)."
 
         return """
-        Launch a fresh-context subagent for a specialized task.
+        Launch a fresh-context subagent (cannot spawn nested subagents; results return only to you).
 
         Available subagents:
         \(agents.isEmpty ? "(none)" : agents)
 
-        Usage notes:
-        - `subagent_type` is required. Choose the narrowest matching specialist; use `general` for work that runs commands (builds, tests) or changes files.
-        - Always include a short `description` summarizing the work.
-        - The subagent does not inherit the parent transcript. Put all necessary file paths, errors, goals, and constraints in `prompt`.
-        - The subagent's output is returned only to you as this tool result; summarize it for the user when relevant.
-        - Every subagent has an `agent_id` (pass `name` to choose it). Use `agent_send` to give a running subagent more instructions or to resume a stopped one with its transcript intact, and `agent_history` to read what it did.
-        \(finalNotes)
+        Put all needed paths, errors, and constraints in `prompt`. Use `agent_send` to steer/resume by `agent_id` and `agent_history` to inspect progress.\(waitCapNote)
         """
     }
 

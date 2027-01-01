@@ -73,15 +73,7 @@ public func createFindTool(
     var tool = AgentTool(
         name: "find",
         label: "find",
-        description: """
-        Find files matching a glob pattern. A pattern without a slash matches the file \
-        name at any depth, so `*.swift` finds every Swift file in the tree. Use a slash \
-        to scope it: `Sources/*.swift` matches only that directory's top level, and \
-        `Sources/**/*.swift` recurses under it. \
-        Skips `.git`, `node_modules`, `.build`, `.airbuild/worktree`, and `.engine/session-store` \
-        during recursive walks unless `path` targets inside them. \
-        Stops after `timeoutSeconds` (default \(defaultBudget), at most \(maxBudget)) and returns partial matches.
-        """,
+        description: "Find files by glob (`*.swift` matches any depth; a slash scopes it, e.g. `Sources/**/*.swift`). Skips `.git`, `node_modules`, `.build`, `.airbuild/worktree`, and `.engine/session-store` unless `path` targets inside them. Stops after `timeoutSeconds` (default \(defaultBudget)s, max \(maxBudget)s).",
         parameters: parameters,
         execute: { _, args, cancellation, _ in
             try cancellation?.throwIfCancelled()

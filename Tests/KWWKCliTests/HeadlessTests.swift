@@ -143,7 +143,7 @@ struct HeadlessTests {
             return
         }
         #expect(agentProperties["run_in_background"] != nil)
-        #expect(subagent.description.contains("run_in_background"))
+        #expect(subagent.description.contains("move to background"))
         let result = try await subagent.execute(
             "headless-background-attempt",
             .object([
