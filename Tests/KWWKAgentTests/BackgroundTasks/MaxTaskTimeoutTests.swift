@@ -34,11 +34,11 @@ struct MaxTaskTimeoutTests {
         }
         #expect(timeout["maximum"] == .int(45))
         if case .string(let text) = timeout["description"] ?? .null {
-            #expect(text.contains("Default 45, max 45"))
+            #expect(text.contains("default 45, max 45"))
         } else {
             Issue.record("expected timeout description")
         }
-        #expect(tool.description.contains("longer than 45s"))
+        #expect(tool.description.contains("max 45s"))
     }
 
     @Test("bash: without a cap the configured bounds stand")
@@ -61,7 +61,7 @@ struct MaxTaskTimeoutTests {
         }
         #expect(timeout["maximum"] == .int(600))
         if case .string(let text) = timeout["description"] ?? .null {
-            #expect(text.contains("Default 10, max 600"))
+            #expect(text.contains("default 10, max 600"))
         } else {
             Issue.record("expected timeout description")
         }
@@ -133,8 +133,8 @@ struct MaxTaskTimeoutTests {
             bashEnvironment: testBashEnvironment,
             maxTaskTimeoutSeconds: 45
         )
-        #expect(capped.description.contains("longer than 45s"))
-        #expect(capped.description.contains("moved to the background automatically"))
+        #expect(capped.description.contains("max 45s"))
+        #expect(capped.description.contains("move to background automatically"))
         guard case .object(let schema) = capped.parameters,
               case .object(let props) = schema["properties"] ?? .null,
               case .object(let timeout) = props["timeout"] ?? .null else {
@@ -143,7 +143,7 @@ struct MaxTaskTimeoutTests {
         }
         #expect(timeout["maximum"] == .int(45))
         if case .string(let text) = timeout["description"] ?? .null {
-            #expect(text.contains("Default 45, max 45"))
+            #expect(text.contains("default 45, max 45"))
         } else {
             Issue.record("expected timeout description")
         }
@@ -157,7 +157,7 @@ struct MaxTaskTimeoutTests {
             parentTools: .readOnly,
             bashEnvironment: testBashEnvironment
         )
-        #expect(uncapped.description.contains("at most 600s"))
+        #expect(uncapped.description.contains("max 600s"))
         guard case .object(let schema2) = uncapped.parameters,
               case .object(let props2) = schema2["properties"] ?? .null,
               case .object(let timeout2) = props2["timeout"] ?? .null else {
@@ -166,7 +166,7 @@ struct MaxTaskTimeoutTests {
         }
         #expect(timeout2["maximum"] == .int(600))
         if case .string(let text) = timeout2["description"] ?? .null {
-            #expect(text.contains("Default 120, max 600"))
+            #expect(text.contains("default 120, max 600"))
         } else {
             Issue.record("expected timeout description")
         }
@@ -540,7 +540,7 @@ struct MaxTaskTimeoutTests {
         }
         #expect(bashTimeout["maximum"] == .int(300))
         if case .string(let desc) = bashTimeout["description"] ?? .null {
-            #expect(desc.contains("Default 120, max 300"))
+            #expect(desc.contains("default 120, max 300"))
         } else {
             Issue.record("expected child bash timeout description")
         }
@@ -599,7 +599,7 @@ struct MaxTaskTimeoutTests {
         }
         #expect(bashTimeout["maximum"] == .int(45))
         if case .string(let desc) = bashTimeout["description"] ?? .null {
-            #expect(desc.contains("Default 45, max 45"))
+            #expect(desc.contains("default 45, max 45"))
         } else {
             Issue.record("expected child bash timeout description")
         }
