@@ -52,7 +52,7 @@ struct SubagentToolTests {
         #expect(withBackgroundTasks.state.tools.contains { $0.name == "agent" })
         #expect(withBackgroundTasks.state.tools.contains { $0.name == "agent_history" })
         #expect(withBackgroundTasks.state.tools.first { $0.name == "agent_history" }?.description
-            .hasPrefix("Read a subagent's transcript as compact markdown") == true)
+            .hasPrefix("Read a subagent's compact transcript") == true)
     }
 
     @Test("agent description lists task tools only when they can be registered")
@@ -69,9 +69,8 @@ struct SubagentToolTests {
         )
         #expect(!withoutManager.description.contains("task_list"))
         #expect(!withoutManager.description.contains("run_in_background"))
-        #expect(withoutManager.description.contains(
-            "`agent_history` to read what it did.\n- Subagents cannot spawn other subagents."
-        ))
+        #expect(withoutManager.description.contains("cannot spawn nested subagents"))
+        #expect(withoutManager.description.contains("`agent_history`"))
 
         let outputDir = makeTempDir()
         defer { try? FileManager.default.removeItem(at: outputDir) }

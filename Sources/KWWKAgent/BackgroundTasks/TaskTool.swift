@@ -333,7 +333,7 @@ private func makeTaskPollTool(
                     "type": .string("integer"),
                     "minimum": .int(1),
                 ],
-                description: "Optional maximum wait in seconds (default and max \(taskPollMaxTimeoutSeconds); larger values are lowered to it). Usually omit this — task_poll returns immediately as soon as any watched task finishes or a new message arrives; avoid short timeouts like 15–45s."
+                description: "Max wait in seconds (default/max \(taskPollMaxTimeoutSeconds)); omit unless a shorter bound is needed."
             ),
         ]),
         "additionalProperties": .bool(false),
@@ -341,7 +341,7 @@ private func makeTaskPollTool(
     var tool = AgentTool(
         name: "task_poll",
         label: "task_poll",
-        description: "Wait until a watched task finishes or a message arrives; pass all IDs and omit timeout_seconds (default \(taskPollMaxTimeoutSeconds)s).",
+        description: "Wait for any watched task to finish or a new message to arrive (returns immediately on either; default \(taskPollMaxTimeoutSeconds)s).",
         parameters: parameters,
         interruptible: true,
         executionPolicy: .serial(lane: backgroundTaskExecutionLane),

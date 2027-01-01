@@ -59,29 +59,29 @@ public func createSubagentHistoryTool(
         "properties": .object([
             "agent_id": .object([
                 "type": .string("string"),
-                "description": .string("The subagent to read. Omit both ids to list every subagent."),
+                "description": .string("Subagent ID (omit both IDs to list all)."),
             ]),
             "task_id": .object([
                 "type": .string("string"),
-                "description": .string("Alternatively, the background task id of any of its runs."),
+                "description": .string("Alternative: background task ID of any run."),
             ]),
             "tool_call": .object([
                 "type": .string("string"),
-                "description": .string("A tool call number such as \"23.2\" from the transcript: returns its full arguments and result."),
+                "description": .string("Transcript tool call ref (e.g. \"23.2\") for full args & result."),
             ]),
             "offset": optionalHistoryInteger(
                 minimum: 0,
-                description: "0-based message index to start from (with tool_call: 0-based result line to start from). Omit for the newest page."
+                description: "0-based start index (or result line with tool_call); omit for newest."
             ),
             "limit": optionalHistoryInteger(
                 minimum: 1,
                 maximum: maxSubagentToolCallLines,
-                description: "Messages per page, default \(defaultSubagentHistoryMessages), up to \(maxSubagentHistoryMessages). With tool_call: result lines per page, default \(defaultSubagentToolCallLines), up to \(maxSubagentToolCallLines)."
+                description: "Page size (default \(defaultSubagentHistoryMessages)/max \(maxSubagentHistoryMessages); with tool_call: \(defaultSubagentToolCallLines)/\(maxSubagentToolCallLines) lines)."
             ),
             "tail": optionalHistoryInteger(
                 minimum: 1,
                 maximum: maxSubagentHistoryMessages,
-                description: "Return the last N messages. This is the default view."
+                description: "Last N messages (default view)."
             ),
         ]),
         "additionalProperties": .bool(false),
@@ -90,7 +90,7 @@ public func createSubagentHistoryTool(
     var tool = AgentTool(
         name: "agent_history",
         label: "agent history",
-        description: "Read a subagent's transcript as compact markdown: its messages, one line per tool call, and its final result in full. Pass `tool_call` to see one call's full arguments and result.",
+        description: "Read a subagent's compact transcript (messages, tool calls, final result), or pass `tool_call` for one call's full payload.",
         parameters: parameters,
         execute: { _, args, cancellation, _ in
             try cancellation?.throwIfCancelled()

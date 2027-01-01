@@ -222,21 +222,16 @@ private func bashToolDescription(
     hardTimeoutSec: Int,
     maxTimeoutSec: Int
 ) -> String {
-    let outputGuidance = "Inline output is already bounded. Do not append `head` or `tail` merely to truncate output; use them only when they are part of the command's actual intent."
+    let outputGuidance = "Output is already bounded — avoid trailing `head`/`tail` just to truncate."
     if hasManager {
-        let hardLimit = hardTimeoutSec > 0 ? " Background runtime limit: \(hardTimeoutSec)s." : ""
-        let capNote = " No foreground command waits longer than \(maxTimeoutSec)s, whatever `timeout` says; slower commands or ones interrupted by a new message move to the background with no work lost."
+        let hardLimit = hardTimeoutSec > 0 ? " Background cap: \(hardTimeoutSec)s." : ""
         return """
-        Execute a shell command. Runs in \(cwd) by default. Stdout and stderr are returned on completion.
+        Run a shell command (default cwd: \(cwd)). \(outputGuidance)
 
-        \(outputGuidance)
-
-        Run commands in the foreground when you need their output before the next step. Use run_in_background=true when you have independent concurrent work to do while a long command (install, build, test suite) runs. Background commands return a task ID immediately and notify you on completion. Use task_list({}) for bounded live status and task_read({"task_id":"...","offset":0,"limit":8192}) for manager-authorized stdout/stderr inspection; for searching a large log, grep the raw output file whose path the tool reports. Do NOT poll or sleep merely to retrieve output.
-
-        Foreground commands that exceed the `timeout` or are interrupted by a new incoming message are automatically moved to the background (the process keeps running — no work is lost) and you are notified on completion.\(capNote)\(hardLimit)
+        Run in the foreground when you need the result next; use `run_in_background=true` for concurrent work (notifies on completion; inspect via `task_list`/`task_read` or grep the reported log path; don't poll/sleep just to read output). Foreground runs exceeding `timeout` (max \(maxTimeoutSec)s) or interrupted by a new message move to the background automatically with no work lost.\(hardLimit)
         """
     }
-    return "Execute a shell command and return its output. Commands are limited to \(maxTimeoutSec)s of runtime, whatever `timeout` says; slower ones fail with a timeout. \(outputGuidance)"
+    return "Run a shell command (max \(maxTimeoutSec)s; slower commands time out). \(outputGuidance)"
 }
 
 private func bashToolParameters(
@@ -248,7 +243,9 @@ private func bashToolParameters(
         "command": ["type": "string"],
         "timeout": .object([
             "type": .string("number"),
-            "description": .string("Seconds before the foreground soft timeout. When a background manager is attached, the command auto-moves to background at this point. Default \(defaultTimeoutSec), max \(maxTimeoutSec) (a larger value is lowered to \(maxTimeoutSec), not rejected)."),
+            "description": .string(hasManager
+                ? "Foreground wait limit in seconds before moving to background (default \(defaultTimeoutSec), max \(maxTimeoutSec))."
+                : "Timeout in seconds (default \(defaultTimeoutSec), max \(maxTimeoutSec))."),
             "minimum": .int(1),
             "maximum": .int(maxTimeoutSec),
         ]),
@@ -256,11 +253,11 @@ private func bashToolParameters(
     if hasManager {
         props["description"] = [
             "type": "string",
-            "description": "Short active-voice description of what this command does (e.g. \"Install deps\", \"Run tests\"). Shown to the user; helps identify background tasks.",
+            "description": "Short label shown to the user (e.g. \"Run tests\").",
         ]
         props["run_in_background"] = [
             "type": "boolean",
-            "description": "If true, start the command in the background and return immediately with a task id. You will be notified on completion. Do NOT use '&' at the end of the command.",
+            "description": "Start in background and notify on completion (don't append '&').",
         ]
     }
     return .object([

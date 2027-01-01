@@ -160,15 +160,7 @@ public func createGrepTool(
     var tool = AgentTool(
         name: "grep",
         label: "grep",
-        description: """
-        Search file contents for a regex pattern. Results are capped to avoid flooding the context window:
-          - Default \(defaultLimit) matches (override with `limit`)
-          - Single lines truncated to \(maxLineChars) chars
-          - Total output capped at ~\(Truncate.formatSize(maxTotalBytes))
-        Files ignored by .gitignore, .ignore or the repository's info/exclude, and dependency folders like node_modules, are skipped; set `includeIgnored` to search them too.
-        The search stops after `timeoutSeconds` (default \(defaultBudget), at most \(maxBudget)) and returns the matches found so far, saying how many files it searched.
-        Use a tighter `limit`, `path` or `glob`, or a more specific pattern when searching large codebases.
-        """,
+        description: "Search file contents by regex (default \(defaultLimit) matches, \(maxLineChars) chars/line, ~\(Truncate.formatSize(maxTotalBytes)) total). Skips .gitignore and dependency dirs unless `includeIgnored` is true; stops after `timeoutSeconds` (default \(defaultBudget)s, max \(maxBudget)s) with partial matches.",
         parameters: parameters,
         execute: { _, args, cancellation, _ in
             try cancellation?.throwIfCancelled()

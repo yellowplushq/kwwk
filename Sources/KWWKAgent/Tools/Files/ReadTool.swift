@@ -263,13 +263,13 @@ public func createReadTool(
     let parameters: JSONValue = [
         "type": "object",
         "properties": [
-            "path": ["type": "string", "description": "Path (relative or absolute) to the file."],
-            "offset": ["type": "number", "description": "Line number to start reading from (1-indexed)."],
-            "limit": ["type": "number", "description": "Maximum number of lines to read."],
+            "path": ["type": "string", "description": "File path (relative or absolute)."],
+            "offset": ["type": "number", "description": "1-based start line."],
+            "limit": ["type": "number", "description": "Max lines to read."],
             "detail": [
                 "type": "string",
                 "enum": ["standard", "high"],
-                "description": "Image resolution when reading an image file: `standard` (default, up to 1024px long edge for routine layout/UI inspection) or `high` (up to 1568px for small text or fine pixel details).",
+                "description": "Image resolution: `standard` (default, ≤1024px) or `high` (≤1568px for fine text/pixels).",
             ],
         ],
         "required": ["path"],
@@ -284,7 +284,7 @@ public func createReadTool(
     var tool = AgentTool(
         name: "read",
         label: "read",
-        description: "Read the contents of a text, image, or audio file. Without `limit` it returns up to \(defaultLimit) lines; use offset/limit for large files. Images default to `detail=\"standard\"` (up to 1024px); pass `detail=\"high\"` (up to 1568px) to inspect small text or fine details.",
+        description: "Read a text, image, or audio file. Text defaults to \(defaultLimit) lines (use offset/limit for large files); see `detail` for image resolution.",
         parameters: parameters,
         execute: { _, args, cancellation, _ in
             try cancellation?.throwIfCancelled()
