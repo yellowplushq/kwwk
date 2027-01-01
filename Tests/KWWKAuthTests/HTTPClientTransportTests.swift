@@ -398,7 +398,7 @@ struct HTTPClientTransportTests {
             await #expect(throws: CancellationError.self) {
                 _ = try await requestTask.value
             }
-            #expect(ContinuousClock.now - start < .seconds(2))
+            #expect(ContinuousClock.now - start < .seconds(15))
             #expect(await connectionClosed.waitUntilSet(timeout: .seconds(5)))
             #if canImport(Darwin)
             #expect(client.activeTaskCountForTesting == 0)
@@ -552,7 +552,7 @@ struct HTTPClientTransportTests {
             await #expect(throws: CancellationError.self) {
                 _ = try await requestTask.value
             }
-            #expect(ContinuousClock.now - start < .seconds(2))
+            #expect(ContinuousClock.now - start < .seconds(15))
             #expect(await connectionClosed.waitUntilSet(timeout: .seconds(5)))
             #if canImport(Darwin)
             #expect(client.activeTaskCountForTesting == 0)

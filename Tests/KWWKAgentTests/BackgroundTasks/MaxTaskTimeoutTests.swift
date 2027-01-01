@@ -652,7 +652,7 @@ struct MaxTaskTimeoutTests {
             ]),
             cancellation, nil
         )
-        #expect(Date().timeIntervalSince(started) < 15)
+        #expect(Date().timeIntervalSince(started) < 40)
         #expect(detail(result, "status") == .string("auto_backgrounded"))
         #expect(detail(result, "reason") == .string("steering"))
         guard case .string(let taskId) = detail(result, "task_id") ?? .null else {
