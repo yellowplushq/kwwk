@@ -80,6 +80,18 @@ jobs:
       options: --dns 1.1.1.1 --dns 8.8.8.8
     steps:
       - uses: actions/checkout@v5
+      - id: toolchain
+        name: Detect Swift toolchain
+        run: |
+          toolchain="$(swift --version 2>&1 | sed -n 's/.*(\(swift-[0-9.]*-RELEASE\)).*/\1/p' | head -n1)"
+          test -n "$toolchain"
+          echo "id=${toolchain}" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.swiftpm/swift-sdks
+            /root/.swiftpm/swift-sdks
+          key: swift-static-linux-sdk-${{ steps.toolchain.outputs.id }}-${{ runner.arch }}
       - uses: actions/cache@v5
         with:
           path: .build
@@ -163,6 +175,11 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/cache@v5
+        with:
+          path: .build-catalyst
+          key: swiftpm-catalyst-${{ hashFiles('Package.resolved') }}
+          restore-keys: swiftpm-catalyst-
       - name: xcodebuild (Mac Catalyst 15, libraries)
         run: |
           xcodebuild build -scheme KWWKMCP \
