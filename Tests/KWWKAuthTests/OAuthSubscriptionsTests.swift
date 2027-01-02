@@ -38,15 +38,15 @@ struct OAuthSubscriptionsTests {
         #expect(OAuthSubscriptions.provider(id: "kimi-coding-ai")?.name == "Kimi For Coding Global")
     }
 
-    @Test("Usage is read only for subscriptions that can be signed in to")
+    @Test("Usage is read only for subscriptions that can be signed in to, and for a Nexus key")
     func usageIds() {
         let known = Set(OAuthSubscriptions.builtInProviders.map(\.id))
-        #expect(OAuthSubscriptions.usageIds.isSubset(of: known))
+        #expect(OAuthSubscriptions.usageIds.subtracting(known) == ["fireworks-nexus"])
         #expect(OAuthSubscriptions.usageIds.contains("kiro"))
         #expect(!OAuthSubscriptions.usageIds.contains("agy"))
         #expect(OAuthSubscriptions.usageIds.contains("kimi-coding"))
         #expect(OAuthSubscriptions.usageIds.contains("kimi-coding-ai"))
-        // A key or a session has no windows kwwk reads.
+        // Neither this key nor this session has windows kwwk reads.
         #expect(!OAuthSubscriptions.usageIds.contains("zai"))
         #expect(!OAuthSubscriptions.usageIds.contains("github-copilot"))
     }
