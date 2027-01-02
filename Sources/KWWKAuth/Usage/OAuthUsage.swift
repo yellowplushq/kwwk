@@ -5,8 +5,8 @@ import FoundationNetworking
 
 // Subscription usage: how much of a login's rate windows is spent, read the
 // way each provider's own CLI reads it. Read-only — it authenticates with the
-// access token and never touches the refresh chain. API keys are pay-per-token
-// and have no windows.
+// access token and never touches the refresh chain. Most API keys are
+// pay-per-token and have no windows; a Fireworks Nexus key carries a plan.
 
 /// Which window a reading describes. The main subscription's 5-hour and
 /// weekly windows keep their well-known names; any other length, and every
@@ -205,6 +205,7 @@ public enum OAuthUsage {
             WorkBuddyUsageReader(site: .international),
             CursorUsageReader(),
             XaiUsageReader(),
+            FireworksNexusUsageReader(),
         ] as [any OAuthUsageReader]).map { ($0.providerId, $0) }
     )
 
@@ -685,7 +686,7 @@ public struct KimiCodingUsageReader: OAuthUsageReader {
     /// Kimi stamps nanosecond fractions (`…18.443553353Z`), which no
     /// `ISO8601DateFormatter` option accepts; the fraction says nothing at
     /// this resolution, so it is dropped before parsing.
-    private static func parseISO8601(_ text: String) -> Date? {
+    static func parseISO8601(_ text: String) -> Date? {
         var trimmed = text
         if let dot = trimmed.firstIndex(of: "."),
            let zone = trimmed[dot...].firstIndex(where: { "Z+-".contains($0) }) {
