@@ -96,7 +96,7 @@ public struct BashToolOptions: Sendable {
     /// `beforeToolCall` argument rewrite, immediately before execution.
     public var commandPolicy: BashCommandPolicy
 
-    public static let defaultSteerGraceSeconds: TimeInterval = 5
+    public static let defaultSteerGraceSeconds: TimeInterval = 15
 
     public init(
         environment: [String: String],
