@@ -809,8 +809,10 @@ struct BashToolBackgroundTests {
             manager: manager,
             sessionId: "steer-bash",
             autoBackgroundOnTimeout: true,
-            hardTimeoutSeconds: 30
+            hardTimeoutSeconds: 30,
+            steerGraceSeconds: 0.5
         ))
+        #expect(BashToolOptions.defaultSteerGraceSeconds == 15)
         #expect(tool.interruptible == true)
 
         let cancellation = CancellationHandle()
