@@ -239,6 +239,14 @@ func resolveEnvAuth(
                 authResolver: resolved.authResolver
             )
         }
+        if provider == AIAPINetwork.providerId {
+            let resolved = await registerAIAPINetwork(apiKey: key, modelOverride: forcedId)
+            return ResolvedAuth(
+                model: resolved.model,
+                modelLabel: resolved.modelLabel + " (env)",
+                authResolver: resolved.authResolver
+            )
+        }
         guard let model = pickEnvModel(provider: provider, id: forcedId) else { continue }
         guard await registerEnvProviders(for: provider, apiKey: key) else { continue }
         let label = "\(model.id) · \(EnvAPIKeys.displayName(for: provider)) (env)"

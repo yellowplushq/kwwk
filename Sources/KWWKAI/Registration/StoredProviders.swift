@@ -173,6 +173,12 @@ public func registerStored(
             defaultModel: stringExtra(creds, "defaultModel"),
             authResolver: manager.apiKeyResolver(for: FireworksNexus.providerId, scheme: .bearer)
         )
+    case AIAPINetwork.providerId:
+        return await registerAIAPINetwork(
+            modelOverride: modelOverride,
+            defaultModel: stringExtra(creds, "defaultModel"),
+            authResolver: manager.apiKeyResolver(for: AIAPINetwork.providerId, scheme: .bearer)
+        )
     case "openrouter":
         return await registerOpenRouter(manager: manager, creds: creds, modelOverride: modelOverride)
     case "github-copilot":

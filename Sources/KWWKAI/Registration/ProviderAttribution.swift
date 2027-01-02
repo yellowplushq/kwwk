@@ -22,6 +22,7 @@ public enum ProviderAttribution {
     }
 
     package static let builtInDisplayNames: [String: String] = [
+        "aiapi-network": "AI API (aiapi.network)",
         "anthropic": "Anthropic",
         "amazon-bedrock": "Amazon Bedrock",
         "ant-ling": "Ant Ling",

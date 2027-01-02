@@ -289,6 +289,29 @@ let loginProviders: [LoginEntry] = [
         )
     ),
     LoginEntry(
+        id: AIAPINetwork.providerId,
+        display: "AI API key (aiapi.network)",
+        flow: .apiKey(
+            fields: [
+                APIKeyFormField(
+                    key: "apiKey",
+                    label: "API key",
+                    hint: "from aiapi.network/keys",
+                    placeholder: "aiapi_…",
+                    required: true
+                ),
+                APIKeyFormField(
+                    key: "defaultModel",
+                    label: "Default model id",
+                    hint: "(optional)",
+                    placeholder: AIAPINetwork.defaultModelId,
+                    required: false
+                ),
+            ],
+            extrasKeys: ["defaultModel"]
+        )
+    ),
+    LoginEntry(
         id: "zai-coding-cn",
         display: "BigModel (智谱) GLM Coding Plan (bigmodel.cn sign-in)",
         flow: .oauth

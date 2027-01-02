@@ -775,6 +775,12 @@ its own from nexus.fireworks.ai: log in with `/login` or export
 turn, and serves the same open models as `fireworks`, by full or short id:
 `kwwk --model fireworks-nexus/glm-5p3`.
 
+AI API (aiapi.network, `aiapi-network`) serves models from several labs with
+one key from aiapi.network/keys: log in with `/login` or export
+`AIAPI_NETWORK_API_KEY`. It starts on `deepseek-v4.1-flash`; any id from its
+model list works, without a vendor prefix:
+`kwwk --model aiapi-network/glm-5.3-flash`.
+
 ### Updating the model catalog
 
 There are three bundled catalogs, and a sync should regenerate ALL of

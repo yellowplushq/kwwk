@@ -39,6 +39,7 @@ public enum EnvAPIKeys {
         "huggingface": ["HF_TOKEN"],
         "fireworks": ["FIREWORKS_API_KEY"],
         "fireworks-nexus": ["FIREWORKS_NEXUS_API_KEY"],
+        "aiapi-network": ["AIAPI_NETWORK_API_KEY"],
         "together": ["TOGETHER_API_KEY"],
         "opencode": ["OPENCODE_API_KEY"],
         "opencode-go": ["OPENCODE_API_KEY"],

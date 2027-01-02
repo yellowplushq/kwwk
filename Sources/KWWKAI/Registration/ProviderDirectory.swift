@@ -254,6 +254,13 @@ package let builtInProviderDirectory: [ProviderDescriptor] = [
         displayName: "OpenCode Zen",
         formTitle: "OpenCode Zen API key"
     ),
+    ProviderDescriptor(
+        storeId: AIAPINetwork.providerId,
+        scope: AIAPINetwork.providerId,
+        catalogKey: AIAPINetwork.providerId,
+        displayName: AIAPINetwork.displayName,
+        formTitle: "AI API (aiapi.network) API key"
+    ),
 ]
 
 /// Descriptor for a store id, or nil for unknown / `env:` sentinel ids —
