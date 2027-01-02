@@ -81,6 +81,12 @@ public struct BashToolOptions: Sendable {
     /// Hard ceiling for background-task runtime (seconds). Passed to the
     /// Manager so even runaway processes eventually get cancelled.
     public var hardTimeoutSeconds: Int
+    /// Minimum foreground grace window (seconds) before an incoming `"steering"`
+    /// signal flips a running command to the background. Short commands that
+    /// finish within this window return inline instead of cascading into
+    /// background adoption + completion notifications. Hard aborts still
+    /// terminate immediately.
+    public var steerGraceSeconds: TimeInterval
     /// Shell for the `-c <command>` invocation (used by file-based paths;
     /// the `operations` executor may use its own shell).
     public var shellPath: String
@@ -89,6 +95,8 @@ public struct BashToolOptions: Sendable {
     /// Optional runtime restriction applied after schema validation and any
     /// `beforeToolCall` argument rewrite, immediately before execution.
     public var commandPolicy: BashCommandPolicy
+
+    public static let defaultSteerGraceSeconds: TimeInterval = 5
 
     public init(
         environment: [String: String],
@@ -99,6 +107,7 @@ public struct BashToolOptions: Sendable {
         sessionId: String? = nil,
         autoBackgroundOnTimeout: Bool = true,
         hardTimeoutSeconds: Int = BashBackgroundRunner.defaultHardTimeoutSeconds,
+        steerGraceSeconds: TimeInterval = BashToolOptions.defaultSteerGraceSeconds,
         shellPath: String = kwwkDefaultShellPath,
         commandPolicy: BashCommandPolicy = .unrestricted
     ) {
@@ -112,6 +121,7 @@ public struct BashToolOptions: Sendable {
         self.sessionId = sessionId
         self.autoBackgroundOnTimeout = autoBackgroundOnTimeout
         self.hardTimeoutSeconds = hardTimeoutSeconds
+        self.steerGraceSeconds = max(0, steerGraceSeconds)
         self.shellPath = shellPath
         self.environment = environment
         self.commandPolicy = commandPolicy
@@ -137,6 +147,7 @@ public func createBashTool(cwd: String, options: BashToolOptions) -> AgentTool {
     let sessionId = options.sessionId
     let autoBg = options.autoBackgroundOnTimeout
     let hardTimeoutSec = options.hardTimeoutSeconds
+    let steerGraceSec = options.steerGraceSeconds
     let shellPath = options.shellPath
     let environment = options.environment
     let commandPolicy = options.commandPolicy
@@ -200,6 +211,7 @@ public func createBashTool(cwd: String, options: BashToolOptions) -> AgentTool {
                     shellPath: shellPath,
                     environment: environment,
                     hardTimeoutSeconds: hardTimeoutSec,
+                    steerGraceSeconds: steerGraceSec,
                     cancellation: cancellation
                 )
             }
@@ -878,6 +890,7 @@ private func runBashForegroundWithFlip(
     shellPath: String,
     environment: [String: String],
     hardTimeoutSeconds: Int,
+    steerGraceSeconds: TimeInterval,
     cancellation: CancellationHandle?
 ) async throws -> AgentToolResult {
     let outputFile = await manager.allocateForegroundOutputFile(createFile: false)
@@ -920,7 +933,8 @@ private func runBashForegroundWithFlip(
 
     let waitOutcome = await bundle.waitUpTo(
         seconds: input.timeoutSeconds,
-        cancellation: cancellation
+        cancellation: cancellation,
+        steerGraceSeconds: steerGraceSeconds
     )
     // The run's handle only owns the foreground phase. Once the process has
     // exited or been adopted, a later abort of the run must not signal it.
@@ -1064,11 +1078,29 @@ private final class ForegroundBashExecution: Sendable {
         case steered
     }
 
-    func waitUpTo(seconds: Int, cancellation: CancellationHandle? = nil) async -> ForegroundWaitOutcome {
+    func waitUpTo(
+        seconds: Int,
+        cancellation: CancellationHandle? = nil,
+        steerGraceSeconds: TimeInterval = BashToolOptions.defaultSteerGraceSeconds
+    ) async -> ForegroundWaitOutcome {
         let alreadySteered = (cancellation?.isCancelled == true && cancellation?.reason == "steering")
         let steerRegBox = NIOLockedValueBox<CancellationRegistration?>(nil)
+        let boundedGrace = min(max(0, steerGraceSeconds), TimeInterval(max(0, seconds)))
+        let graceDeadline = startedAt.addingTimeInterval(boundedGrace)
         let outcome = await withCheckedContinuation { (cont: CheckedContinuation<ForegroundWaitOutcome, Never>) in
             let oneShot = OneShotContinuation(cont)
+            let scheduleSteerFlip: @Sendable () -> Void = {
+                let remaining = graceDeadline.timeIntervalSinceNow
+                if remaining <= 0 {
+                    oneShot.resume(returning: .steered)
+                } else {
+                    let ns = UInt64((remaining * 1_000_000_000).rounded(.up))
+                    let clampedNs = Int(min(ns, UInt64(Int.max)))
+                    DispatchQueue.global().asyncAfter(deadline: .now() + .nanoseconds(clampedNs)) {
+                        oneShot.resume(returning: .steered)
+                    }
+                }
+            }
             self.onExit { status in
                 oneShot.resume(returning: .exited(status))
             }
@@ -1076,17 +1108,15 @@ private final class ForegroundBashExecution: Sendable {
                 oneShot.resume(returning: .softTimeout)
             }
             if alreadySteered {
-                // Steering was already queued before this command started: give
-                // instant commands (ls, git status) a brief 500ms grace to return
-                // inline before flipping longer work to background.
-                let graceMs = min(500, max(0, seconds) * 1_000)
-                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(graceMs)) {
-                    oneShot.resume(returning: .steered)
-                }
+                // Steering was already queued before this command started:
+                // still protect short foreground commands up to the grace window
+                // so quick commands return inline instead of cascading into
+                // background adoption.
+                scheduleSteerFlip()
             } else if let cancellation {
                 let reg = cancellation.onCancel { reason in
                     if reason == "steering" {
-                        oneShot.resume(returning: .steered)
+                        scheduleSteerFlip()
                     }
                 }
                 steerRegBox.withLockedValue { $0 = reg }
