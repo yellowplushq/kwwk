@@ -46,13 +46,13 @@ struct ProviderRetryScheduleTests {
         #expect(policy.delay(for: busy, attempt: 5, jitter: 0.75) == 22500)
     }
 
-    @Test("a timed-out request keeps five attempts")
+    @Test("a timed-out request keeps three attempts")
     func timeoutBudget() {
         let timeout = ProviderFailure.capture(NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut))
         let policy = ProviderRetryPolicy()
-        #expect((0..<4).map { policy.delay(for: timeout, attempt: $0) } == [1000, 2000, 4000, 8000])
-        #expect(policy.delay(for: timeout, attempt: 4) == nil)
-        #expect(ProviderRetryPolicy(maxAttempts: 3).delay(for: timeout, attempt: 2) == nil)
+        #expect((0..<2).map { policy.delay(for: timeout, attempt: $0) } == [1000, 2000])
+        #expect(policy.delay(for: timeout, attempt: 2) == nil)
+        #expect(ProviderRetryPolicy(maxAttempts: 2).delay(for: timeout, attempt: 1) == nil)
     }
 
     @Test("x-ratelimit-reset formats")

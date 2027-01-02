@@ -12,8 +12,9 @@ public struct ProviderRetryPolicy: Sendable {
     /// bounded by `maxRetryDelayMs` instead.
     public static let maxBackoffMs: Double = 30_000
     /// Attempts for a timed-out request. Each one already waited out the
-    /// whole idle timeout, so timeouts keep the shorter budget.
-    public static let timeoutAttempts = 5
+    /// whole idle timeout, so timeouts keep the shorter budget (3 attempts =
+    /// initial try + 2 retries).
+    public static let timeoutAttempts = 3
     /// Eight attempts back off 1, 2, 4, 8, 16, 30, 30 s (each ×0.75–1):
     /// 68–91 s in all, enough to ride out a provider's rate-limit burst.
     /// Five attempts gave up after 11–15 s, which failed a headless run.

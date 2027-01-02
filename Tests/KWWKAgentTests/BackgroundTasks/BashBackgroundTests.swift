@@ -892,4 +892,100 @@ struct BashToolBackgroundTests {
         }
         #expect(await manager.activeTaskIds(sessionId: "abort-bash").isEmpty)
     }
+
+    @Test("steering waits for short-command grace window so quick foreground commands finish inline")
+    func steeringGraceAllowsShortCommandToFinishInline() async throws {
+        let outputDir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: outputDir) }
+        let cwdDir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: cwdDir) }
+        let manager = BackgroundTaskManager(outputDir: outputDir)
+        let tool = createBashTool(cwd: cwdDir.path, options: BashToolOptions(
+            environment: testBashEnvironment,
+            defaultTimeoutSeconds: 30,
+            maxTimeoutSeconds: 30,
+            manager: manager,
+            sessionId: "steer-grace-inline",
+            autoBackgroundOnTimeout: true,
+            hardTimeoutSeconds: 30,
+            steerGraceSeconds: 2.0
+        ))
+
+        let cancellation = CancellationHandle()
+        let steerTask = Task {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            cancellation.cancel(reason: "steering")
+        }
+        defer { steerTask.cancel() }
+
+        let result = try await tool.execute(
+            "call-steer-short",
+            .object([
+                "command": .string("sleep 0.35 && printf 'inline-finished\\n'"),
+            ]),
+            cancellation,
+            nil
+        )
+        #expect(textOutput(result).contains("inline-finished"))
+        guard case .object(let obj) = result.details ?? .null else {
+            Issue.record("expected details.object")
+            return
+        }
+        #expect(obj["exitCode"] == .int(0))
+        #expect(obj["status"] == nil)
+        #expect(await manager.activeTaskIds(sessionId: "steer-grace-inline").isEmpty)
+    }
+
+    @Test("steering flips to background once the short-command grace window elapses")
+    func steeringFlipsAfterGraceWindowElapses() async throws {
+        let outputDir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: outputDir) }
+        let cwdDir = makeTempDir()
+        defer { try? FileManager.default.removeItem(at: cwdDir) }
+        let releaseFile = cwdDir.appendingPathComponent("release-steer-grace")
+        let manager = BackgroundTaskManager(outputDir: outputDir)
+        let tool = createBashTool(cwd: cwdDir.path, options: BashToolOptions(
+            environment: testBashEnvironment,
+            defaultTimeoutSeconds: 30,
+            maxTimeoutSeconds: 30,
+            manager: manager,
+            sessionId: "steer-grace-flip",
+            autoBackgroundOnTimeout: true,
+            hardTimeoutSeconds: 30,
+            steerGraceSeconds: 0.4
+        ))
+
+        let cancellation = CancellationHandle()
+        let steerTask = Task {
+            try? await Task.sleep(nanoseconds: 50_000_000)
+            cancellation.cancel(reason: "steering")
+        }
+        defer { steerTask.cancel() }
+
+        let started = Date()
+        let result = try await tool.execute(
+            "call-steer-long",
+            .object([
+                "command": .string("while [ ! -f \(shellQuote(releaseFile.path)) ]; do sleep 0.05; done; printf 'flipped-after-grace\\n'"),
+            ]),
+            cancellation,
+            nil
+        )
+        let elapsed = Date().timeIntervalSince(started)
+        #expect(elapsed >= 0.35)
+        guard case .object(let obj) = result.details ?? .null else {
+            Issue.record("expected details.object")
+            return
+        }
+        #expect(obj["status"] == .string("auto_backgrounded"))
+        #expect(obj["reason"] == .string("steering"))
+        if case .string(let taskId) = obj["taskId"] ?? .null {
+            FileManager.default.createFile(atPath: releaseFile.path, contents: Data())
+            #expect(await awaitUntil(8_000) {
+                await manager.get(taskId)?.status.isTerminal == true
+            })
+        } else {
+            Issue.record("expected taskId")
+        }
+    }
 }

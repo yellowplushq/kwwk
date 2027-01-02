@@ -33,8 +33,9 @@ struct TransientTransportRetryTests {
         let faux = await registerFauxProvider()
         defer { faux.unregister() }
         let counter = ThrowCounter()
+        let failuresBeforeSuccess = (code == NSURLErrorTimedOut) ? 2 : 4
         let streamFn: StreamFn = { model, _, _ in
-            if await counter.next() <= 4 {
+            if await counter.next() <= failuresBeforeSuccess {
                 throw NSError(domain: NSURLErrorDomain, code: code)
             }
             return self.succeeding(model)
@@ -45,7 +46,7 @@ struct TransientTransportRetryTests {
         ))
         agent.retryBaseDelayMs = 1
         try await agent.prompt("hi")
-        #expect(await counter.snapshot() == 5)
+        #expect(await counter.snapshot() == failuresBeforeSuccess + 1)
         guard case .assistant(let last) = agent.state.messages.last else {
             Issue.record("expected an assistant reply")
             return
@@ -53,11 +54,11 @@ struct TransientTransportRetryTests {
         #expect(last.stopReason != .error)
     }
 
-    @Test("timeouts keep a five-attempt budget; other transient errors get eight")
+    @Test("timeouts keep a three-attempt budget; other transient errors get eight")
     func budgets() async throws {
         let faux = await registerFauxProvider()
         defer { faux.unregister() }
-        for (code, expected) in [(NSURLErrorTimedOut, 5), (NSURLErrorNetworkConnectionLost, 8)] {
+        for (code, expected) in [(NSURLErrorTimedOut, 3), (NSURLErrorNetworkConnectionLost, 8)] {
             let counter = ThrowCounter()
             let streamFn: StreamFn = { _, _, _ in
                 _ = await counter.next()
